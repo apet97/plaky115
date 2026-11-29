@@ -37,6 +37,12 @@ export type PlakyRequestOptions = {
   interceptors?: Interceptors | undefined;
   signal?: AbortSignal | undefined;
   rateLimitSink?: RateLimitSink | undefined;
+  /**
+   * Forwarded unchanged as the `Idempotency-Key` header; the SDK never generates
+   * one. On 2026-11-29 Plaky was observed not to deduplicate on this header (two
+   * `POST` requests with one key created two comments), so the SDK never retries
+   * a write, with or without a key.
+   */
   idempotencyKey?: string | undefined;
   userAgent?: string | undefined;
   responseType?: ResponseType | undefined;

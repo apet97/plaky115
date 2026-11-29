@@ -156,10 +156,12 @@ import type { PlakyOpenApiComponents } from "plaky115";
 type SpaceResponse = PlakyOpenApiComponents["schemas"]["SpaceResponse"];
 ```
 
-Writes never generate idempotency keys or retry automatically. Pass a stable key
-explicitly when your application needs a request identifier. The public Plaky
-contract does not document write deduplication, so a key is not permission to
-replay a mutation automatically.
+The SDK never generates an idempotency key. A key you pass is forwarded
+unchanged as the `Idempotency-Key` header. On 2026-11-29 Plaky was observed not
+to deduplicate on it: two `POST` requests that carried one key created two
+comments. The SDK therefore never retries a write, with or without a key. Treat
+the key as a request identifier for your own records, not as permission to
+replay a mutation.
 
 ```ts
 await client.items.create(
@@ -211,8 +213,10 @@ throw an explicit limit error instead of returning an incomplete result.
 ## Retries
 
 Retries are conservative. Only `GET` requests can retry; writes remain
-single-attempt even when an idempotency key is present. `Retry-After` is
-respected for rate limits and retryable server responses.
+single-attempt even when an idempotency key is present, because Plaky was
+observed on 2026-11-29 not to deduplicate on the forwarded `Idempotency-Key`
+header. `Retry-After` is respected for rate limits and retryable server
+responses.
 
 ```ts
 const client = new PlakyClient({
@@ -295,6 +299,17 @@ try {
 `PlakyApiError.body` is non-enumerable and `toJSON()` redacts credentials and
 sanitizes request metadata. Undocumented 2xx write responses (such as HTTP 202)
 throw `PlakyUnexpectedStatusError` rather than assuming completion.
+
+Error messages, `problem`, `code`, `requestId` and error causes are redacted
+twice: every value shaped like a Plaky API key, and the exact key each client
+was configured with, whatever its format. A configured key shorter than 8
+characters is not tracked. `body` and `headers` hold the raw response and are
+not redacted, so do not log them.
+
+`error.problem` is the normalized body. `problem.family` is `domain` for
+`{ errorCode, errorLabel, message, status }`, `validation` when the body lists
+`violations`, `rfc7807` for problem details, `legacy` for a bare `message` or
+`error`, and `unknown` for an empty or non-JSON body.
 
 ## Request IDs
 

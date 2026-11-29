@@ -23,6 +23,12 @@ export type PlakyRequestOverrides = {
   maxRetries?: number | undefined;
   maxResponseBytes?: number | undefined;
   headers?: HeaderProvider | undefined;
+  /**
+   * Forwarded unchanged as the `Idempotency-Key` header; the SDK never generates
+   * one. On 2026-11-29 Plaky was observed not to deduplicate on this header (two
+   * `POST` requests with one key created two comments), so the SDK never retries
+   * a write, with or without a key.
+   */
   idempotencyKey?: string | undefined;
   responseType?: ResponseType | undefined;
 };
