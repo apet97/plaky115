@@ -109,7 +109,12 @@ function authenticator(opts: HttpHandlerOptions, hosts: string[]) {
       if (expected && timingSafeEqual(expected, digest(token))) return { token, clientId: "plaky115-http", scopes: [...scopes] };
       if (tokenVerifier) {
         try {
-          const info = await tokenVerifier(token, request);
+          // A verifier that never settles is awaited only while its request is live, so the exchange of a caller
+          // that has gone ends here and is not held until shutdown.
+          const { signal } = request;
+          signal.throwIfAborted();
+          const gone = new Promise<never>((_, reject) => { signal.addEventListener("abort", () => reject(signal.reason), { once: true }); });
+          const info = await Promise.race([tokenVerifier(token, request), gone]);
           if (info) return info;
         } catch {
           return rejection(401, "Unauthorized");
@@ -230,7 +235,12 @@ async function dispatchNodeRequest(
     ...(hasBody && !declaredTooLarge ? { body: boundedBody(req, limit, () => { overflow = true; }), duplex: "half" } : {}),
   };
   const request = new Request(`http://${req.headers.host}${path}`, init);
-  const answer = await handler.fetch(request);
+  // request.signal follows `signal` only while the request is reachable, and a handler step that never settles
+  // keeps nothing reachable. Held from `signal` until the handler has answered, the request is still told when
+  // its connection closes.
+  const held = () => request;
+  signal.addEventListener("abort", held);
+  const answer = await handler.fetch(request).finally(() => signal.removeEventListener("abort", held));
   const response = declaredTooLarge || overflow ? rejection(413, "Payload too large") : answer;
   // The handler refuses a method other than POST and a media type other than JSON from the headers, with the body
   // unread, and reads a body it serves to its end. A refusal is short and complete, so it can be written whole.
