@@ -10,7 +10,12 @@ export async function buildHeaders(req: RawRequest, opts: PlakyRequestOptions): 
 
   const apiKey = await resolveApiKey(opts.apiKey);
   mergeHeadersInto(headers, await resolveHeaders(opts.headers));
-  headers.set("X-API-Key", apiKey);
+  try {
+    headers.set("X-API-Key", apiKey);
+  } catch {
+    // The platform error quotes the rejected header value, which is the key.
+    throw new Error(INVALID_API_KEY);
+  }
 
   if (req.body !== undefined) {
     setContentTypeIfNeeded(req.body, headers);
@@ -103,10 +108,12 @@ const bodyIdFields = new Map<string, readonly string[]>([
 async function resolveApiKey(apiKey: PlakyRequestOptions["apiKey"]): Promise<string> {
   const resolved = await (typeof apiKey === "function" ? apiKey() : apiKey);
   if (typeof resolved !== "string" || resolved.trim() === "") {
-    throw new Error("PlakyClient: api key provider returned an invalid value");
+    throw new Error(INVALID_API_KEY);
   }
   return resolved;
 }
+
+const INVALID_API_KEY = "PlakyClient: api key provider returned an invalid value";
 
 function setContentTypeIfNeeded(body: unknown, headers: Headers): void {
   if (!isBodyInit(body) && !headers.has("Content-Type")) {

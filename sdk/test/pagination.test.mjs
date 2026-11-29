@@ -1,6 +1,8 @@
-import { iteratePagedChunks } from "../esm/runtime/chunks.js";
+import { iteratePagedChunks, readPagedChunk } from "../esm/runtime/chunks.js";
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { inspect } from "node:util";
+import { PlakyClient } from "../esm/index.js";
 import { paginate } from "../esm/runtime/pagination.js";
 import { PlakyResponseContractError } from "../esm/runtime/errors.js";
 
@@ -140,4 +142,28 @@ test("queued chunks sharing one wire page fetch it once", async () => {
   assert.deepEqual(chunks.slice(0, 3).map(result => result.value.data), [[1], [2], [3]]);
   assert.equal(chunks[3].done, true);
   assert.equal(calls, 1);
+});
+
+test("contract errors keep the rejected response out of the error and its diagnostics", async () => {
+  const marker = "reflected-secret-marker";
+  const client = new PlakyClient({
+    apiKey: "test-api-key",
+    serverURL: "https://example.test",
+    fetch: async () => Response.json({ echo: marker }),
+  });
+  const scope = { spaceId: 1, boardId: 2, itemId: 3 };
+  for (const failure of [
+    () => client.spaces.list(),
+    () => client.itemFiles.list(scope),
+    () => client.comments.list(scope),
+    () => paginate(async () => ({ data: marker, hasMore: false })).firstPage(),
+    () => readPagedChunk(async () => ({ data: [marker], hasMore: false }), { cursor: { page: 1, index: 2 } }),
+  ]) {
+    await assert.rejects(failure, (error) => {
+      assert.ok(error instanceof PlakyResponseContractError);
+      assert.equal(error.cause, undefined);
+      assert.doesNotMatch(inspect(error), /reflected-secret-marker/);
+      return true;
+    });
+  }
 });

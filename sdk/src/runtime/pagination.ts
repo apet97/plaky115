@@ -27,7 +27,7 @@ export function assertPagedResult<T>(value: unknown, operationId: string): Stric
 
 export function assertArrayResult<T>(value: unknown, operationId: string): T[] {
   if (!Array.isArray(value)) {
-    throw new PlakyResponseContractError(operationId, "/", { cause: value });
+    throw new PlakyResponseContractError(operationId, "/");
   }
   return value as T[];
 }
@@ -155,23 +155,23 @@ async function fetchPage<T>(fetcher: PageFetcher<T>, page: number, pageSize: num
 
 function assertPageFields(value: unknown, operationId: string): { data: unknown[]; hasMore: boolean } & Record<string, unknown> {
   if (!isPlainObject(value)) {
-    throw new PlakyResponseContractError(operationId, "/", { cause: value });
+    throw new PlakyResponseContractError(operationId, "/");
   }
   const record = value as Record<string, unknown>;
   if (!Object.prototype.hasOwnProperty.call(record, "data")) {
-    throw new PlakyResponseContractError(operationId, "/data", { cause: value });
+    throw new PlakyResponseContractError(operationId, "/data");
   }
   if (!Array.isArray(record["data"])) {
-    throw new PlakyResponseContractError(operationId, "/data", { cause: value });
+    throw new PlakyResponseContractError(operationId, "/data");
   }
   if (!Object.prototype.hasOwnProperty.call(record, "hasMore")) {
-    throw new PlakyResponseContractError(operationId, "/hasMore", { cause: value });
+    throw new PlakyResponseContractError(operationId, "/hasMore");
   }
   if (typeof record["hasMore"] !== "boolean") {
-    throw new PlakyResponseContractError(operationId, "/hasMore", { cause: value });
+    throw new PlakyResponseContractError(operationId, "/hasMore");
   }
   if (record["data"].length === 0 && record["hasMore"] === true) {
-    throw new PlakyResponseContractError(operationId, "/hasMore", { cause: value });
+    throw new PlakyResponseContractError(operationId, "/hasMore");
   }
   return record as { data: unknown[]; hasMore: boolean } & Record<string, unknown>;
 }
