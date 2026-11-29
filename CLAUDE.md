@@ -27,6 +27,12 @@ Key paths:
 - `openapi/plaky115-operation-metadata.json` — generated operation semantics.
 - `verification/tla/` & `.agents/skills/verify-plaky-safety/SKILL.md` — TLA+
   safety models (`MutationReceipts`, `InstallerReplacement`) and TLC verifier.
+  `.claude/skills/verify-plaky-safety` symlinks to the skill; invoke it before
+  changing a covered path and follow "Formal verification and skill
+  maintenance" in `AGENTS.md` afterwards.
+- `.claude/agents/` — `plaky-implementer`, `plaky-formal-verifier`, and
+  `plaky-reviewer` subagent definitions (pinned model and effort, worktree
+  isolation, skill preloaded).
 
 ## Choose the smallest gate
 

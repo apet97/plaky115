@@ -129,6 +129,34 @@ npm run package:consumer-smoke
 npm run secret:scan
 ```
 
+## Formal verification and skill maintenance
+
+`.agents/skills/verify-plaky-safety/SKILL.md` is the one authoritative
+verification skill. `.claude/skills/verify-plaky-safety` is a symlink to that
+directory so Claude Code discovers it; never replace the link with a copy.
+`.claude/agents/` defines the `plaky-implementer`, `plaky-formal-verifier`, and
+`plaky-reviewer` subagents, each preloading the skill in an isolated worktree.
+
+The skill's coverage record names the product paths each TLA+ model describes.
+A change to a covered path, to code that moved out of one, to new code that
+reaches the same dispatch, receipt, scope, MCP delivery, or installer state, or
+to `verification/tla/`, `scripts/verify-formal.mjs`, or a coupled trace test
+requires all of the following before merge:
+
+1. `npm run verify:formal` and `npm run verify:formal:test` exit zero on the
+   changed tree, with every baseline invariant exhausted and every negative
+   control violating its named invariant.
+2. The maintenance loop (`/maintain-formal-verification-skill`) classifies the
+   change and updates the model, runner, traces, and coverage record so each
+   modeled action again points at current code.
+3. The sync commit moves only after steps 1 and 2 pass on the commit it will
+   name, in a change separate from any product fix.
+
+Do not weaken an invariant, shrink a bound, or alter a negative control to make
+a run pass. Report PowerShell and native Windows runtime skips separately; a
+source-order check is not runtime validation. TLC results are bounded
+model-checking evidence, not a proof of general implementation correctness.
+
 ## Live proof
 
 GET-only proof needs a securely injected, rotated key but no mutation approval:

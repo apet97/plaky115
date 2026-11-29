@@ -12,3 +12,4 @@ worktrees/
 .contract-candidate/
 .live-artifacts/
 .release-artifacts/
+.claude/worktrees/
