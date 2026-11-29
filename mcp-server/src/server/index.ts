@@ -196,12 +196,12 @@ function classifyToolError(
 ): McpToolError | undefined {
   const attempted = state?.attempted === true;
   if (error instanceof PlakyPartialMutationError || error instanceof McpMutationAttemptError) {
-    return withAttemptDetails({
-      category: "plaky",
-      name: error.name,
-      message: redact(error.message),
-      retryable: false,
-    }, state);
+    const detail: McpToolError = { category: "plaky", name: error.name, message: redact(error.message), retryable: false };
+    // A batch stops at its first failure, so the API error that stopped it belongs to the one receipt that is
+    // neither completed nor planned. The receipts themselves are delivered unchanged.
+    return error instanceof PlakyPartialMutationError && error.cause instanceof PlakyApiError
+      ? withApiDetails(error.cause, detail, state)
+      : withAttemptDetails(detail, state);
   }
   if (error instanceof Error && error.name === "PlakyUnexpectedStatusError") {
     return withAttemptDetails({

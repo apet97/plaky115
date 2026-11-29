@@ -87,9 +87,20 @@ a short summary in `content[0].text`; the bounded chunk is available in
 `structuredContent`. Known Plaky API failures are returned as tool errors with
 `isError: true` and structured error details, so clients can recover from 404s,
 rate limits, and validation errors without treating them as MCP protocol
-failures. An API error carries the HTTP `status`, the numeric Plaky `code`, the
-Plaky error `label` (for example `INVALID_ARGUMENT`) and, for a validation
-failure, up to eight `violations` with the `fieldName` and `message` to fix.
+failures. An API error carries, on `error`, the HTTP `status` and, when the
+API sent them, the numeric Plaky `code`, the Plaky error `label` (for example
+`INVALID_ARGUMENT`) and, for a validation failure, up to eight `violations`
+with the `fieldName` and `message` to fix. A problem-details body has neither
+`code`, `label` nor `violations`, so only `status` is present.
+
+A bulk workflow (`items.updateFields` or `items.bulkUpdate`) stops at its first
+failed write. Its error keeps `category: "plaky"` and
+`name: "PlakyPartialMutationError"`, and when a Plaky API error stopped it,
+`error.status`, `error.code`, `error.label` and `error.violations` are that
+API error's values, with the same bounds as above. They describe the one entry
+of `error.receipts` whose `status` is `failed` or `ambiguous`: entries before
+it are `completed`, entries after it are `planned` and were not sent. A receipt
+itself carries only the error `name` and `message`.
 
 ## Raw Tools
 
