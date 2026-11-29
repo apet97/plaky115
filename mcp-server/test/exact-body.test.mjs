@@ -139,6 +139,20 @@ test("a body number the server cannot have read exactly is refused, and every ex
   assert.deepEqual(upstream, exact.map((literal) => `PATCH /v1/public/spaces/1/boards/2/items/3/fields/number-1 {"value":${JSON.stringify(JSON.parse(literal))}}`));
 });
 
+test("a read workflow input with an own __proto__ key or an inexact integer returns an error before any request", async (t) => {
+  const { call, upstream } = await harness(t);
+  for (const [input, literals, message] of [
+    [{ ...board, query: "x", "@proto@": { x: 1 } }, PROTO, /input\.__proto__/],
+    [{ ...board, query: "x", limit: "@number@" }, unsafe("9007199254740993"), /input\.limit: .*cannot be carried exactly through JSON/],
+  ]) {
+    const result = await call("plaky_execute_read_workflow", { workflowId: "items.search", input }, literals);
+    assert.equal(result.isError, true);
+    assert.equal(result.structuredContent, undefined);
+    assert.match(result.content[0].text, message);
+  }
+  assert.deepEqual(upstream, []);
+});
+
 test("a completed write whose response has null in an optional array stays completed and keeps its created ID", async (t) => {
   const replies = {
     plaky_create_item: () => Response.json({ id: 31, title: "t", fields: null }, { status: 201 }),
