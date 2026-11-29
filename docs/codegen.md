@@ -14,6 +14,28 @@ fields instead of inferring wire behavior from methods or path text. Running
 `npm run generate:all` twice should produce zero diff, as checked by
 `scripts/test-codegen-determinism.mjs`.
 
+## Metadata and validation rules
+
+`scripts/generate-operation-metadata.rb` fails closed on overlay annotations
+that disagree with the HTTP method, so a mislabelled operation cannot reach a
+generated surface:
+
+- `readOnlyHint` is true exactly for `GET` operations.
+- A read-only operation has exactly the `read` scope. A mutation has the
+  `write` scope and never the `read` scope.
+- A `DELETE` is destructive, and the `destructive` scope requires
+  `destructiveHint`.
+
+A parameter documented as `format: int32` gets the `int32` range as explicit
+`minimum` and `maximum` in metadata wherever its schema states no narrower
+bound. The generators enforce explicit bounds only and do not interpret
+formats.
+
+The Go generator validates string enums, array item enums and `uniqueItems`
+before dispatch, matching the Zod schemas of the MCP raw tools. A
+comma-serialized array value is split before its entries are checked, so
+`--expand space,board` and two `--expand` flags behave the same.
+
 ## Pipeline
 
 ```
