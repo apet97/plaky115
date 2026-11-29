@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"math"
 	"mime"
 	"os"
 	"path/filepath"
@@ -354,6 +355,14 @@ func (s strictJSON) token(pointer, what string) (json.Token, error) {
 		literal := s.body[start:s.decoder.InputOffset()]
 		if problem := jsonStringProblem(literal[bytes.IndexByte(literal, '"'):]); problem != "" {
 			return nil, fmt.Errorf("invalid --body JSON in %s: %s at %s %s", s.source, what, pointer, problem)
+		}
+	}
+	// JSON text can spell a number no double holds, such as 1e400. The digits
+	// would be sent as written, and Plaky was observed to store one and then
+	// fail every read of that item (2026-11-29). A finite number keeps its text.
+	if number, isNumber := token.(json.Number); isNumber {
+		if value, _ := strconv.ParseFloat(string(number), 64); math.IsInf(value, 0) {
+			return nil, fmt.Errorf("invalid --body JSON in %s: number at %s is outside the range of a double", s.source, pointer)
 		}
 	}
 	return token, nil
