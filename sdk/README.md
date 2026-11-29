@@ -180,6 +180,15 @@ import type { PlakyOpenApiComponents } from "plaky115";
 type SpaceResponse = PlakyOpenApiComponents["schemas"]["SpaceResponse"];
 ```
 
+`PlakyOpenApiComponents` mirrors the accepted contract exactly, including its
+closed response enums: `UserResponse["status"]` is `"ACTIVE" | "INACTIVE" |
+"PENDING"` and nothing else. The SDK does not validate responses, so Plaky can
+return a value the contract does not list yet. The hand-written shapes that
+client methods return (`UserShape`, `SpaceShape`, `BoardShape`, `FieldShape`
+and the others) accept any string in those positions. Type data read from the
+API with the shapes, and use the generated schemas when you need the
+contract's literal definition.
+
 The SDK never generates an idempotency key. A key you pass is forwarded
 unchanged as the `Idempotency-Key` header. On 2026-11-29 Plaky was observed not
 to deduplicate on it: two `POST` requests that carried one key created two

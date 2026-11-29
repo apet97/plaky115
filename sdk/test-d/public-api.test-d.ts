@@ -191,6 +191,7 @@ expectType<ItemFileIdType | undefined>(itemFile.id);
 expectType<string | undefined>(itemFile.createdAt);
 expectType<string | null | undefined>(itemFile.description);
 expectAssignable<NonNullable<PlakyOpenApiComponents["schemas"]["ItemFieldResponse"]["type"]>>("DEPENDENCY");
+expectNotAssignable<NonNullable<PlakyOpenApiComponents["schemas"]["UserResponse"]["status"]>>("SUSPENDED");
 expectAssignable<PlakyOpenApiComponents["schemas"]["CommentResponse"]>({ updatedAt: null });
 expectAssignable<PlakyOpenApiComponents["schemas"]["ItemFileResponse"]>({ description: null });
 expectType<string | undefined>(itemFile.extension);
