@@ -158,6 +158,17 @@ integer flag, on raw commands and on curated ones (`--page`, `--page-index`,
 accepts only a canonical decimal integer: `0x10`, `0b1`, `1_0`, `010`, and `+1`
 are rejected.
 
+Text that is not well-formed Unicode is refused before any request and never
+repaired. That covers a JSON body (inline, `@file`, `@-`, or an
+`items-bulk-update` entry) whose string or property name has an escape in the
+range U+D800 to U+DFFF outside a high-then-low pair, or bytes that are not
+UTF-8, and a flag value with bytes that are not UTF-8 that would become a body
+property, a query value, a path segment or an upload file name. The error says
+what was found and where (a JSON pointer such as `$/title`, the query
+parameter, or the request path) and never prints the value, and the exit status
+is 1. `--idempotency-key` and the upload `--content-type` accept printable
+ASCII only (U+0020 to U+007E).
+
 ## Exit Status and Errors
 
 Data goes to stdout and diagnostics to stderr.
