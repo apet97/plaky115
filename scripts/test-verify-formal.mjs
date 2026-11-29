@@ -16,7 +16,7 @@ function childEnvironment(env) {
 }
 function cli(args, env) {
   const result = spawnSync(process.execPath, [runner, ...args], {
-    encoding: "utf8", timeout: 300_000, maxBuffer: 8 * 1024 * 1024, env: childEnvironment(env),
+    encoding: "utf8", timeout: 600_000, maxBuffer: 8 * 1024 * 1024, env: childEnvironment(env),
   });
   assert.ifError(result.error);
   return result;
@@ -141,15 +141,35 @@ test("the full verifier exits cleanly with both complete graphs and every named 
     assert.ok(result.stdout.includes(model + " control reference: " + counts + ","));
   }
   assert.deepEqual([...result.stdout.matchAll(/^MUTANT \w+ -> (\w+) /gm)].map(hit => hit[1]).sort(), [
-    ...Object.values(invariants).flat(), ...Array(3).fill("DryRunAndDeniedZeroWrites"),
+    ...Object.values(invariants).flat(), ...Array(4).fill("DryRunAndDeniedZeroWrites"),
     "NoAttemptBeforeSend", "ConfirmedEffectReported", ...Array(4).fill("AmbiguousNeverRetryable"),
     "SingleWriteDispatch", "SingleWriteDispatch", "ConfirmedEffectReported",
-    "ExecutableAlwaysPresentOrRecoverable",
+    "ExecutableAlwaysPresentOrRecoverable", "ConnectedResultReachesWire",
   ].sort());
-  for (const label of ["rejected HTTP request admitted", "write dispatched after client disconnect", "response replaced after dispatch"]) {
-    assert.ok(result.stdout.split("\n").some(line => line.startsWith("MUTANT MutationReceipts -> ") && line.endsWith(") " + label)), label);
+  for (const [invariant, label] of [
+    ["DryRunAndDeniedZeroWrites", "rejected HTTP request admitted"],
+    ["DryRunAndDeniedZeroWrites", "pipelined request served"],
+    ["NoDispatchAfterDisconnect", "write dispatched after client disconnect"],
+    ["ConnectedResultReachesWire", "response replaced after dispatch"],
+    ["ConnectedResultReachesWire", "connection closed under an owed response"],
+  ]) {
+    assert.ok(result.stdout.split("\n").some(line => line.startsWith("MUTANT MutationReceipts -> " + invariant + " (") && line.endsWith(") " + label)), label);
   }
-  assert.ok(result.stdout.includes("mcp-server/test/formal-abort.test.mjs: 1 coupled traces passed\n"));
-  assert.ok(result.stdout.includes("mcp-server/test/formal-http.test.mjs: 7 coupled traces passed\n"));
+  for (const [path, count] of [
+    ["mcp-server/test/formal-abort.test.mjs", 1], ["mcp-server/test/formal-http.test.mjs", 15],
+    ["mcp-server/test/formal-results.test.mjs", 7], ["sdk/test/formal-cause.test.mjs", 1],
+    ["mcp-server/test/formal-redaction.test.mjs", 1],
+  ]) {
+    assert.ok(result.stdout.includes(path + ": " + count + " coupled traces passed\n"), path);
+  }
+  // An open finding is reported with its state and is not among the passed traces.
+  assert.match(result.stdout, /^mcp-server\/test\/formal-redaction\.test\.mjs: 4 open-finding traces, \d still failing$/m);
+  // The PowerShell runtime trace either ran or said that it did not.
+  const installers = result.stdout.split("\n").filter(line => line.startsWith("scripts/test-installers.mjs: "));
+  const skipped = result.stdout.includes("PowerShell runtime trace skipped: pwsh unavailable\n");
+  assert.deepEqual(installers, ["scripts/test-installers.mjs: 5 coupled traces passed",
+    ...(skipped ? [] : ["scripts/test-installers.mjs: 1 coupled traces passed"])]);
+  assert.equal(result.stdout.includes("\nPowerShell archive names trace: "), !skipped);
+  assert.equal(/^PowerShell runtime: pwsh \d+\.\d+\.\d+\S* on \w+$/m.test(result.stdout), !skipped);
   assert.deepEqual(readdirSync(dir).filter(name => name.startsWith("plaky115-tlc-")), []);
 });

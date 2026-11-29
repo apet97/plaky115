@@ -1,11 +1,12 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import * as nodeModule from "node:module";
 import { homedir, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { crc32 } from "node:zlib";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 const digest = "936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88";
@@ -139,6 +140,9 @@ const mutationControls = [
   ["NoDispatchAfterDisconnect", '/\\ c.pc = "fetch" /\\ c.connected', '/\\ c.pc = "fetch"', "write dispatched after client disconnect"],
   ["ConnectedResultReachesWire", "!.wire = IF c.connected THEN c.delivered",
     "!.wire = IF c.connected /\\ (\\A k \\in Indices : c.writes[k].dispatchCount = 0) THEN c.delivered", "response replaced after dispatch"],
+  ["DryRunAndDeniedZeroWrites", '!.pc = IF owed THEN "refused" ELSE "httpAdmission"', '!.pc = "httpAdmission"', "pipelined request served"],
+  ["ConnectedResultReachesWire", '/\\ c.pc = "refused" /\\ calls[3-i].pc = "done"', '/\\ c.pc = "refused"',
+    "connection closed under an owed response"],
 ];
 const installerControls = [
   ["UnsupportedPowerShellStops", "v[2] >= 2", "v[2] >= 1", "PowerShell 7.1 admitted"],
@@ -180,6 +184,14 @@ function realTests(path, titles, extra = []) {
       "Missing or skipped runtime trace: " + title + "\n" + output);
   }
   console.log(path + ": " + titles.length + " coupled traces passed");
+}
+
+// A trace marked todo asserts a promise that an open finding breaks. It is reported and never counted as passed.
+function openFindingTraces(path, extra = []) {
+  const output = checked(process.execPath, [...extra, "--test", "--test-reporter=tap", path]);
+  const traces = output.split("\n").filter(line => /^(not ok|ok) \d+ - .* # TODO\b/.test(line));
+  assert.ok(traces.length > 0, "No open-finding trace ran in " + path + "\n" + output);
+  console.log(path + ": " + traces.length + " open-finding traces, " + traces.filter(line => line.startsWith("not ok")).length + " still failing");
 }
 
 const sdkParent = new URL("../sdk/esm/index.js", import.meta.url).href;
@@ -387,6 +399,68 @@ function backupPathTrace() {
   }
 }
 
+// A zip of stored entries. It is written here because zip tools truncate or refuse a name that contains NUL.
+function storedZip(entries) {
+  const locals = [], records = [];
+  let offset = 0;
+  for (const [name, text] of entries) {
+    const file = Buffer.from(name, "latin1"), data = Buffer.from(text), local = Buffer.alloc(30), record = Buffer.alloc(46);
+    local.writeUInt32LE(0x04034b50, 0);
+    local.writeUInt16LE(20, 4);
+    local.writeUInt16LE(33, 12);
+    local.writeUInt32LE(crc32(data), 14);
+    local.writeUInt32LE(data.length, 18);
+    local.writeUInt32LE(data.length, 22);
+    local.writeUInt16LE(file.length, 26);
+    record.writeUInt32LE(0x02014b50, 0);
+    record.writeUInt16LE(20, 4);
+    local.copy(record, 6, 4, 30);
+    record.writeUInt32LE(offset, 42);
+    locals.push(local, file, data);
+    records.push(record, file);
+    offset += 30 + file.length + data.length;
+  }
+  const directory = Buffer.concat(records), end = Buffer.alloc(22);
+  end.writeUInt32LE(0x06054b50, 0);
+  end.writeUInt16LE(entries.length, 8);
+  end.writeUInt16LE(entries.length, 10);
+  end.writeUInt32LE(directory.length, 12);
+  end.writeUInt32LE(offset, 16);
+  return Buffer.concat([...locals, directory, end]);
+}
+
+// InstallerReplacement verification under a real PowerShell: an archive whose entry name contains NUL is refused
+// by name and installs nothing, and a name that only spells a backslash and a zero is not mistaken for one.
+export function powershellArchiveNameTrace(script = join(root, "cli/scripts/install.ps1")) {
+  const dir = mkdtempSync(join(tmpdir(), "plaky115-formal-ps-names-"));
+  try {
+    const archive = "plaky115_Windows_x86_64.zip";
+    const attempt = (label, extraName) => {
+      const release = join(dir, label, "v1.0.0"), install = join(dir, label, "install");
+      mkdirSync(release, { recursive: true });
+      mkdirSync(install);
+      const bytes = storedZip([["plaky115.exe", "new"], [extraName, "extra"]]);
+      writeFileSync(join(release, archive), bytes);
+      writeFileSync(join(release, "checksums.txt"), createHash("sha256").update(bytes).digest("hex") + "  " + archive + "\n");
+      const result = spawnSync("pwsh", ["-NoProfile", "-Command",
+        "try { & $env:INSTALLER_SCRIPT } catch { [Console]::Error.WriteLine($_.Exception.Message); exit 1 }"], {
+        encoding: "utf8", timeout: 120_000,
+        env: { ...process.env, INSTALLER_SCRIPT: script, PROCESSOR_ARCHITECTURE: "AMD64", PLAKY115_INSTALL_TESTING: "1",
+          PLAKY115_VERSION: "v1.0.0", PLAKY115_INSTALL_DIR: install, PLAKY115_INSTALL_TEST_BASE_URL: pathToFileURL(join(dir, label)).href },
+      });
+      return { status: result.status, stderr: result.stderr.trim(), installed: readdirSync(install), target: join(install, "plaky115.exe") };
+    };
+    const refused = attempt("nul", "unsafe\0name.txt");
+    assert.deepEqual([refused.status, refused.stderr, refused.installed], [1, "archive contains an unsafe path", []]);
+    const accepted = attempt("backslash-zero", "notes\\0.9.txt");
+    assert.deepEqual([accepted.status, accepted.stderr, accepted.installed], [0, "", ["plaky115.exe"]]);
+    assert.equal(readFileSync(accepted.target, "utf8"), "new");
+    console.log("PowerShell archive names trace: NUL entry name refused with nothing installed, backslash-zero name installed");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
 // The trace stage rebuilds sdk/esm and mcp-server/esm in place and then imports them, so two verifiers in one
 // checkout must not run it at the same time. The lock is a directory beside the build inputs, which every
 // instance resolves to the same path whatever its TMPDIR. A lock whose owner has exited is taken over.
@@ -485,9 +559,33 @@ async function runTraces() {
     "HTTP client disconnect during preflight aborts the resolver read and sends no write",
     "HTTP client disconnect after dispatch aborts one write and leaves later batch items unsent",
     "HTTP body limit rejects before dispatch and never replaces a dispatched receipt",
+    "HTTP request pipelined behind a dispatched write is refused undispatched and the write keeps its receipt",
+    "HTTP write pipelined behind a response that closes the connection is never dispatched",
+    "HTTP disconnect is still observed behind a refused request whose body is unread",
+    "HTTP malformed bytes behind a dispatched write do not cost the write its receipt",
+    "HTTP requests that each follow the previous response on one connection are all served",
+    "HTTP pipelined CONNECT is observed as a disconnect and no later write is dispatched",
+    "HTTP shutdown delivers the receipt of a dispatched write to a caller that is still connected",
+    "HTTP shutdown grace expiry is observed as a disconnect and no later write is dispatched",
     "HTTP json, sse and auto responses deliver the same completed, rejected and ambiguous receipts",
     "HTTP skills and documentation resources send no upstream request",
   ], ["--experimental-loader", sdkLoader()]));
+  await probe("MCP results", () => realTests("mcp-server/test/formal-results.test.mjs", [
+    "includeRaw on a completed write returns the payload inside its bound and only the receipt beyond it",
+    "includeRaw on a completed write whose result exceeds the response limit returns its bounded receipt",
+    "includeRaw on a completed write that fails output validation or compaction returns the completed receipt",
+    "a success body that fails the tool's own response schema is delivered as ambiguous and never retryable",
+    "an incomplete update-field or override-subscriptions body is refused before any request",
+    "a rejected write with a hostile error body still delivers the bounded definite rejection receipt",
+    "a response body or transport failure that quotes the configured key leaves the receipt classification unchanged",
+  ], ["--experimental-loader", sdkLoader()]));
+  await probe("SDK causes", () => realTests("sdk/test/formal-cause.test.mjs", [
+    "a failure that quotes the configured key keeps the error class, status and write receipt of one that does not",
+  ]));
+  await probe("MCP redaction", () => realTests("mcp-server/test/formal-redaction.test.mjs", [
+    "a completed create under a digits-only configured key reports an unrelated created ID exactly",
+  ], ["--experimental-loader", sdkLoader()]));
+  await probe("open findings", () => openFindingTraces("mcp-server/test/formal-redaction.test.mjs", ["--experimental-loader", sdkLoader()]));
   await probe("installer replacement", () => realTests("scripts/test-installers.mjs", [
     "both installers fail closed on checksum, archive path, and test-URL boundaries",
     "Unix installer verifies the exact checksum before atomically replacing the binary",
@@ -496,11 +594,15 @@ async function runTraces() {
     "Unix replacement stays executable across interruption on either side of the rename",
   ]));
   await probe("ReportedBackupExists", backupPathTrace);
-  const pwsh = spawnSync("pwsh", ["-NoProfile", "-Command", "exit 0"], { timeout: 10_000 });
+  const pwsh = spawnSync("pwsh", ["-NoProfile", "-Command", "$PSVersionTable.PSVersion.ToString()"], { encoding: "utf8", timeout: 30_000 });
   if (pwsh.error?.code === "ENOENT") console.log("PowerShell runtime trace skipped: pwsh unavailable");
-  else await probe("PowerShell replacement", () => realTests("scripts/test-installers.mjs", [
-    "PowerShell replacement preserves a recoverable executable and reports only existing backups",
-  ]));
+  else {
+    console.log("PowerShell runtime: pwsh " + String(pwsh.stdout).trim() + " on " + process.platform);
+    await probe("PowerShell replacement", () => realTests("scripts/test-installers.mjs", [
+      "PowerShell replacement preserves a recoverable executable and reports only existing backups",
+    ]));
+    await probe("PowerShell archive names", () => powershellArchiveNameTrace());
+  }
   await probe("CompletedPrefixPreserved", concurrentBatchTrace);
   await probe("SDK preview", dryRunTrace);
   await probe("MCP delivery", rawSuccessTrace);

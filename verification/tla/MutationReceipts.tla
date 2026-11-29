@@ -19,21 +19,24 @@ Fresh(kind) ==
                                  [] OTHER -> "curated",
      scope |-> IF kind = "denied" THEN "read" ELSE "write",
      dryRun |-> kind \in {"preview", "sdkPreview"}, callerDryRun |-> kind \in {"preview", "sdkPreview"}, cancelled |-> FALSE,
-     pc |-> IF kind = "httpRejected" THEN "httpAdmission" ELSE "invokeTool", phase |-> "preflight", index |-> 1, stopAfter |-> 2,
+     pc |-> CASE kind = "httpRejected" -> "httpAdmission" [] kind = "sharedConnection" -> "connectionClaim"
+                 [] OTHER -> "invokeTool", phase |-> "preflight", index |-> 1, stopAfter |-> 2,
      declared |-> "GET", effective |-> "GET", retries |-> 0, resolverWrites |-> 0, resolverCalls |-> 0,
      resolverFailed |-> FALSE, fault |-> "none", attempted |-> FALSE,
      mayHaveCommitted |-> FALSE, outcome |-> "pending", retryable |-> FALSE,
      writes |-> [k \in Indices |-> [targetId |-> Ids[k], dispatchCount |-> 0,
                                    remoteEffect |-> "none", localKnowledge |-> "unsent"]],
      receipts |-> <<Empty, Empty>>, delivered |-> <<Empty, Empty>>,
-     connected |-> TRUE, lateDispatch |-> FALSE, wire |-> <<Empty, Empty>>]
+     connected |-> TRUE, lateDispatch |-> FALSE, wire |-> <<Empty, Empty>>, pipelined |-> FALSE, severed |-> FALSE]
 Init == \E kind \in Scenarios : calls = <<Fresh(kind), Fresh("peer")>>
 \* @modelcontextprotocol/server@2.4.0 Protocol._onrequest sends the handler result in the microtask after the
 \* handler settles, unless its abort signal fired. mcp-server/src/server/http.ts dispatchNodeRequest returns that
 \* response unless the bounded body overflowed, and createMcpHandler reads the body to its end before dispatch.
+\* startPlakyHttpServer close() and drain() leave a request in flight untouched until it settles or the grace
+\* period ends. A response whose connection the server ended before writing it never reaches the caller.
 \* SDK kinds return to their caller without a protocol layer.
 ProtocolSend(c) ==
-    IF c.pc = "done" /\ c.kind \notin {"transport","sdkPreview"}
+    IF c.pc = "done" /\ c.kind \notin {"transport","sdkPreview"} /\ ~c.severed
     THEN [c EXCEPT !.wire = IF c.connected THEN c.delivered ELSE <<Empty,Empty>>] ELSE c
 SetCall(i, c) == calls' = [calls EXCEPT ![i] = ProtocolSend(c)]
 Count(c) == IF c.kind = "bulk" THEN 2 ELSE 1
@@ -53,10 +56,33 @@ HttpAdmission(i,c) ==
     /\ c.pc = "httpAdmission"
     /\ SetCall(i, [c EXCEPT !.pc = IF c.kind = "httpRejected" THEN "denied" ELSE "invokeTool"])
 
+\* mcp-server/src/server/http.ts startPlakyHttpServer: the "request" and "checkExpectation" listeners call claim(),
+\* which records the exchange as the last one started on its connection and reports whether an earlier response
+\* on that connection is still owed. A request that arrives while one is owed is refused with 400, or 417 for an
+\* unsupported Expect, and "connection: close" before the route, Host, authentication and dispatch. A request
+\* that follows the earlier response is keep-alive reuse and continues at HttpAdmission. The sharedConnection
+\* scenario arrives on the peer's connection.
+ConnectionClaim(i,c) ==
+    /\ c.pc = "connectionClaim"
+    /\ LET owed == calls[3-i].pc # "done" IN
+       SetCall(i, [c EXCEPT !.pipelined = owed, !.pc = IF owed THEN "refused" ELSE "httpAdmission"])
+
+\* The refusal is an ordinary ServerResponse, which node:http queues behind the response that owns the socket.
+\* The "clientError" listener marks a connection with an owed response as faulted and destroys it from that
+\* response's "close" event instead of ending it at once. Both end the connection only after the owed response
+\* closed. Ending it earlier severs that response.
+CloseAfterOwedResponse(i,c) ==
+    /\ c.pc = "refused" /\ calls[3-i].pc = "done"
+    /\ LET earlier == calls[3-i] IN
+       calls' = [calls EXCEPT ![i] = [c EXCEPT !.pc = "denied"],
+                               ![3-i] = [earlier EXCEPT !.severed = earlier.severed \/ earlier.pc # "done"]]
+
 \* mcp-server/src/server/http.ts serveRequest: a response "close" before the response ended aborts the request
 \* signal. PerRequestHTTPServerTransport.close() runs Protocol._onclose(), which aborts the handler's
 \* mcpReq.signal. Stdio reaches the same Protocol abort through notifications/cancelled or a transport close.
-McpKinds == {"bulk","curated","raw","preview","denied","httpRejected"}
+\* Two server-side events are the same step: drain() at the end of MCP_HTTP_SHUTDOWN_GRACE_MS closes the handler
+\* and every connection, and node:http destroys a connection that carries a pipelined CONNECT.
+McpKinds == {"bulk","curated","raw","preview","denied","httpRejected","sharedConnection"}
 ClientDisconnect(i,c) ==
     /\ c.kind \in McpKinds /\ c.connected /\ c.pc # "done"
     /\ SetCall(i, [c EXCEPT !.connected = FALSE])
@@ -109,12 +135,13 @@ ResolveResult(i,c) ==
 PrepareWrite(i,c) ==
     /\ c.pc \in {"nextItem","mutate"}
     /\ SetCall(i, [c EXCEPT !.pc = "intercept", !.phase = "preflight"])
+\* A failure before the send includes a generated tool's input schema refusing an incomplete request body.
 FailedBeforeSend(c) ==
     [c EXCEPT !.pc = "error", !.phase = "preflight", !.stopAfter = c.index,
                    !.writes[c.index].localKnowledge = "failed",
                    !.receipts[c.index] = [CallReceipt(c,c.index,"failed") EXCEPT !.attempted = FALSE]]
 PreDispatchFailure(i,c) ==
-    /\ c.pc \in {"intercept","fetch"} /\ c.kind \in {"bulk","curated","raw"}
+    /\ c.pc \in {"intercept","fetch"} /\ c.kind \in {"bulk","curated","raw","sharedConnection"}
     /\ SetCall(i, FailedBeforeSend(c))
 StopBeforeNextWrite(i,c) ==
     /\ c.pc = "nextItem"
@@ -173,6 +200,9 @@ ReportBulkProgress(i,c) ==
                       !.index = IF Last(c) THEN @ ELSE @+1])
        \/ /\ c.kind = "bulk"
           /\ SetCall(i, [c EXCEPT !.pc = "error", !.stopAfter = c.index])
+\* mcp-server/src/server/index.ts respond: compaction with or without the bounded raw payload a generated tool
+\* requests through includeRaw, then the receipt snapshot, redaction and the response size limit. invokeTool
+\* validates the output schema after it. Each can fail after the write completed.
 Respond(i,c) ==
     /\ c.pc = "respond"
     /\ \/ SetCall(i, [c EXCEPT !.pc = "done", !.outcome = "success",
@@ -196,7 +226,7 @@ ReturnResult(i,c) ==
                    !.phase = IF c.pc = "denied" THEN "failed" ELSE @])
 
 Step(i) == LET c == calls[i] IN
-    HttpAdmission(i,c) \/ ClientDisconnect(i,c) \/ ChangeCallerOptions(i,c) \/ InvokeTool(i,c) \/ ResolveSpaceAndBoard(i,c) \/ ResolverInterceptor(i,c) \/ ResolverFetch(i,c) \/ ResolveResult(i,c)
+    HttpAdmission(i,c) \/ ConnectionClaim(i,c) \/ CloseAfterOwedResponse(i,c) \/ ClientDisconnect(i,c) \/ ChangeCallerOptions(i,c) \/ InvokeTool(i,c) \/ ResolveSpaceAndBoard(i,c) \/ ResolverInterceptor(i,c) \/ ResolverFetch(i,c) \/ ResolveResult(i,c)
     \/ PrepareWrite(i,c) \/ PreDispatchFailure(i,c) \/ StopBeforeNextWrite(i,c) \/ RequestInterceptor(i,c) \/ OnBeforeDispatchAndFetch(i,c)
     \/ RemoteEffect(i,c) \/ RemoteReply(i,c) \/ LateCommit(i,c) \/ RetryPolicy(i,c) \/ RecordReceipt(i,c) \/ ReportBulkProgress(i,c)
     \/ Respond(i,c) \/ ToToolErrorResponse(i,c) \/ ReturnResult(i,c)
@@ -206,7 +236,7 @@ SingleWriteDispatch == \A c \in {calls[1],calls[2]} :
     /\ \A k \in Indices : c.writes[k].dispatchCount \in 0..1
     /\ c.resolverWrites = 0
     /\ (c.pc = "inFlight" => c.effective = c.declared)
-DryRunAndDeniedZeroWrites == \A c \in {calls[1],calls[2]} : c.kind \in {"preview","sdkPreview","httpRejected"} \/ c.scope = "read" =>
+DryRunAndDeniedZeroWrites == \A c \in {calls[1],calls[2]} : c.kind \in {"preview","sdkPreview","httpRejected"} \/ c.scope = "read" \/ c.pipelined =>
     c.resolverWrites = 0 /\ (\A k \in Indices : c.writes[k].dispatchCount = 0)
 NoAttemptBeforeSend == \A c \in {calls[1],calls[2]} :
     /\ (\A k \in Indices : c.writes[k].dispatchCount = 0 =>
