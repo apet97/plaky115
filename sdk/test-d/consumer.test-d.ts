@@ -1,0 +1,83 @@
+// Consumer-style checks: everything here must compile without `as`, `!` or a
+// manual guard, under the `strict` + `exactOptionalPropertyTypes` settings this
+// package is built and type-tested with.
+import { expectType } from "tsd";
+import {
+  PlakyClient,
+  type BoardShape,
+  type CommentShape,
+  type ExactId,
+  type FolderShape,
+  type ItemFieldShape,
+  type ItemFileDownloadShape,
+  type ItemFileShape,
+  type ItemGroupShape,
+  type ItemShape,
+  type ItemSubscriptionShape,
+  type PlakyOpenApiComponents,
+  type ReactionDetailShape,
+  type ReactionReplaceResult,
+  type ReactionShape,
+  type ReactionUser,
+  type ShortUserShape,
+  type SpaceShape,
+  type TeamShape,
+  type TeamShortShape,
+  type UserShape,
+} from "plaky115";
+
+declare const client: PlakyClient;
+type Schemas = PlakyOpenApiComponents["schemas"];
+
+// Response shapes against the accepted contract. `Drift` names every contract
+// property a hand-written shape omits, types non-nullable although the contract
+// allows `null`, or widens to `unknown`.
+type Keys<T> = T extends unknown ? keyof T : never;
+type Prop<T, K extends PropertyKey> = T extends unknown ? (K extends keyof T ? T[K] : never) : never;
+type Drift<Contract, Shape> = Exclude<Keys<Contract>, Keys<Shape>> | {
+  [K in Keys<Contract> & Keys<Shape>]: unknown extends Prop<Contract, K> ? never
+    : unknown extends Prop<Shape, K> ? K
+    : null extends Prop<Contract, K> ? (null extends Prop<Shape, K> ? never : K) : never;
+}[Keys<Contract> & Keys<Shape>];
+
+expectType<never>({} as Drift<Schemas["SpaceResponse"], SpaceShape>);
+expectType<never>({} as Drift<Schemas["BoardResponse"], BoardShape>);
+expectType<never>({} as Drift<Schemas["BoardDefaultValues"], NonNullable<BoardShape["defaultValues"]>>);
+expectType<never>({} as Drift<Schemas["ItemAttributeDefinition"], NonNullable<BoardShape["fields"]>[number]>);
+expectType<never>({} as Drift<Schemas["ItemResponse"], ItemShape>);
+expectType<never>({} as Drift<Schemas["ItemFieldResponse"], ItemFieldShape>);
+expectType<never>({} as Drift<Schemas["ItemGroupResponse"], ItemGroupShape>);
+expectType<never>({} as Drift<Schemas["ItemFileResponse"], ItemFileShape>);
+expectType<never>({} as Drift<Schemas["ItemFileDownloadResponse"], ItemFileDownloadShape>);
+expectType<never>({} as Drift<Schemas["ItemSubscriptionResponse"], ItemSubscriptionShape>);
+expectType<never>({} as Drift<Schemas["CommentResponse"], CommentShape>);
+expectType<never>({} as Drift<Schemas["ReactionResponse"], ReactionShape>);
+expectType<never>({} as Drift<Schemas["ReactionDetails"], ReactionDetailShape>);
+expectType<never>({} as Drift<Schemas["ReactionPutResponse"], ReactionReplaceResult>);
+expectType<never>({} as Drift<Schemas["ReactionResponseNoCode"], ReactionUser>);
+expectType<never>({} as Drift<Schemas["UserResponse"], UserShape>);
+expectType<never>({} as Drift<Schemas["UserDetails"], NonNullable<UserShape["details"]>>);
+expectType<never>({} as Drift<Schemas["ShortUserResponse"], ShortUserShape>);
+expectType<never>({} as Drift<Schemas["TeamResponse"], TeamShape>);
+expectType<never>({} as Drift<Schemas["TeamShortResponse"], TeamShortShape>);
+expectType<never>({} as Drift<Schemas["FolderResponse"], FolderShape>);
+
+// Board field definitions narrow to the configuration of their attribute type.
+const board = await client.boards.get({ spaceId: 1, boardId: 2 });
+expectType<ExactId | undefined>(board.defaultValues?.groupId);
+for (const field of board.fields ?? []) {
+  if (field.type === "STATUS") {
+    expectType<readonly Schemas["StatusLabelDefinition"][] | undefined>(field.configuration?.values);
+    expectType<string | undefined>(field.configuration?.defaultValue);
+  }
+  if (field.type === "TAG") expectType<readonly Schemas["TagLabelDefinition"][] | undefined>(field.configuration?.values);
+  if (field.type === "NUMBER") expectType<string | null | undefined>(field.configuration?.customUnitValue);
+  if (field.type === "PERSON") expectType<"ONE" | "TWO" | "THREE" | "UNLIMITED" | undefined>(field.configuration?.limit);
+  if (field.type === "DATE_TIME") expectType<boolean | undefined>(field.configuration?.showWeekNumbers);
+  if (field.type === "TIMELINE") expectType<boolean | undefined>(field.configuration?.showTime);
+}
+
+// A returned user feeds the `listUsers` filters, and its details are typed.
+const me = await client.users.me();
+expectType<string | null | undefined>(me.details?.title);
+await client.users.list({ status: me.status, type: me.type });
