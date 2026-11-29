@@ -74,7 +74,18 @@ export class PlakyResponseTooLargeError extends PlakyError {
   }
 }
 
-export type NormalizedProblemFamily = "validation" | "legacy" | "rfc7807" | "unknown";
+/**
+ * The error body shape a `NormalizedProblem` was read from.
+ *
+ * - `domain`: `{ errorCode, errorLabel, message, status }`, Plaky's usual error
+ *   body (for example 404 `ITEM_NOT_FOUND`). `code`, `label` and `message` are set.
+ * - `validation`: `{ errorCode, errorLabel, violations }`. `violations` lists the
+ *   rejected fields and `message` falls back to the label.
+ * - `rfc7807`: problem details with `detail`, `title`, `instance` or `type`.
+ * - `legacy`: only a `message` or an `error` member.
+ * - `unknown`: an empty body, a non-JSON body or an object with none of the above.
+ */
+export type NormalizedProblemFamily = "domain" | "validation" | "legacy" | "rfc7807" | "unknown";
 
 export type NormalizedProblem = {
   readonly family: NormalizedProblemFamily;
@@ -220,7 +231,8 @@ export function normalizeProblem(body: unknown, status: number): NormalizedProbl
 function problemFamily(value: Record<string, unknown> | undefined): NormalizedProblemFamily {
   if (!value) return "unknown";
   if (hasAny(value, "detail", "title", "type", "instance")) return "rfc7807";
-  if (hasAny(value, "errorCode", "errorLabel", "violations")) return "validation";
+  if (hasAny(value, "violations")) return "validation";
+  if (hasAny(value, "errorCode", "errorLabel")) return "domain";
   if (hasAny(value, "message", "error")) return "legacy";
   return "unknown";
 }

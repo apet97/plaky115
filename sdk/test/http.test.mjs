@@ -269,6 +269,72 @@ test("normalizes RFC, validation, and legacy problem envelopes without changing 
   }
 });
 
+test("each observed error body lands in its own problem family", async () => {
+  const violations = [{ fieldName: "title", message: "must not be blank" }];
+  const cases = [
+    {
+      name: "domain 404",
+      status: 404,
+      body: JSON.stringify({ errorCode: 1404, errorLabel: "ITEM_NOT_FOUND", message: "Item not found.", status: 404 }),
+      problem: { family: "domain", status: 404, message: "Item not found.", code: 1404, label: "ITEM_NOT_FOUND" },
+      code: 1404,
+    },
+    {
+      name: "domain 400",
+      status: 400,
+      body: JSON.stringify({ errorCode: 1400, errorLabel: "ILLEGAL_ATTRIBUTE_VALUE", message: "Illegal value.", status: 400 }),
+      problem: { family: "domain", status: 400, message: "Illegal value.", code: 1400, label: "ILLEGAL_ATTRIBUTE_VALUE" },
+      code: 1400,
+    },
+    {
+      name: "domain without a message",
+      status: 403,
+      body: JSON.stringify({ errorCode: 1403, errorLabel: "FORBIDDEN" }),
+      problem: { family: "domain", status: 403, message: "FORBIDDEN", code: 1403, label: "FORBIDDEN" },
+      code: 1403,
+    },
+    {
+      name: "validation",
+      status: 400,
+      body: JSON.stringify({ errorCode: 1000, errorLabel: "INVALID_ARGUMENT", violations }),
+      problem: { family: "validation", status: 400, message: "INVALID_ARGUMENT", code: 1000, label: "INVALID_ARGUMENT", violations },
+      code: 1000,
+    },
+    {
+      name: "problem details",
+      status: 400,
+      body: JSON.stringify({ detail: "Failed to convert 'itemId'.", instance: "/v1/public/spaces/1", status: 400, title: "Bad Request" }),
+      problem: {
+        family: "rfc7807", status: 400, message: "Failed to convert 'itemId'.",
+        title: "Bad Request", detail: "Failed to convert 'itemId'.", instance: "/v1/public/spaces/1",
+      },
+      code: undefined,
+    },
+    { name: "empty", status: 502, body: "", problem: { family: "unknown", status: 502, message: "HTTP 502" }, code: undefined },
+    {
+      name: "text",
+      status: 503,
+      body: "<html>Service Unavailable</html>",
+      problem: { family: "unknown", status: 503, message: "<html>Service Unavailable</html>" },
+      code: undefined,
+    },
+  ];
+
+  for (const testCase of cases) {
+    const fetch = async () => new Response(testCase.body, { status: testCase.status });
+    await assert.rejects(
+      request({ method: "POST", path: "/v1/problem", operationId: "problem" }, { apiKey: "test-api-key", serverURL: "https://example.test", fetch }),
+      (err) => {
+        assert.ok(err instanceof PlakyApiError, testCase.name);
+        assert.deepEqual(err.problem, testCase.problem, testCase.name);
+        assert.equal(err.message, testCase.problem.message, testCase.name);
+        assert.equal(err.code, testCase.code, testCase.name);
+        return true;
+      },
+    );
+  }
+});
+
 test("error presentation is redacted and bounded while raw body remains available", async () => {
   const secret = ["plk", "_abcdefghijklmnopqrstuvwxyz"].join("");
   const detail = `${secret}${"x".repeat(2_000)}`;
