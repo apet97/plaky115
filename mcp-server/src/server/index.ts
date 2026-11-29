@@ -62,7 +62,7 @@ export function buildServer(opts: ServerOptions): { server: McpServer; tools: Mc
   );
 
   registerDocs(server);
-  attachPlakySkills(server);
+  if (opts.mode !== "generated") attachPlakySkills(server);
 
   const createContext = (extra: ServerContext["mcpReq"], tool: McpToolDefinition): McpToolContext => {
     const attempt = createMutationAttempt(client, extra.signal);

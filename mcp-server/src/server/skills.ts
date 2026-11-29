@@ -28,9 +28,9 @@ description: Plan Plaky writes against exact targets and reconcile mutation rece
 ---
 Call plaky_plan_mutation with workflowId and input. Review the resolved targets, writeCount, requiredScopes and preview. The returned input is the canonical executable payload. Keep preview for inspection.
 
-plaky_execute_mutation_workflow defaults to dryRun: true. For an authorized write, pass the same workflowId and canonical input with explicit dryRun: false. Ordinary curated mutations require read and write. Replacing subscribers with items.overrideSubscriptions also requires destructive. Archive and delete tools require destructive scope.
+plaky_execute_mutation_workflow defaults to dryRun: true. For an authorized write, pass the same workflowId and canonical input with explicit dryRun: false. Ordinary curated mutations require read and write. Replacing subscribers with items.overrideSubscriptions also requires destructive. Archive and delete exist only as raw tools in generated or all mode and require write and destructive scopes.
 
-For itemFiles.upload, supply canonical fileBase64 and a filename, never a local filesystem path. The plan binds the decoded bytes by SHA-256. Restore the same fileBase64 to the executable input and retain its sha256. The decoded upload ceiling is 25 MiB and the configured limit may be lower.
+For itemFiles.upload, supply canonical fileBase64 and a filename, never a local filesystem path. The plan binds the decoded bytes by SHA-256. Restore the same fileBase64 to the executable input and retain its sha256. The decoded upload ceiling is 25 MiB and the configured limit may be lower. Over HTTP the whole request, including fileBase64, must also fit the server's request body limit, 4 MiB by default.
 
 Read [Receipts](references/receipts.md) before acting on a partial result.
 `,

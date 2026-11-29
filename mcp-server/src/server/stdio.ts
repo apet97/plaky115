@@ -93,7 +93,7 @@ function helpText(): string {
   return [
     "plaky115-mcp — Unofficial Plaky MCP server",
     "",
-    "MCP protocol revision 2026-07-28. Serves plaky115 workspace discovery and safe mutation skills.",
+    "MCP protocol revision 2026-07-28. Curated and all modes serve the plaky115 workspace discovery and safe mutation skills.",
     "",
     "Usage: mcp [--mode curated|generated|all] [--scope read|write|destructive ...]",
     "           [--server-url https://api.plaky.com] [--transport stdio|http] (default stdio)",
