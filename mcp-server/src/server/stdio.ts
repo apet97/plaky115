@@ -3,7 +3,7 @@ import { parseArgs } from "node:util";
 import { buildServer, startPlakyHttpServer, DEFAULT_MCP_HTTP_MAX_BODY_BYTES, MAX_MCP_HTTP_BODY_BYTES } from "./index.js";
 import { parseMode, UsageError } from "./modes.js";
 import { formatStartupError } from "./presentation.js";
-import { parseScopes } from "./scopes.js";
+import { mountedTools, parseScopes } from "./scopes.js";
 import { resolveServerURL } from "./config.js";
 
 function cliOptions() {
@@ -54,6 +54,7 @@ async function main(): Promise<void> {
   }
   const mode = parseMode(values.mode);
   const scopes = parseScopes(values.scope);
+  mountedTools(mode, scopes);
   const serverURL = resolveServerURL(
     values["server-url"],
     process.env,
@@ -127,6 +128,7 @@ function helpText(): string {
     "",
     "Mode defaults to curated. Scopes default to read when --scope is omitted.",
     "Request broad access explicitly with --mode all and repeated --scope flags.",
+    "Every curated tool needs read. A selection that mounts no tool is a usage error.",
     "",
   ].join("\n");
 }

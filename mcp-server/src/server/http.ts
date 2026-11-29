@@ -11,6 +11,7 @@ import { pipeline } from "node:stream/promises";
 import { redact } from "plaky115";
 import { buildServer, type ServerOptions } from "./index.js";
 import { UsageError } from "./modes.js";
+import { mountedTools } from "./scopes.js";
 
 export const DEFAULT_MCP_HTTP_MAX_BODY_BYTES = 4 * 1024 * 1024;
 export const MAX_MCP_HTTP_BODY_BYTES = 35 * 1024 * 1024;
@@ -125,6 +126,8 @@ function validAuthority(host: string | null): boolean {
 
 export function createPlakyHttpHandler(opts: HttpHandlerOptions): PlakyHttpHandler {
   const path = endpointPath(opts.path);
+  // buildServer runs once per request. A selection that mounts no tool fails here, before a listener exists.
+  mountedTools(opts.mode, opts.scopes);
   const hosts = (opts.allowedHostnames ?? localhostAllowedHostnames()).map(host => isIP(host) === 6 ? `[${host}]` : host);
   const origins = [...(opts.allowedOrigins ?? localhostAllowedOrigins())];
   const authenticate = authenticator(opts, hosts);

@@ -30,6 +30,16 @@ typos and unknown arguments exit with a usage error instead of broadening
 access. A literal `--help` argument prints usage and exits 0 before any other
 argument is checked; it reads no credential and starts no transport.
 
+A mode and scope selection that mounts no tool is also a usage error (exit 2,
+before any credential is read), not a server with an empty tool list. Every
+curated tool requires `read`, so `--mode curated` without `--scope read` is
+refused; `generated` and `all` are refused with `--scope destructive` alone,
+because the destructive raw tools also require `write`. The message names the
+scope to add, for example `Mode curated with scope write mounts no tools; add
+the read scope.` The programmatic `buildServer`, `createPlakyHttpHandler` and
+`startPlakyHttpServer` throw the same `UsageError` for such a selection,
+including an empty `scopes` array.
+
 Request the prior broad surface explicitly:
 
 ```bash

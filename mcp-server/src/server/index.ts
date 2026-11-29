@@ -16,8 +16,8 @@ import {
   redact,
 } from "plaky115";
 import { z } from "zod";
-import { selectTools, UsageError, type Mode } from "./modes.js";
-import { filterByScopes } from "./scopes.js";
+import { UsageError, type Mode } from "./modes.js";
+import { mountedTools } from "./scopes.js";
 import { compactByKind, compactDownloadLink, MAX_MCP_STRUCTURED_BYTES, McpResponseLimitError, serializeForMcp, structuredForMcp } from "../runtime/compaction.js";
 import { createMutationAttempt, McpMutationAttemptError, type McpAttemptSnapshot } from "../runtime/attempts.js";
 import { resolveMaxUploadBytes } from "../runtime/upload.js";
@@ -48,7 +48,7 @@ export type ServerOptions = {
 
 export function buildServer(opts: ServerOptions): { server: McpServer; tools: McpToolDefinition[] } {
   const scopes = new Set(opts.scopes);
-  const tools = filterByScopes(selectTools(opts.mode), scopes);
+  const tools = mountedTools(opts.mode, scopes);
   resolveMaxUploadBytes();
   const client = new PlakyClient({
     apiKey: opts.apiKey,
