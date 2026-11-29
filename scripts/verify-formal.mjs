@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import * as nodeModule from "node:module";
 import { homedir, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -10,7 +10,8 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 const root = fileURLToPath(new URL("../", import.meta.url));
 const digest = "936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88";
 const jar = resolve(process.env.TLA2TOOLS_JAR ?? join(homedir(), ".cache/tla2tools/v1.7.4/tla2tools.jar"));
-const java = ["-XX:+UseParallelGC", "-Xmx512m", "-cp", jar, "tlc2.TLC"];
+const jvm = ["-XX:+UseParallelGC", "-Xmx512m"];
+const tlc = ["-cp", jar, "tlc2.TLC"];
 const modules = ["MutationReceipts", "InstallerReplacement"];
 const help = "Usage: node scripts/verify-formal.mjs [--models | --mutants | --traces | --help]";
 
@@ -31,7 +32,7 @@ function verifyToolchain() {
   const hash = createHash("sha256").update(readFileSync(jar)).digest("hex");
   assert.equal(hash, digest, "tla2tools.jar SHA-256 mismatch");
   assert.match(checked("java", ["-version"]), /version "21[."]/);
-  const version = run("java", [...java, "-help"]);
+  const version = run("java", [...jvm, ...tlc, "-help"]);
   assert.equal(version.status, 1, "Unexpected TLC 2.19 help status");
   assert.match(version.output, /Version 2\.19 of 08 August 2024/);
   console.log("Java 21, TLC 2.19, tla2tools.jar v1.7.4 SHA-256 verified");
@@ -41,14 +42,20 @@ function readModel(name, extension) {
   return readFileSync(join(root, "verification", "tla", name + "." + extension), "utf8");
 }
 
-function checkModel(name, config, source) {
+// Every path a TLC process writes is inside its own run directory. TLC unpacks each standard module it parses
+// to <java.io.tmpdir>/<Module>.tla and deletes that path when its JVM exits, so two TLC processes that share
+// the host default delete each other's Naturals.tla ("Cannot find source file for module Naturals"). The JVM
+// does not take java.io.tmpdir from TMPDIR on macOS or Linux, so the property is set for each run.
+export function checkModel(name, config, source) {
   const dir = mkdtempSync(join(tmpdir(), "plaky115-tlc-"));
   try {
+    const scratch = join(dir, "java-tmp");
+    mkdirSync(scratch);
     writeFileSync(join(dir, name + ".cfg"), config);
     writeFileSync(join(dir, name + ".tla"), source);
     const start = performance.now();
-    const result = run("java", [...java, "-dfid", "100", "-workers", "1", "-seed", "1", "-fp", "0",
-      "-metadir", join(dir, "states"), name], dir);
+    const result = run("java", [...jvm, "-Djava.io.tmpdir=" + scratch, ...tlc, "-dfid", "100", "-workers", "1",
+      "-seed", "1", "-fp", "0", "-metadir", join(dir, "states"), name], dir);
     const counts = [...result.output.matchAll(/^(\d+) states generated, (\d+) distinct states found\./gm)].at(-1);
     assert.ok(counts && Number(counts[2]) > 0, result.output);
     const summary = counts[1] + " generated, " + counts[2] + " distinct, " + Math.round(performance.now() - start) + " ms";
@@ -380,6 +387,46 @@ function backupPathTrace() {
   }
 }
 
+// The trace stage rebuilds sdk/esm and mcp-server/esm in place and then imports them, so two verifiers in one
+// checkout must not run it at the same time. The lock is a directory beside the build inputs, which every
+// instance resolves to the same path whatever its TMPDIR. A lock whose owner has exited is taken over.
+const traceLock = join(root, "mcp-server", "node_modules", ".plaky115-formal-traces.lock");
+
+function ownerGone(lock) {
+  try {
+    const pid = Number(readFileSync(join(lock, "pid"), "utf8"));
+    try { process.kill(pid, 0); return false; }
+    catch (error) { return error.code === "ESRCH"; }
+  } catch {
+    try { return Date.now() - statSync(lock).mtimeMs > 30_000; }
+    catch { return false; }
+  }
+}
+
+export async function exclusive(lock, fn, pollMs = 250) {
+  for (;;) {
+    try {
+      mkdirSync(lock);
+      break;
+    } catch (error) {
+      if (error.code !== "EEXIST") throw error;
+      if (ownerGone(lock)) {
+        const stale = lock + ".stale-" + process.pid;
+        try { renameSync(lock, stale); rmSync(stale, { recursive: true, force: true }); }
+        catch { /* another waiter took it over first */ }
+      } else {
+        await new Promise(resolve => setTimeout(resolve, pollMs));
+      }
+    }
+  }
+  try {
+    writeFileSync(join(lock, "pid"), String(process.pid));
+    return await fn();
+  } finally {
+    rmSync(lock, { recursive: true, force: true });
+  }
+}
+
 async function runTraces() {
   for (const pkg of ["sdk", "mcp-server"]) checked("npm", ["--prefix", pkg, "run", "build"]);
   const failures = [];
@@ -464,7 +511,7 @@ async function main(args) {
   if (args.length === 1 && args[0] === "--help") return console.log(help);
   if (args.length > 1 || (args.length && !["--models", "--mutants", "--traces"].includes(args[0]))) throw new Error(help);
   if (args[0] !== "--traces") verifyToolchain();
-  const stages = [["--models", () => runBaselines(args[0] === "--models")], ["--mutants", () => runControls(args[0] === "--mutants")], ["--traces", runTraces]];
+  const stages = [["--models", () => runBaselines(args[0] === "--models")], ["--mutants", () => runControls(args[0] === "--mutants")], ["--traces", () => exclusive(traceLock, runTraces)]];
   for (const [flag, check] of stages) {
     if (args.length && args[0] !== flag) continue;
     try { await check(); }
