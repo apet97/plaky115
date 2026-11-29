@@ -429,6 +429,9 @@ async function runTraces() {
     "a committed create exceeding the MCP limit returns only its bounded receipt",
     "output validation, compaction and SDK size errors retain the completed mutation receipt",
   ], ["--experimental-loader", sdkLoader()]));
+  await probe("MCP abort", () => realTests("mcp-server/test/formal-abort.test.mjs", [
+    "an abort at any microtask before dispatch sends no write and leaves an unattempted receipt",
+  ], ["--experimental-loader", sdkLoader()]));
   await probe("MCP HTTP", () => realTests("mcp-server/test/formal-http.test.mjs", [
     "HTTP rejections before tool dispatch send no upstream request",
     "HTTP tool gating uses the startup scopes and verified token scopes cannot widen them",

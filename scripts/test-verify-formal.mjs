@@ -73,6 +73,7 @@ test("the full verifier exits cleanly with both complete graphs and every named 
   for (const label of ["rejected HTTP request admitted", "write dispatched after client disconnect", "response replaced after dispatch"]) {
     assert.ok(result.stdout.split("\n").some(line => line.startsWith("MUTANT MutationReceipts -> ") && line.endsWith(") " + label)), label);
   }
+  assert.ok(result.stdout.includes("mcp-server/test/formal-abort.test.mjs: 1 coupled traces passed\n"));
   assert.ok(result.stdout.includes("mcp-server/test/formal-http.test.mjs: 7 coupled traces passed\n"));
   assert.deepEqual(readdirSync(dir).filter(name => name.startsWith("plaky115-tlc-")), []);
 });
