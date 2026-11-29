@@ -16,6 +16,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"unicode"
+
+	"github.com/spf13/cobra"
 )
 
 type rawRecording struct {
@@ -986,6 +988,38 @@ func TestRawHelpIsDeterministicAndListsAllOperations(t *testing.T) {
 		if !strings.Contains(first, camelFlag(operationID)) {
 			t.Fatalf("raw help omits %s", camelFlag(operationID))
 		}
+	}
+}
+
+// Plaky ignored the header when it was observed, so the help must not suggest
+// that a key makes a repeated write safe.
+func TestIdempotencyKeyHelpStatesWhatTheHeaderDoes(t *testing.T) {
+	root, err := NewRootCommand()
+	if err != nil {
+		t.Fatal(err)
+	}
+	rawCommands, curatedCommands := 0, 0
+	var visit func(cmd *cobra.Command)
+	visit = func(cmd *cobra.Command) {
+		if flag := cmd.Flags().Lookup("idempotency-key"); flag != nil {
+			if cmd.Parent().Name() == "raw" {
+				rawCommands++
+			} else {
+				curatedCommands++
+			}
+			for _, fact := range []string{"Forwarded as the Idempotency-Key header", "observed not to deduplicate on it (2026-11-29)", "never retries a write"} {
+				if !strings.Contains(flag.Usage, fact) {
+					t.Errorf("%s --idempotency-key help %q omits %q", cmd.CommandPath(), flag.Usage, fact)
+				}
+			}
+		}
+		for _, child := range cmd.Commands() {
+			visit(child)
+		}
+	}
+	visit(root)
+	if rawCommands != 12 || curatedCommands != 4 {
+		t.Fatalf("commands with --idempotency-key: raw %d, curated %d", rawCommands, curatedCommands)
 	}
 }
 

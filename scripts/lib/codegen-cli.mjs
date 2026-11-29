@@ -1,6 +1,10 @@
 import { spawnSync } from "node:child_process";
 import { describeOperation } from "./codegen-common.mjs";
 
+// The header is sent as given. Plaky created two comments from two requests
+// with one key on 2026-11-29, so the help must not promise deduplication.
+const idempotencyKeyHelp = "Forwarded as the Idempotency-Key header. Plaky was observed not to deduplicate on it (2026-11-29). The CLI never retries a write.";
+
 export function buildCobraCommand(op) {
   const descriptor = describeOperation(op);
   const { pathParameters, queryParameters } = descriptor;
@@ -45,7 +49,7 @@ export function buildCobraCommand(op) {
     lines.push(`\tcmd.Flags().String("content-type", "", "Optional file media type, such as application/pdf")`);
   }
   if (descriptor.acceptsIdempotencyKey) {
-    lines.push(`\tcmd.Flags().String("idempotency-key", "", "Optional Idempotency-Key header. This write is sent once.")`);
+    lines.push(`\tcmd.Flags().String("idempotency-key", "", ${JSON.stringify(idempotencyKeyHelp)})`);
   }
   if (op.confirmation === "destructive") {
     lines.push(`\tcmd.Flags().Bool("confirm", false, "Confirm execution of this destructive raw operation")`);

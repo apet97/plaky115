@@ -117,7 +117,7 @@ func newItemGroupsCreateCommand(getClient clientFactory) *cobra.Command {
 	cmd.Flags().String("title", "", "Item group title (required)")
 	cmd.Flags().String("color", "", "Item group color (required)")
 	cmd.Flags().String("ranking", "", "Optional item group ranking")
-	cmd.Flags().String("idempotency-key", "", "Optional Idempotency-Key header")
+	cmd.Flags().String("idempotency-key", "", idempotencyKeyHelp)
 	cmd.Flags().Bool("dry-run", false, "Print the plan without calling the API")
 	markRequired(cmd, "space-id", "board-id", "title", "color")
 	return cmd

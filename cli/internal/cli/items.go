@@ -482,7 +482,7 @@ func newItemsMoveToGroupCommand(getClient clientFactory) *cobra.Command {
 	cmd := &cobra.Command{Use: "items-move-to-group", Short: "Move an item to a group on its board.", Args: cobra.NoArgs}
 	addItemIDFlags(cmd, false)
 	group := cmd.Flags().String("item-group-id", "", "Destination item group ID")
-	key := cmd.Flags().String("idempotency-key", "", "Optional Idempotency-Key header")
+	key := cmd.Flags().String("idempotency-key", "", idempotencyKeyHelp)
 	dry := cmd.Flags().Bool("dry-run", false, "Print the plan without calling the API")
 	markRequired(cmd, "item-group-id")
 	cmd.RunE = func(cmd *cobra.Command, _ []string) error {
@@ -539,7 +539,7 @@ func newItemsOverrideSubscriptionsCommand(getClient clientFactory) *cobra.Comman
 	clear := cmd.Flags().Bool("clear", false, "Remove all subscribers")
 	confirm := cmd.Flags().Bool("confirm", false, "Confirm replacement of all subscriptions")
 	dry := cmd.Flags().Bool("dry-run", false, "Print the plan without calling the API")
-	key := cmd.Flags().String("idempotency-key", "", "Optional Idempotency-Key header")
+	key := cmd.Flags().String("idempotency-key", "", idempotencyKeyHelp)
 	cmd.RunE = func(cmd *cobra.Command, _ []string) error {
 		ids, err := itemLocation(cmd)
 		if err != nil {

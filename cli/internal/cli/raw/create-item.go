@@ -20,6 +20,6 @@ func newCreateItemCmd(getClient ClientFactory) *cobra.Command {
 	cmd.Flags().String("space-id", "", "Represents unique space identifier across the system. (required)")
 	cmd.Flags().String("board-id", "", "Represents unique board identifier across the system. (required)")
 	cmd.Flags().String("body", "", "Request body JSON, @file.json, or @- for stdin (required)")
-	cmd.Flags().String("idempotency-key", "", "Optional Idempotency-Key header. This write is sent once.")
+	cmd.Flags().String("idempotency-key", "", "Forwarded as the Idempotency-Key header. Plaky was observed not to deduplicate on it (2026-11-29). The CLI never retries a write.")
 	return cmd
 }

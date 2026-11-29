@@ -96,7 +96,7 @@ func newItemFilesUploadCommand(getClient clientFactory) *cobra.Command {
 	cmd.Flags().String("file", "", "File to upload; use - for stdin (required)")
 	cmd.Flags().String("filename", "", "Filename; required with --file - and otherwise defaults to the path basename")
 	cmd.Flags().String("content-type", "", "Optional file media type")
-	cmd.Flags().String("idempotency-key", "", "Optional Idempotency-Key header")
+	cmd.Flags().String("idempotency-key", "", idempotencyKeyHelp)
 	markStdinConsumer(cmd, "file")
 	markRequired(cmd, "file")
 	return cmd

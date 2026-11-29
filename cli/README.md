@@ -125,7 +125,9 @@ printf '{"title":"stdin"}' | plaky115 raw create-item --space-id 123 --board-id 
 Run `plaky115 raw --help` for all 35 operations. The Go transport retries transient
 GET failures up to twice by default. Set `--max-retries 0` to disable retries.
 Writes use one attempt on fresh connections and return an unexpected-status error
-for undocumented 2xx statuses (such as HTTP 202). Stdin inputs (`--api-key-stdin`,
+for undocumented 2xx statuses (such as HTTP 202). `--idempotency-key` forwards the
+`Idempotency-Key` header and nothing more: Plaky was observed not to deduplicate
+on it on 2026-11-29, and the CLI never retries a write. Stdin inputs (`--api-key-stdin`,
 `--body @-`, and `--file -`) respect context cancellation and size bounds.
 
 ## Exit Status and Errors
