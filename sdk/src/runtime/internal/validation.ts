@@ -42,6 +42,23 @@ export function normalizeServerURL(serverURL: string): string {
   return url.toString().replace(/\/$/, "");
 }
 
+// Only printable ASCII reaches the wire as the same bytes from every client.
+// The platform's own header rule also admits tab, DEL and U+0080 to U+00FF:
+// fetch sends those as single Latin-1 bytes, and another runtime sends them as
+// UTF-8 or refuses them. The message never quotes the value, which is the
+// caller's and may be one they treat as a secret.
+const IDEMPOTENCY_KEY = "idempotencyKey must be printable ASCII (U+0020 to U+007E) and must not be blank";
+
+export function assertIdempotencyKey(value: unknown): asserts value is string {
+  if (typeof value !== "string" || value.trim() === "") throw new TypeError(IDEMPOTENCY_KEY);
+  assertIdempotencyHeaderValue(value);
+}
+
+// For the same header supplied through `headers`, where an empty value removes it.
+export function assertIdempotencyHeaderValue(value: string): void {
+  if (!/^[\x20-\x7e]*$/.test(value)) throw new TypeError(IDEMPOTENCY_KEY);
+}
+
 export function validateRequestOptions(opts: PlakyRequestOptions): {
   serverURL: string;
   timeoutMs: number;
@@ -54,6 +71,7 @@ export function validateRequestOptions(opts: PlakyRequestOptions): {
   validateTimeout(timeoutMs);
   validateRetries(maxRetries);
   validateResponseLimit(maxResponseBytes);
+  if (opts.idempotencyKey !== undefined && opts.idempotencyKey !== null) assertIdempotencyKey(opts.idempotencyKey);
   return { serverURL: normalizeServerURL(opts.serverURL), timeoutMs, maxRetries, maxResponseBytes };
 }
 

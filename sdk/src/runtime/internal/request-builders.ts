@@ -1,6 +1,7 @@
 import { idPathSegment, unpairedSurrogate } from "../../client/path.js";
 import { buildUserAgent } from "../user-agent.js";
 import { rememberApiKey, type ApiKeyHold } from "./secrets.js";
+import { assertIdempotencyHeaderValue } from "./validation.js";
 import type { PlakyRequestOptions, RawRequest } from "../http.js";
 import type { HeaderProvider, QueryParams } from "../types.js";
 
@@ -70,6 +71,11 @@ export async function resolveHeaders(headers: HeaderProvider | undefined): Promi
 export function mergeHeadersInto(target: Headers, source?: HeadersInput): void {
   if (!source) return;
 
+  // Read before the platform does: its own error for a value it refuses quotes that value.
+  const entries: Iterable<readonly unknown[]> = Symbol.iterator in source ? source : Object.entries(source);
+  for (const [name, value] of entries) {
+    if (String(name).toLowerCase() === "idempotency-key") assertIdempotencyHeaderValue(String(value));
+  }
   new Headers(source).forEach((value, key) => {
     if (value === "") target.delete(key);
     else target.set(key, value);

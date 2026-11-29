@@ -175,10 +175,10 @@ export class ItemsResource {
   create(params: ItemCreateParams, options?: ResourceRequestOverrides): Promise<ItemShape | DryRunPlan>;
   async create(params: ItemCreateParams, options?: ResourceRequestOverrides): Promise<ItemShape | DryRunPlan> {
     const normalized = normalizeItemCreatePlan(params);
+    const idempotencyKey = resolveExplicitIdempotencyKey(params, options);
     if (params.dryRun === true) {
       return planMutation(normalized);
     }
-    const idempotencyKey = resolveExplicitIdempotencyKey(params, options);
     return requestObject<ItemShape>(
       this.client,
       {
@@ -198,6 +198,7 @@ export class ItemsResource {
   moveToGroup(params: ItemMoveToGroupParams, options?: ResourceRequestOverrides): Promise<ItemShape | DryRunPlan>;
   async moveToGroup(params: ItemMoveToGroupParams, options?: ResourceRequestOverrides): Promise<ItemShape | DryRunPlan> {
     const plan = normalizeMoveToGroupPlan(params);
+    const idempotencyKey = resolveExplicitIdempotencyKey(params, options);
     if (params.dryRun === true) return planMutation(plan);
     return requestObject<ItemShape>(this.client, {
       method: "PATCH",
@@ -205,7 +206,7 @@ export class ItemsResource {
       operationId: "moveItemToGroup",
       expectedStatuses: [200],
       body: plan.body,
-    }, { ...options, idempotencyKey: resolveExplicitIdempotencyKey(params, options) });
+    }, { ...options, idempotencyKey });
   }
 
   async getSubscriptions(params: ItemSubscriptionsParams, options?: ResourceRequestOverrides): Promise<ItemSubscriptionShape> {
@@ -242,6 +243,7 @@ export class ItemsResource {
   overrideSubscriptions(params: ItemOverrideSubscriptionsParams, options?: ResourceRequestOverrides): Promise<void | DryRunPlan>;
   async overrideSubscriptions(params: ItemOverrideSubscriptionsParams, options?: ResourceRequestOverrides): Promise<void | DryRunPlan> {
     const plan = normalizeOverrideSubscriptionsPlan(params);
+    const idempotencyKey = resolveExplicitIdempotencyKey(params, options);
     if (params.dryRun === true) return planMutation(plan);
     await this.client.request<void>({
       method: "PUT",
@@ -250,7 +252,7 @@ export class ItemsResource {
       expectedStatuses: [200],
       body: plan.body,
       responseType: "void",
-    }, { ...options, idempotencyKey: resolveExplicitIdempotencyKey(params, options) });
+    }, { ...options, idempotencyKey });
   }
 
   async delete(params: ItemDeleteParams, options?: ResourceRequestOverrides): Promise<void> {
@@ -296,10 +298,10 @@ export class ItemsResource {
   updateFields(params: ItemUpdateFieldsParams, options?: ResourceRequestOverrides): Promise<ItemShape | DryRunPlan>;
   async updateFields(params: ItemUpdateFieldsParams, options?: ResourceRequestOverrides): Promise<ItemShape | DryRunPlan> {
     const normalized = normalizeItemUpdateFieldsPlan(params);
+    const idempotencyKey = resolveExplicitIdempotencyKey(params, options);
     if (params.dryRun === true) {
       return planMutation(normalized);
     }
-    const idempotencyKey = resolveExplicitIdempotencyKey(params, options);
     return requestObject<ItemShape>(
       this.client,
       {
