@@ -136,12 +136,33 @@ test("a transport failure that quotes the key keeps its type but not the key", a
   assert.ok(error.cause.cause instanceof RangeError);
   assert.equal(outer.message, `fetch failed for X-API-Key ${key}`);
 
-  const plain = new TypeError("fetch failed");
+  const plain = Object.assign(new TypeError("fetch failed"), { code: "ECONNRESET", errno: -54, syscall: "read" });
   const untouched = await failure(request(
     { method: "GET", path: "/v1/public/spaces" },
     { apiKey: key, serverURL: "https://example.test", fetch: async () => { throw plain; } },
   ));
   assert.equal(untouched.cause, plain);
+});
+
+test("a transport failure that carries the request or nested failures does not present the key", async () => {
+  const key = opaqueKey("carried");
+  const thrown = [
+    Object.assign(new TypeError("fetch failed"), { config: { headers: new Headers({ "X-API-Key": key }) } }),
+    Object.assign(new TypeError("fetch failed"), { config: { headers: { "X-API-Key": key } } }),
+    Object.assign(new TypeError("fetch failed"), { requestLine: `GET / X-API-Key: ${key}` }),
+    new AggregateError([new Error(`connect failed with ${key}`)], "all attempts failed"),
+  ];
+  for (const cause of thrown) {
+    const error = await failure(request(
+      { method: "GET", path: "/v1/public/spaces" },
+      { apiKey: key, serverURL: "https://example.test", fetch: async () => { throw cause; } },
+    ));
+    assert.ok(error instanceof PlakyConnectionError);
+    assertNeverPresented(error, key);
+    assert.notEqual(error.cause, cause);
+    assert.equal(Object.getPrototypeOf(error.cause), Object.getPrototypeOf(cause));
+    assert.equal(error.cause.message, cause.message);
+  }
 });
 
 test("every key an API key provider returns is redacted, including after rotation", async () => {
@@ -161,6 +182,13 @@ test("short configured values do not mangle ordinary text", () => {
     const text = `a ${apiKey.trim()} of testing keys abc12345`;
     assert.equal(redact(text), text);
   }
+});
+
+test("redaction stays idempotent when a configured value is part of the marker", () => {
+  new PlakyClient({ apiKey: MARKER.slice(1, -1) });
+  const once = redact(`before ${opaqueKey("unconfigured")} ${MARKER} after`);
+  assert.equal(redact(once), once);
+  assert.equal(redact(MARKER), MARKER);
 });
 
 test("a well-formed key is redacted by the pattern exactly as before", () => {

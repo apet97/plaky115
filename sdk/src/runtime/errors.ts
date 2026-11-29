@@ -21,18 +21,20 @@ export class PlakyError extends Error {
 }
 
 // A cause is foreign: a fetch implementation or parser may quote a credential
-// in it. A cause that redaction would not change is kept as the same object.
-// Otherwise it is replaced by a copy with the same prototype that carries only
-// the redacted name, message, stack, code and cause. A chain is cut after
-// MAX_CAUSE_DEPTH nested causes.
+// in its text or carry the request on a property. A cause is kept as the same
+// object only when redaction changes none of its message, stack and nested
+// causes and its own enumerable properties are primitives redaction does not
+// change. Otherwise it is replaced by a copy with the same prototype that
+// carries only the redacted name, message, stack, code and cause. A chain is
+// cut after MAX_CAUSE_DEPTH nested causes.
 function redactCause(cause: unknown, depth: number): unknown {
   if (typeof cause === "string") return redact(cause);
-  if (!(cause instanceof Error)) return cause;
+  if (!(cause instanceof Error) || cause instanceof PlakyError) return cause;
 
   const message = redact(cause.message);
   const stack = cause.stack === undefined ? undefined : redact(cause.stack);
   const nested = depth < MAX_CAUSE_DEPTH ? redactCause(cause.cause, depth + 1) : undefined;
-  if (message === cause.message && stack === cause.stack && nested === cause.cause) return cause;
+  if (message === cause.message && stack === cause.stack && nested === cause.cause && !carriesUncheckedValue(cause, depth)) return cause;
 
   const safe: Error & { code?: unknown } = new Error(message, nested === undefined ? undefined : { cause: nested });
   Object.setPrototypeOf(safe, Object.getPrototypeOf(cause) as object);
@@ -43,6 +45,15 @@ function redactCause(cause: unknown, depth: number): unknown {
   if (typeof code === "string") safe.code = redact(code);
   else if (typeof code === "number") safe.code = code;
   return safe;
+}
+
+function carriesUncheckedValue(error: Error, depth: number): boolean {
+  for (const [key, value] of Object.entries(error)) {
+    if (key === "cause") continue;
+    if (typeof value === "string" ? redact(value) !== value : typeof value === "function" || (typeof value === "object" && value !== null)) return true;
+  }
+  const errors = (error as { errors?: unknown }).errors;
+  return Array.isArray(errors) && (depth >= MAX_CAUSE_DEPTH || errors.some((entry) => redactCause(entry, depth + 1) !== entry));
 }
 
 export class PlakyConnectionError extends PlakyError {}

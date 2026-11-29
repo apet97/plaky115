@@ -12,7 +12,7 @@ let rememberedForms: readonly string[] | undefined;
 
 export function rememberApiKey(apiKey: string): void {
   const key = apiKey.trim();
-  if (key.length < MIN_REMEMBERED_KEY_LENGTH) return;
+  if (key.length < MIN_REMEMBERED_KEY_LENGTH || PLAKY_API_KEY_REDACTION_MARKER.includes(key)) return;
   if (rememberedKeys.delete(key)) {
     rememberedKeys.add(key);
     return;
