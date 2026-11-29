@@ -488,3 +488,22 @@ test("context-free redaction knows the 64 most recently used keys and no request
   const known = inFlight.filter(([key]) => redact(key) === MARKER);
   assert.equal(known.length, 64);
 });
+
+test("a key a provider returns after its request has settled is not held for the life of the process", async () => {
+  const key = opaqueKey("late");
+  let fetched = 0;
+  let resolveKey;
+  const client = new PlakyClient({
+    apiKey: () => new Promise((resolve) => { resolveKey = resolve; }),
+    serverURL: "https://example.test", timeoutMs: 5, maxRetries: 0,
+    fetch: async () => { fetched++; return Response.json({ id: 1 }); },
+  });
+  const error = await failure(client.users.me());
+  assert.equal(error.name, "PlakyTimeoutError");
+  resolveKey(key);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(fetched, 0);
+  assert.equal(redact(key), MARKER);
+  for (let index = 0; index < 64; index++) new PlakyClient({ apiKey: opaqueKey("other") });
+  assert.equal(redact(key), key);
+});

@@ -51,15 +51,18 @@ export type ApiKeyHold = {
 // request produces is built while its keys are held.
 export function holdApiKeys(): ApiKeyHold {
   const keys = new Set<string>();
+  let released = false;
   return {
     add(apiKey) {
       const key = trackedKey(apiKey);
-      if (key === undefined || keys.has(key)) return;
+      // A provider can answer after its request timed out; nothing would release that key.
+      if (released || key === undefined || keys.has(key)) return;
       keys.add(key);
       heldKeys.set(key, (heldKeys.get(key) ?? 0) + 1);
       rememberedForms = undefined;
     },
     release() {
+      released = true;
       for (const key of keys) {
         const holders = (heldKeys.get(key) ?? 1) - 1;
         if (holders > 0) heldKeys.set(key, holders);
