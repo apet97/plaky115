@@ -173,6 +173,14 @@ most 100 entries of `{"fieldName":"...","message":"..."}`). A problem-details
 body (`detail`, `instance`, `status`, `title`) states none of the three, and a
 download-link failure never carries them.
 
+Redaction changes text only. The envelope and the `items-bulk-update` report
+are always valid JSON, and a number in them (`code`, `status`, `total`) is
+never altered, even when the configured key is all digits and those digits
+occur in it. `message` and `detail` quote the response body as text, where the
+same digits are replaced: read `code`, `label` and `violations`, not the quoted
+body. An `itemId` in the report is the caller's own input and is printed as
+given.
+
 ## See Also
 
 - [Repository README](https://github.com/apet97/plaky115#readme)

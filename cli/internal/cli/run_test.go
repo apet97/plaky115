@@ -111,6 +111,112 @@ func TestBulkUpdateChecksEveryBodyAgainstTheOperationSchemaBeforeWriting(t *test
 	}
 }
 
+// A configured key made only of digits also occurs inside ordinary numbers and
+// IDs. Redaction may rewrite free text and string fields. It never rewrites a
+// number, and what the CLI prints as JSON stays JSON.
+func TestDigitsOnlyKeyLeavesNumbersAndJSONIntact(t *testing.T) {
+	const (
+		key    = "123456789"
+		id     = "91234567893" // contains the key
+		marked = "9[REDACTED_PLAKY_API_KEY]3"
+	)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if strings.Contains(r.URL.Path, "/items/7") {
+			_, _ = w.Write([]byte(`{"id":7}`))
+			return
+		}
+		w.Header().Set("X-Request-ID", "req-"+id)
+		w.Header().Set("Retry-After", "2")
+		w.WriteHeader(http.StatusBadRequest)
+		_, _ = w.Write([]byte(`{"errorCode":` + id + `,"errorLabel":"LABEL_` + id + `","message":"item ` + id + ` not found","status":400,` +
+			`"violations":[{"fieldName":"field` + id + `","message":"id ` + id + `"}]}`))
+	}))
+	defer server.Close()
+	t.Setenv("PLAKY115_API_KEY", key)
+	run := func(args ...string) (int, string, string) {
+		var stdout, stderr bytes.Buffer
+		code := Run(append([]string{"--server-url", server.URL, "--max-retries", "0"}, args...), &stdout, &stderr)
+		return code, stdout.String(), stderr.String()
+	}
+	// decode reads one JSON value and nothing after it, keeping every number
+	// as the digits that were printed.
+	decode := func(text string, into any) {
+		t.Helper()
+		decoder := json.NewDecoder(strings.NewReader(text))
+		decoder.UseNumber()
+		if err := decoder.Decode(into); err != nil {
+			t.Fatalf("not JSON: %v: %s", err, text)
+		}
+		if decoder.More() {
+			t.Fatalf("more than one JSON value: %s", text)
+		}
+	}
+	get := []string{"raw", "get-item", "--space-id", "1", "--board-id", "2", "--item-id", id}
+
+	// Text mode prints the body as free text, so the key's digits go.
+	code, stdout, stderr := run(get...)
+	if code != ExitAPI || stdout != "" || strings.Contains(stderr, key) || !strings.Contains(stderr, "status=400") {
+		t.Fatalf("text: exit %d, stdout %q, stderr %s", code, stdout, stderr)
+	}
+
+	// The envelope is one JSON object. Its numbers are exact, its strings
+	// are redacted.
+	code, stdout, stderr = run(append([]string{"--json"}, get...)...)
+	var envelope struct {
+		Error struct {
+			Message      string
+			Category     string
+			Status       json.Number
+			Code         json.Number
+			RetryAfterMs json.Number
+			RequestID    string `json:"requestId"`
+			Label        string
+			Violations   []plakysdk.Violation
+		}
+	}
+	decode(stderr, &envelope)
+	got := envelope.Error
+	if code != ExitAPI || stdout != "" || got.Category != "api" || got.Status != "400" || got.Code != id || got.RetryAfterMs != "2000" {
+		t.Fatalf("envelope numbers: exit %d, stdout %q, %s", code, stdout, stderr)
+	}
+	if got.RequestID != "req-"+marked || got.Label != "LABEL_"+marked || strings.Contains(got.Message, key) ||
+		!reflect.DeepEqual(got.Violations, []plakysdk.Violation{{FieldName: "field" + marked, Message: "id " + marked}}) {
+		t.Fatalf("envelope strings: %s", stderr)
+	}
+
+	// The bulk report is one JSON array. An item ID is the caller's own
+	// input and is reported exactly; the failure text is redacted.
+	path := filepath.Join(t.TempDir(), "batch.json")
+	if err := os.WriteFile(path, []byte(`[{"spaceId":1,"boardId":2,"itemId":`+id+`,"body":{}},{"spaceId":1,"boardId":2,"itemId":"7","body":{}}]`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	code, stdout, stderr = run("--json", "items-bulk-update", "--file", path)
+	var report []struct {
+		ItemID           any `json:"itemId"`
+		Status           string
+		Detail           string
+		Attempted        bool
+		MayHaveCommitted bool
+	}
+	decode(stdout, &report)
+	if code != ExitUncertainWrite || len(report) != 2 || report[0].ItemID != id || report[0].Status != "failed" || !report[0].Attempted || report[0].MayHaveCommitted ||
+		strings.Contains(report[0].Detail, key) || !strings.Contains(report[0].Detail, marked) ||
+		report[1].ItemID != "7" || report[1].Status != "completed" {
+		t.Fatalf("bulk report: exit %d, %s", code, stdout)
+	}
+	var partial struct {
+		Error struct {
+			Category          string
+			Incomplete, Total json.Number
+		}
+	}
+	decode(stderr, &partial)
+	if partial.Error.Category != "partial" || partial.Error.Incomplete != "1" || partial.Error.Total != "2" {
+		t.Fatalf("bulk envelope: %s", stderr)
+	}
+}
+
 // reflectingServer answers every request with the caller's API key in the
 // error body and in X-Request-ID, as a misbehaving upstream or proxy could.
 func reflectingServer(t *testing.T) *httptest.Server {

@@ -237,8 +237,8 @@ func TestClientDoReturnsStructuredAPIError(t *testing.T) {
 	if apiErr.Status != http.StatusUnprocessableEntity || apiErr.RequestID != "req-fixture" {
 		t.Fatalf("APIError = %#v", apiErr)
 	}
-	if !bytes.Equal(apiErr.Body, []byte(`{"message":"invalid"}`)) {
-		t.Fatalf("body = %s", apiErr.Body)
+	if apiErr.Message != `{"message":"invalid"}` {
+		t.Fatalf("message = %s", apiErr.Message)
 	}
 }
 

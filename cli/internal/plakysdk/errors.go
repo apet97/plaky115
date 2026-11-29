@@ -177,11 +177,14 @@ type Violation struct {
 // APIError is an HTTP error status. Code, Label and Violations are the API's
 // numeric errorCode, its errorLabel and its violations when the body states
 // them. All text is redacted.
+//
+// Message is the response body as redacted text. It is not a JSON document: a
+// configured key made of digits is also replaced inside a number. Read the
+// structured fields, which are decoded from the body before redaction.
 type APIError struct {
 	Status       int
 	Message      string
 	RequestID    string
-	Body         []byte
 	RetryAfterMs *int64
 	Code         *int64
 	Label        string
@@ -254,8 +257,7 @@ func formatStatusError(status int, requestID, message string) string {
 }
 
 func (r Redactor) decodeError(status int, body []byte, header http.Header) *APIError {
-	redacted := r.Redact(string(body))
-	apiErr := &APIError{Status: status, Message: redacted, RequestID: r.Redact(header.Get("X-Request-ID")), RetryAfterMs: parseRetryAfter(header.Get("Retry-After"), time.Now()), Body: []byte(redacted)}
+	apiErr := &APIError{Status: status, Message: r.Redact(string(body)), RequestID: r.Redact(header.Get("X-Request-ID")), RetryAfterMs: parseRetryAfter(header.Get("Retry-After"), time.Now())}
 	r.readProblem(body, apiErr)
 	return apiErr
 }

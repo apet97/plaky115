@@ -775,11 +775,8 @@ func TestGoSDKErrorBodyIsRedacted(t *testing.T) {
 	if !errors.As(err, &apiErr) {
 		t.Fatalf("error type = %T", err)
 	}
-	if strings.Contains(apiErr.Message, key) || strings.Contains(string(apiErr.Body), key) {
-		t.Fatalf("APIError leaked key: message=%q body=%q", apiErr.Message, string(apiErr.Body))
-	}
-	if !strings.Contains(apiErr.Message, "[REDACTED_PLAKY_API_KEY]") || !strings.Contains(string(apiErr.Body), "[REDACTED_PLAKY_API_KEY]") {
-		t.Fatalf("APIError missing redaction marker: message=%q body=%q", apiErr.Message, string(apiErr.Body))
+	if strings.Contains(apiErr.Message, key) || !strings.Contains(apiErr.Message, "[REDACTED_PLAKY_API_KEY]") {
+		t.Fatalf("APIError message = %q", apiErr.Message)
 	}
 }
 

@@ -178,7 +178,7 @@ func TestClientRedactsItsOwnKeyFromEveryResponseDerivedError(t *testing.T) {
 				text := err.Error()
 				var apiErr *APIError
 				if errors.As(err, &apiErr) {
-					text += apiErr.Message + string(apiErr.Body) + apiErr.RequestID
+					text += apiErr.Message + apiErr.RequestID
 				}
 				if strings.Contains(text, key) || !strings.Contains(text, apiKeyRedactionMarker) {
 					t.Fatalf("error text = %q", text)
@@ -196,7 +196,7 @@ func TestSecretAPIErrorBodyUsesCanonicalMarker(t *testing.T) {
 
 	apiErr := Redactor{}.decodeError(400, body, http.Header{"X-Request-Id": {"request-id"}})
 	want := `{"message":"` + corpus.Marker + ` then ` + corpus.Marker + `"}`
-	if apiErr.Message != want || string(apiErr.Body) != want {
-		t.Fatalf("redacted API error = %q / %q, want %q", apiErr.Message, apiErr.Body, want)
+	if apiErr.Message != want {
+		t.Fatalf("redacted API error = %q, want %q", apiErr.Message, want)
 	}
 }
