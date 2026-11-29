@@ -852,16 +852,25 @@ func TestRawUploadItemFileValidationAndMultipart(t *testing.T) {
 		args    []string
 		stdin   string
 		wantErr string
+		curated bool
 	}{
 		{name: "missing file", args: base, wantErr: "--file is required"},
 		{name: "stdin missing filename", args: append(append([]string{}, base...), "--file", "-"), stdin: "bytes", wantErr: "--filename is required"},
 		{name: "unreadable file", args: append(append([]string{}, base...), "--file", filepath.Join(t.TempDir(), "missing.bin")), wantErr: "open --file"},
+		{name: "stdin filename is the current directory", args: append(append([]string{}, base...), "--file", "-", "--filename", "."), stdin: "bytes", wantErr: "upload filename must not be a dot segment"},
+		{name: "stdin filename is the parent directory", args: append(append([]string{}, base...), "--file", "-", "--filename", ".."), stdin: "bytes", wantErr: "upload filename must not be a dot segment"},
+		{name: "path filename override is the parent directory", args: append(append([]string{}, base...), "--file", filepath.Join(t.TempDir(), "missing.bin"), "--filename", ".."), wantErr: "upload filename must not be a dot segment"},
+		{name: "curated upload filename is the parent directory", curated: true, args: []string{"item-files-upload", "--space-id", "1", "--board-id", "2", "--item-id", "3", "--file", "-", "--filename", ".."}, stdin: "bytes", wantErr: "upload filename must not be a dot segment"},
 	}
 	for _, probe := range probes {
 		t.Run(probe.name, func(t *testing.T) {
 			server, rec := rawRecorder(t)
 			defer server.Close()
-			args := append([]string{"--api-key", "from-flag", "--server-url", server.URL, "raw"}, probe.args...)
+			args := []string{"--api-key", "from-flag", "--server-url", server.URL}
+			if !probe.curated {
+				args = append(args, "raw")
+			}
+			args = append(args, probe.args...)
 			out, err := executeRootWithInput(t, bytes.NewBufferString(probe.stdin), args...)
 			if err == nil || !strings.Contains(err.Error(), probe.wantErr) {
 				t.Fatalf("error = %v, want %q; output %s", err, probe.wantErr, out)

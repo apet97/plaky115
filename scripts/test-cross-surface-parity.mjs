@@ -347,7 +347,15 @@ before(async () => {
   ({ client: mcpClient, handle: mcpServer } = await connectMcpServer(server, "plaky115-parity"));
 });
 
-async function startCliRecorder() {
+let cliRecorderReady;
+
+// Both CLI suites share one binary and one loopback recorder.
+function startCliRecorder() {
+  cliRecorderReady ??= buildCliAndRecorder();
+  return cliRecorderReady;
+}
+
+async function buildCliAndRecorder() {
   tmpDir = mkdtempSync(join(tmpdir(), "plaky115-parity-"));
   uploadPath = join(tmpDir, "parity.txt");
   writeFileSync(uploadPath, "parity");
@@ -514,6 +522,80 @@ async function rejectsBeforeDispatch(surface, op, name, value) {
   }
   assert.equal(store.length, before, `${surface} ${op.operationId} dispatched ${name}=${value}`);
 }
+
+// One input, two generated surfaces. A probe gives the raw MCP arguments and the
+// raw CLI flags for the same request. "accept" requires one identical upstream
+// request from each surface, "reject" requires none from either and CLI exit
+// status 1, and "agree" requires only that the two surfaces decide alike.
+const UPLOAD = "__PARITY_UPLOAD__";
+const uploadBytes = Buffer.from("parity").toString("base64");
+
+function uploadName(fileName, expect) {
+  return {
+    name: `uploadItemFile file name ${JSON.stringify(fileName)}`, operationId: "uploadItemFile", expect,
+    mcp: { fileBase64: uploadBytes, fileName }, cli: ["--file", UPLOAD, "--filename", fileName],
+  };
+}
+
+function jsonBody(operationId, name, json, expect) {
+  return { name: `${operationId} ${name}`, operationId, expect, mcp: { body: JSON.parse(json) }, cli: ["--body", json] };
+}
+
+const DECISION_PROBES = [
+  uploadName(".", "reject"),
+  uploadName("..", "reject"),
+  uploadName("...", "accept"),
+  uploadName(".hidden", "accept"),
+  // The metadata states only a length for a renamed file, so neither raw
+  // surface can tell a dot segment from another name.
+  jsonBody("updateItemFile", "name ..", '{"name":".."}', "agree"),
+];
+
+function pathParameterNames(operationId) {
+  return (metadata.operations.find((candidate) => candidate.operationId === operationId).parameters ?? [])
+    .filter((parameter) => parameter.in === "path").map((parameter) => parameter.name);
+}
+
+async function decideMcp(op, input) {
+  const before = mcpStore.length;
+  const path = Object.fromEntries(pathParameterNames(op.operationId).map((name) => [name, ID[name]]));
+  const response = await mcpClient.callTool({ name: op.mcpName, arguments: { ...path, ...input } });
+  return { decision: response.isError === true ? "reject" : "accept", requests: mcpStore.slice(before).map(dissect) };
+}
+
+async function decideCli(op, flags) {
+  const before = cliStore.length;
+  const path = pathParameterNames(op.operationId).flatMap((name) => [`--${camelToKebab(name)}`, String(ID[name])]);
+  const args = ["--api-key", "ci-stub", "--server-url", cliBase, "raw", op.cliCmd, ...path,
+    ...flags.map((value) => value === UPLOAD ? uploadPath : value)];
+  let exitCode = 0;
+  try {
+    await execFileAsync(binPath, args, { env: { ...process.env, PLAKY115_API_KEY: "", PLAKY115_API_KEY_AUTH: "" } });
+  } catch (error) {
+    exitCode = error.code;
+  }
+  return { decision: exitCode === 0 ? "accept" : "reject", exitCode, requests: cliStore.slice(before).map(dissect) };
+}
+
+describe("raw CLI and raw MCP reach the same decision", () => {
+  before(startCliRecorder);
+  for (const probe of DECISION_PROBES) {
+    test(probe.name, async () => {
+      const op = operations.find((candidate) => candidate.operationId === probe.operationId);
+      const mcp = await decideMcp(op, probe.mcp);
+      const cli = await decideCli(op, probe.cli);
+      const expected = typeof probe.expect === "string" ? { mcp: probe.expect, cli: probe.expect } : probe.expect;
+      if (probe.expect === "agree") assert.equal(cli.decision, mcp.decision, `CLI ${cli.decision}, MCP ${mcp.decision}`);
+      else assert.deepEqual({ mcp: mcp.decision, cli: cli.decision }, expected);
+      for (const [surface, result] of [["MCP", mcp], ["CLI", cli]]) {
+        assert.equal(result.requests.length, result.decision === "accept" ? 1 : 0,
+          `${surface} ${result.decision} with ${result.requests.length} upstream requests`);
+      }
+      if (cli.decision === "reject") assert.equal(cli.exitCode, 1, "a CLI validation failure exits 1");
+      if (cli.decision === "accept" && mcp.decision === "accept") assert.deepEqual(cli.requests[0], mcp.requests[0]);
+    });
+  }
+});
 
 for (const [surface, capture] of [["SDK", captureSdk], ["MCP", captureMcp], ["CLI", captureCli]]) {
   describe(`${surface} wire parity`, () => {

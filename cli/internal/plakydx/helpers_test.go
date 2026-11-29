@@ -147,6 +147,8 @@ func TestValidateUploadMetadataMatchesUploadPolicy(t *testing.T) {
 		{name: "filename too long", fileName: strings.Repeat("a", MaxUploadFilenameBytes+1), media: "text/plain"},
 		{name: "multibyte filename too long", fileName: strings.Repeat("é", 128), media: "text/plain"},
 		{name: "path separator", fileName: "dir/file.txt", media: "text/plain"},
+		{name: "current directory segment", fileName: ".", media: "text/plain"},
+		{name: "parent directory segment", fileName: "..", media: "text/plain"},
 		{name: "control character", fileName: "line\nfeed.txt", media: "text/plain"},
 		{name: "invalid media type", fileName: "file.txt", media: "text/plain\r\n"},
 	} {

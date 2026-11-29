@@ -443,6 +443,9 @@ func ValidateUploadMetadata(fileName, contentType string) (string, error) {
 	if fileName == "" {
 		return "", fmt.Errorf("upload filename must be non-empty")
 	}
+	if fileName == "." || fileName == ".." {
+		return "", fmt.Errorf("upload filename must not be a dot segment")
+	}
 	if strings.ContainsAny(fileName, `/\\`) || !utf8.ValidString(fileName) || len([]byte(fileName)) > MaxUploadFilenameBytes {
 		return "", fmt.Errorf("upload filename must be a safe UTF-8 name of at most %d bytes", MaxUploadFilenameBytes)
 	}
