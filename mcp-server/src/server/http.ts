@@ -56,6 +56,7 @@ function rejection(status: number, error: string): Response {
     headers: {
       ...securityHeaders,
       ...(status === 401 ? { "www-authenticate": "Bearer" } : {}),
+      ...(status === 405 ? { allow: "POST" } : {}),
     },
   });
 }
@@ -199,6 +200,7 @@ async function dispatchNodeRequest(
   const headers = new Headers();
   for (let i = 0; i < req.rawHeaders.length; i += 2) headers.append(req.rawHeaders[i]!, req.rawHeaders[i + 1]!);
   const method = req.method ?? "GET";
+  if (/^(?:CONNECT|TRACE|TRACK)$/i.test(method)) return rejection(405, "Method not allowed");
   const hasBody = method !== "GET" && method !== "HEAD";
   if (!hasBody && (headers.has("transfer-encoding") || Number(headers.get("content-length")) > 0)) {
     return rejection(400, "Unexpected request body");

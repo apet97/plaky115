@@ -383,6 +383,18 @@ test("a client disconnect during target resolution aborts the read and dispatche
   assert.deepEqual(calls.map(init => init.method), ["GET"]);
 });
 
+test("TRACE is refused as a disallowed method with or without credentials", async t => {
+  const server = await startPlakyHttpServer({ ...options, host: "127.0.0.1", port: 0 });
+  t.after(server.close);
+  for (const headers of [{}, { authorization: "Bearer " + token }]) {
+    const response = await send(server, { method: "TRACE", headers }).response;
+    assert.equal(response.status, 405);
+    assert.equal(response.headers.allow, "POST");
+    checkHeaders({ headers: new Headers(response.headers) });
+    assert.deepEqual(JSON.parse(response.text), { error: "Method not allowed" });
+  }
+});
+
 test("shutdown lets a dispatched write finish and delivers its receipt", { timeout: 5000 }, async t => {
   const server = await startPlakyHttpServer({ ...options, host: "127.0.0.1", port: 0 });
   t.after(server.close);
