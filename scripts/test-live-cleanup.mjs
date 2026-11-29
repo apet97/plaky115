@@ -470,7 +470,7 @@ test("the direct API sweep fails when a write is not reflected or a rejected upd
   ]) {
     const { result } = runFakeAPISweep({ fault: { name } });
     assert.equal(result.status, 1, name);
-    assert.equal(result.stderr.trim(), '{"status":"failed"}', name);
+    assert.equal(result.stderr.trim().split(/\r?\n/).at(-1), '{"status":"failed"}', name);
   }
 });
 

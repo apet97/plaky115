@@ -73,17 +73,24 @@ item or comment ID and a read-back after every write:
 
 A board without a `NUMBER`, `STRING`, or `RICH_TEXT` field reports the field
 steps, including the curated update, as `SKIP_PREREQUISITE`; the sweep never
-creates or guesses a field, and the comment and reaction steps still run.
-`SKIP_UNSUPPORTED` marks a check that a surface cannot observe, so it is not
-counted as a pass:
+creates or guesses a field, and the comment and reaction steps still run. Every
+section must select the same field as the first one, so a surface that reads
+the board differently fails the run instead of skipping.
 
-- MCP compact output omits board field definitions and comment `updatedAt`.
-  The MCP section selects its field from a direct API board read and checks
-  only the comment `content`.
-- MCP reads item field values through `plaky_find` with `includeRaw`. If that
-  payload carries no field values, the read-back uses a direct API read.
-- SDK, CLI, and MCP discard the body of a void response, so only the direct
-  API section asserts that the comment delete returned an empty body.
+`SKIP_UNSUPPORTED` marks a check that the sweep cannot make through a surface,
+so it is not counted as a pass. A passing run always reports these entries:
+
+- `tool plaky_get_board fields` and `updateItemComment.updatedAt` on MCP. The
+  sweep selects the MCP field from a direct API board read and checks only the
+  comment `content`, because the compact MCP board and comment results carry a
+  field count and no `updatedAt`.
+- `deleteItemComment.emptyBody` on SDK, CLI, and MCP. Their void results are
+  `undefined` or an `ok` receipt, so only the direct API section asserts that
+  the comment delete returned an empty body.
+
+MCP reads item field values through `plaky_find` with `includeRaw`. When that
+payload carries no field values, `tool plaky_find item fields` is also reported
+as `SKIP_UNSUPPORTED` and the read-back uses a direct API read.
 
 Preflight validates the key presence, numeric space/board IDs, archive
 acknowledgement, and every enabled SDK/CLI/MCP build before the first API

@@ -51,6 +51,7 @@ const attemptedMutations = {
   ].map((family) => [family, new Set()])),
 };
 const summary = [];
+const probeField = { selected: false, key: undefined };
 let liveBuilds = {};
 let activeSweep;
 let stopping = false;
@@ -259,6 +260,8 @@ async function probeItemWrites(surface, itemId, commentId, adapter) {
 
   const curated = adapter.curated;
   const field = selectProbeField(await adapter.readBoardFields());
+  if (!probeField.selected) Object.assign(probeField, { selected: true, key: field?.key });
+  else if (probeField.key !== field?.key) throw new Error(`${surface} board read selected a different probe field than the first section`);
   if (!field) {
     const skipped = ["updateItemField", "updateItemFields", "updateItemFields.rejected"];
     if (curated) skipped.push(curated.dryRunName, curated.executeName);

@@ -154,6 +154,7 @@ test("every surface probes field, comment and reaction writes on its run-owned i
   assert.match(liveSweep, /for \(const type of \["NUMBER", "STRING", "RICH_TEXT"\]\)/);
   assert.match(liveSweep, /adapter\.updateField\(field\.key, \{ value: first \}\)/);
   assert.match(liveSweep, /record\(surface, operation, \{\}, SKIP_PREREQUISITE\)/);
+  assert.match(liveSweep, /else if \(probeField\.key !== field\?\.key\) throw new Error\(/);
   assert.match(liveSweep, /adapter\.replaceReactions\(\[\{ value: "1f44d" \}\]\)/);
   assert.match(liveSweep, /adapter\.replaceReactions\(\[\]\)/);
   assert.match(liveSweep, /error instanceof sdk\.PlakyApiError && error\.status === 400/);
