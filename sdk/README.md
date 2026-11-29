@@ -113,6 +113,12 @@ A body missing one of these, or carrying it as `undefined`, is rejected with a
 same way. In `items.updateFields` an `undefined` entry is not sent, so that
 field keeps its value; send `null` to clear it.
 
+JSON cannot carry `NaN` or `Infinity`, and `JSON.stringify` writes `null` in
+their place, which would clear a value. Any JSON request body or dry-run plan
+that contains one, at any depth, is rejected with a `TypeError` before any
+request. `bulkUpdateItems` reports that update as `failed` with
+`attempted: false`.
+
 Item Groups are paged and expose typed helpers for all six public operations:
 
 - `client.itemGroups.list`, `client.itemGroups.iterate`, and

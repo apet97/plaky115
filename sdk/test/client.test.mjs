@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test, beforeEach } from "node:test";
-import { PlakyClient, PlakyDecodeError, PlakyUnexpectedStatusError, PlakyResponseContractError, PlakyTimeoutError, SpaceId, normalizeOverrideSubscriptionsPlan, redact, redactRecord } from "../esm/index.js";
+import { PlakyClient, PlakyDecodeError, PlakyPartialMutationError, PlakyUnexpectedStatusError, PlakyResponseContractError, PlakyTimeoutError, SpaceId, bulkUpdateItems, normalizeOverrideSubscriptionsPlan, redact, redactRecord } from "../esm/index.js";
 
 beforeEach(() => {
   globalThis.fetch = async (url) => {
@@ -518,7 +518,10 @@ function countingClient() {
   const seen = { fetch: [], interceptor: 0, dispatch: 0 };
   const client = new PlakyClient({
     apiKey: "fixture",
-    fetch: async (_url, init) => { seen.fetch.push([init.method, init.body ?? null]); return Response.json({ id: 1 }); },
+    fetch: async (_url, init) => {
+      seen.fetch.push([init.method, init.body ?? null]);
+      return Response.json({ id: 1 }, { status: init.method === "POST" ? 201 : 200 });
+    },
     interceptors: { request(context) { seen.interceptor++; return context; } },
   });
   return { client, seen, options: { onBeforeDispatch() { seen.dispatch++; } } };
@@ -570,4 +573,73 @@ test("overrideSubscriptions refuses a body without both arrays, in the plan and 
   assert.deepEqual((await client.items.overrideSubscriptions({ ...clear, dryRun: true })).payload.body, clear.body);
   assert.equal(await client.items.overrideSubscriptions(clear, options), undefined);
   assert.deepEqual(seen, { fetch: [["PUT", '{"userIds":[],"teamIds":[]}']], interceptor: 1, dispatch: 1 });
+});
+
+const refusedNumber = error => error instanceof TypeError &&
+  error.message === "Request body contains NaN or Infinity, which JSON sends as null; pass null to clear a value";
+
+test("a JSON body with a non-finite number is refused before any request", async () => {
+  const { client, seen, options } = countingClient();
+  const field = { ...scope, itemFieldKey: "number-1" };
+  const values = [NaN, Infinity, -Infinity, { start: NaN }, [1, [Infinity]], new Number(NaN), { toJSON() { return -Infinity; } }];
+  for (const value of values) {
+    await assert.rejects(client.items.updateField({ ...field, body: { value } }, options), refusedNumber);
+    for (const dryRun of [true, false]) {
+      await assert.rejects(client.items.updateFields({ ...scope, dryRun, body: { Estimate: value } }, options), refusedNumber);
+      await assert.rejects(client.items.create({ ...scope, dryRun, body: { title: "t", fields: { Estimate: value } } }, options), refusedNumber);
+    }
+    await assert.rejects(client.items.create({ ...scope, body: { title: value } }, options), refusedNumber);
+    await assert.rejects(client.request({ method: "POST", path: "/v1/public/echo", body: { nested: [value] } }, options), refusedNumber);
+  }
+  assert.deepEqual(seen, { fetch: [], interceptor: 0, dispatch: 0 });
+});
+
+test("finite numbers and exact ID strings reach the wire byte for byte", async () => {
+  const { client, seen, options } = countingClient();
+  const sent = [
+    [-0, "0"], [0, "0"], [Number.MAX_SAFE_INTEGER, "9007199254740991"], [Number.MIN_SAFE_INTEGER, "-9007199254740991"],
+    [2 ** 53, "9007199254740992"], [1e21, "1e+21"], [Number.MAX_VALUE, "1.7976931348623157e+308"], [Number.MIN_VALUE, "5e-324"],
+    [0.1 + 0.2, "0.30000000000000004"], [largestId, `"${largestId}"`], [null, "null"],
+    [{ users: [{ id: largestId }, { id: 7 }], note: "NaN and Infinity as text", at: new Date(0) },
+      `{"users":[{"id":"${largestId}"},{"id":7}],"note":"NaN and Infinity as text","at":"1970-01-01T00:00:00.000Z"}`],
+  ];
+  for (const [value] of sent) {
+    await client.items.updateField({ ...scope, itemFieldKey: "f", body: { value } }, options);
+    await client.items.updateFields({ ...scope, body: { Field: value } }, options);
+  }
+  assert.deepEqual(seen.fetch, sent.flatMap(([, token]) => [["PATCH", `{"value":${token}}`], ["PATCH", `{"Field":${token}}`]]));
+  await client.items.create({ ...scope, body: { title: "t", groupId: largestId, fields: { Estimate: -0 } } }, options);
+  assert.deepEqual(seen.fetch.at(-1), ["POST", `{"title":"t","groupId":${largestId},"fields":{"Estimate":0}}`]);
+});
+
+test("bulkUpdateItems reports a non-finite number as failed and unattempted and keeps the completed prefix", async () => {
+  const writes = [];
+  let dispatches = 0;
+  const client = new PlakyClient({ apiKey: "fixture", serverURL: "https://example.test", fetch: async (url, init) => {
+    const { pathname } = new URL(url);
+    if (init.method !== "GET") writes.push([pathname, init.body]);
+    return Response.json({ id: Number(pathname.split("/").findLast((part) => /^\d+$/.test(part))) });
+  }, interceptors: { request(context) { if (context.init.method !== "GET") dispatches++; return context; } } });
+  const updates = [{ itemId: 11, body: { Estimate: 1 } }, { itemId: 12, body: { Estimate: NaN } }, { itemId: 13, body: { Estimate: 3 } }];
+  const shape = receipts => receipts.map(receipt =>
+    [receipt.status, receipt.attempted, receipt.mayHaveCommitted, receipt.phase, receipt.targetIds.itemId, receipt.error?.name]);
+
+  const stopped = await bulkUpdateItems(client, { space: 1, board: 2, updates, throwOnError: true }).then(assert.fail, error => error);
+  assert.ok(stopped instanceof PlakyPartialMutationError, String(stopped));
+  assert.equal(stopped.failedIndex, 1);
+  assert.ok(refusedNumber(stopped.cause), String(stopped.cause));
+  assert.deepEqual(shape(stopped.receipts), [
+    ["completed", true, false, "completed", "11", undefined],
+    ["failed", false, false, "preflight", "12", "TypeError"],
+    ["planned", false, false, "preflight", "13", undefined],
+  ]);
+  assert.deepEqual(writes, [["/v1/public/spaces/1/boards/2/items/11/fields", '{"Estimate":1}']]);
+  assert.equal(dispatches, 1);
+
+  const continued = await bulkUpdateItems(client, { space: 1, board: 2, updates });
+  assert.deepEqual(shape(continued).map(([status, attempted]) => [status, attempted]), [["completed", true], ["failed", false], ["completed", true]]);
+  assert.equal(writes.length, 3);
+  const preview = await bulkUpdateItems(client, { space: 1, board: 2, updates, dryRun: true });
+  assert.deepEqual(shape(preview).map(([status, attempted]) => [status, attempted]), [["planned", false], ["failed", false], ["planned", false]]);
+  assert.equal(writes.length, 3);
 });

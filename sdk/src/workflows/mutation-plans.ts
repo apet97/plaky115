@@ -1,4 +1,5 @@
 import { idPathSegment } from "../client/path.js";
+import { stringifyJsonBody } from "../runtime/internal/request-builders.js";
 import {
   MAX_UPLOAD_BYTES_HARD_CEILING,
   normalizeUpload,
@@ -264,7 +265,7 @@ function conflict(left: string, right: string): TypeError {
 }
 
 export function snapshotBody(body: Record<string, unknown>): Readonly<Record<string, unknown>> {
-  const copy: unknown = JSON.parse(JSON.stringify(body), (_key, value: unknown) =>
+  const copy: unknown = JSON.parse(stringifyJsonBody(body), (_key, value: unknown) =>
     value !== null && typeof value === "object" ? Object.freeze(value) : value);
   return plainBody(copy, "body");
 }

@@ -81,7 +81,7 @@ export function serializeBody(body: unknown, headers: Headers, operationId?: str
   }
 
   const idFields = operationId === undefined ? undefined : bodyIdFields.get(operationId);
-  if (!idFields || typeof body !== "object" || Array.isArray(body)) return JSON.stringify(body);
+  if (!idFields || typeof body !== "object" || Array.isArray(body)) return stringifyJsonBody(body);
   const entries: string[] = [];
   for (const [key, value] of Object.entries(body)) {
     if (value === undefined) continue;
@@ -94,11 +94,28 @@ export function serializeBody(body: unknown, headers: Headers, operationId?: str
         token = idPathSegment(value);
       }
     } else {
-      token = JSON.stringify(value);
+      token = stringifyJsonBody(value);
     }
     if (token !== undefined) entries.push(`${JSON.stringify(key)}:${token}`);
   }
   return `{${entries.join(",")}}`;
+}
+
+// The one JSON encoder for request bodies and for the plan snapshots taken of
+// them. JSON has no NaN or Infinity and JSON.stringify writes null in their
+// place, which the API reads as a request to clear the value, so a non-finite
+// number is refused here, during the single serialization pass. The replacer
+// returns every value unchanged, so all other output is what JSON.stringify
+// alone produces.
+export function stringifyJsonBody(value: unknown): string {
+  return JSON.stringify(value, refuseNonFiniteNumber);
+}
+
+function refuseNonFiniteNumber(_key: string, value: unknown): unknown {
+  if ((typeof value === "number" || value instanceof Number) && !Number.isFinite(Number(value))) {
+    throw new TypeError("Request body contains NaN or Infinity, which JSON sends as null; pass null to clear a value");
+  }
+  return value;
 }
 
 const bodyIdFields = new Map<string, readonly string[]>([
