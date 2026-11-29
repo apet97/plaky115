@@ -562,8 +562,8 @@ export interface components {
             readonly title?: string;
         };
         readonly ItemSubscriptionRequest: {
-            readonly teamIds?: readonly number[];
-            readonly userIds?: readonly number[];
+            readonly teamIds: readonly number[];
+            readonly userIds: readonly number[];
         };
         readonly ItemSubscriptionResponse: {
             readonly teams?: readonly components["schemas"]["TeamShortResponse"][];

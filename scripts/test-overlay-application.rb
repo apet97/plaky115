@@ -205,6 +205,10 @@ class OverlayApplicationTest < Minitest::Test
       assert_equal %w[title ranking color], schemas.fetch("ItemGroupUpdateRequest").fetch("required")
       assert_equal ["value"], schemas.fetch("FieldValueChangeRequest").fetch("required")
       refute schemas.dig("FieldValueChangeRequest", "properties", "value").key?("type")
+      assert_equal %w[userIds teamIds], schemas.fetch("ItemSubscriptionRequest").fetch("required")
+      %w[userIds teamIds].each do |key|
+        refute schemas.dig("ItemSubscriptionRequest", "properties", key).key?("minItems"), key
+      end
       refute_includes schemas.fetch("ItemGroupCreateRequest").fetch("required"), "ranking"
       refute_includes schemas.fetch("ItemCreateRequest").fetch("required", []), "title"
 

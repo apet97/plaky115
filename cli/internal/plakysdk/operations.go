@@ -1161,7 +1161,7 @@ func (c *Client) OverrideSubscriptions(ctx context.Context, opts OverrideSubscri
 	path := strings.ReplaceAll(strings.ReplaceAll(strings.ReplaceAll("/v1/public/spaces/{spaceId}/boards/{boardId}/items/{itemId}/subscriptions", "{spaceId}", url.PathEscape(opts.SpaceId)), "{boardId}", url.PathEscape(opts.BoardId)), "{itemId}", url.PathEscape(opts.ItemId))
 	req := Request{Method: "PUT", Path: path, ExpectedStatuses: []int{200}}
 	jsonBody := opts.JSONBody
-	if err := ValidateJSONBody(jsonBody, true); err != nil {
+	if err := ValidateJSONBody(jsonBody, true, "userIds", "teamIds"); err != nil {
 		return err
 	}
 	req.JSONBody = jsonBody

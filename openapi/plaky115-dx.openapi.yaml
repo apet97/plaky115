@@ -697,6 +697,9 @@
             "type": "integer"
           "type": "array"
       "type": "object"
+      "required":
+        - "userIds"
+        - "teamIds"
     "ItemSubscriptionResponse":
       "description": "Represents the list of active subscribers for an item."
       "properties":

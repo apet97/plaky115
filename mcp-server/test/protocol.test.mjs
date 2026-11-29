@@ -536,7 +536,7 @@ test("curated create without a canonical ID returns an ambiguous receipt", async
 test("every generated mutation operation makes at most one transport attempt", async () => {
   const mutations = metadata.operations.filter(op => op.mutation);
   assert.equal(mutations.length, 17);
-  const fixtures = { title: "Group", ranking: "m", color: "#123456", name: "note.txt", text: "Note", reactions: [], itemGroupId: 4, value: "Done" };
+  const fixtures = { title: "Group", ranking: "m", color: "#123456", name: "note.txt", text: "Note", reactions: [], itemGroupId: 4, value: "Done", userIds: [], teamIds: [] };
   const mutationCases = mutations.map(op => {
     const args = Object.fromEntries(op.parameters.filter(p => p.in === "path").map(p => [p.name, p.name.endsWith("Id") ? 1 : "Status"]));
     if (op.request.kind === "json") args.body = Object.fromEntries(op.request.requiredProperties.map(key => [key, fixtures[key]]));

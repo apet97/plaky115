@@ -2813,8 +2813,11 @@
         "mediaType": "application/json",
         "schemaRef": "#/components/schemas/ItemSubscriptionRequest",
         "rootKind": "object",
-        "requiredProperties": [],
-        "allowEmptyObject": true
+        "requiredProperties": [
+          "userIds",
+          "teamIds"
+        ],
+        "allowEmptyObject": false
       },
       "success": {
         "status": 200,

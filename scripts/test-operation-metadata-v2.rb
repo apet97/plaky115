@@ -93,10 +93,11 @@ class OperationMetadataV2Test < Minitest::Test
     end
   end
 
-  def test_field_request_requires_value
+  def test_field_and_subscription_requests_require_their_body_properties
     operations = generate(File.join(ROOT, "openapi/plaky115-dx.openapi.yaml")).fetch("operations")
     required = operations.to_h { |operation| [operation.fetch("operationId"), operation.dig("request", "requiredProperties")] }
     assert_equal ["value"], required.fetch("updateItemField")
+    assert_equal %w[userIds teamIds], required.fetch("overrideSubscriptions")
     # The multi-field update stays open: {} is a valid no-op for the API and for the toolkit.
     assert_equal [], required.fetch("updateItemFields")
   end

@@ -1153,7 +1153,7 @@ func RunOverrideSubscriptions(ctx context.Context, cmd *cobra.Command, getClient
 	if err != nil {
 		return err
 	}
-	jsonBody, err := jsonBodyFlag(cmd, true)
+	jsonBody, err := jsonBodyFlag(cmd, true, "userIds", "teamIds")
 	if err != nil {
 		return err
 	}

@@ -296,6 +296,11 @@ test("plaky_update_item_field rejects a body without value before fetch and stil
     [{}, { vlaue: 1 }], { value: null }, '{"value":null}');
 });
 
+test("plaky_override_subscriptions rejects a body missing either array before fetch and still sends empty arrays", async t => {
+  await requiresBodyProperties(t, "plaky_override_subscriptions", "overrideSubscriptions", item,
+    [{}, { userIds: [5] }, { teamIds: [] }], { userIds: [], teamIds: [] }, '{"userIds":[],"teamIds":[]}');
+});
+
 test("each operation docs entry carries the same description beside its summary", () => {
   for (const operation of operations.values()) {
     const entry = docsIndex.find((candidate) => candidate.id === `op:${operation.operationId}`);

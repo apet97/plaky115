@@ -8,7 +8,7 @@ const args = z.strictObject({
   spaceId: int64Id.describe("Represents unique space identifier across the system."),
   boardId: int64Id.describe("Represents unique board identifier across the system."),
   itemId: int64Id.describe("Represents unique item identifier across the system."),
-  body: z.record(z.string(), z.unknown()).describe("JSON request body for Override item subscriptions."),
+  body: z.looseObject({ userIds: z.unknown().nonoptional(), teamIds: z.unknown().nonoptional() }).describe("JSON request body for Override item subscriptions."),
 });
 const output = z.object({ ok: z.boolean(), receipts: z.array(z.unknown()) });
 
