@@ -42,12 +42,12 @@ state it.
 
 `idempotentHint` is evidence, not a property of the HTTP method, so the
 generator copies the overlay value and derives nothing. The rule for a write
-is: `true` only where a live repeat with identical arguments was observed to
-leave the read-back as the first call left it, whatever status the repeat
-returned. A `PUT` or `PATCH` whose repeat moved a timestamp or a ranking is
-`false`, and so are the creates and the upload. Each such `false` carries a dated
-comment in the overlay and a sentence in the operation description. The two
-tests that list the non-idempotent operations by name,
+is: `true` only where a live repeat with identical arguments was observed
+either to leave the read-back as the first call left it, or to be refused
+because the resource was already deleted or archived. A `PUT` or `PATCH` whose
+repeat moved a timestamp or a ranking is `false`; each carries a dated comment
+in the overlay and a sentence in the operation description. The creates and
+the upload are `false` because each call adds a record. The two tests that list the non-idempotent operations by name,
 `scripts/test-operation-metadata-v2.rb` and
 `mcp-server/test/raw-tools.test.mjs`, hold the rule; the observations are in
 [Repeating a write](api-behavior.md#repeating-a-write). Do not set the hint to

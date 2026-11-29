@@ -152,8 +152,8 @@ manage a stable request identifier explicitly. `[toolkit]`
 ### Repeating a write
 
 Each write below was sent three times with identical arguments and read back
-after every call. All three calls returned 200. The comparison was between
-consecutive read-backs. `[live 2026-11-29]`
+after every call. All three calls returned 200. Consecutive read-backs were
+compared by their top-level properties. `[live 2026-11-29]`
 
 | Operation | Sent three times | Changed in the read-back by the second and third call |
 | --- | --- | --- |
@@ -168,20 +168,21 @@ consecutive read-backs. `[live 2026-11-29]`
 Only a `STRING` field was used for the two field updates. A repeated
 `moveItemToGroup` changes the item's `ranking` on every call; see
 [Item groups and subscribers](#item-groups-and-subscribers). A repeated delete
-or archive is refused and changes nothing more: 404 for an item, a comment and
-a file, 400 `ITEM_GROUP_ALREADY_DELETED` for a group, and 400
+or archive is refused: 404 for an item, a comment and a file, 400
+`ITEM_GROUP_ALREADY_DELETED` for a group, and 400
 `ITEM_GROUP_ALREADY_ARCHIVED` for an archive. `[live 2026-11-29]` Each create
 and each upload adds a record. `[documented]` Two `createItemComment` requests
 created two comments. `[live 2026-11-29]`
 
-The raw MCP `idempotentHint` follows these observations: it is `true` for a
-write only where a repeat was observed to leave the read-back as the first
-call left it. That is the six updates in the table that changed nothing, the
-four deletes and the archive. It is `false` for
-`updateItemComment`, for `moveItemToGroup`, and for the three creates and the
-upload. The hint is advice to an MCP host; nothing in the toolkit repeats a
-write because of it. `[toolkit]` (`scripts/test-operation-metadata-v2.rb`,
-`mcp-server/test/raw-tools.test.mjs`)
+The raw MCP `idempotentHint` follows these observations. It is `true` for a
+write in two cases only: a repeat was observed to leave the read-back as the
+first call left it, which is the six updates in the table that changed
+nothing, or a repeat was observed to be refused because the resource was
+already deleted or archived, which is the four deletes and the archive. It is
+`false` for `updateItemComment`, for `moveItemToGroup`, and for the three
+creates and the upload. The hint is advice to an MCP host; nothing in the
+toolkit repeats a write because of it. `[toolkit]`
+(`scripts/test-operation-metadata-v2.rb`, `mcp-server/test/raw-tools.test.mjs`)
 
 The contract documents a limit of 200 requests per user per minute, answered
 with 429. `[documented]` No 429 and no rate-limit or request-ID response header
@@ -655,3 +656,6 @@ statements above as their tags say.
   2026-11-29, so no item has been observed.
 - **Ambiguous outcomes.** What the server did when a write timed out or its
   acknowledgement was lost.
+- **Repeated writes.** A repeated field update on a type other than `STRING`,
+  and an identical repeat of `createItem`, `createItemGroup` or
+  `uploadItemFile`. See [Repeating a write](#repeating-a-write).
