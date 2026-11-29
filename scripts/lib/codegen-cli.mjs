@@ -3,7 +3,7 @@ import { assertRequestDescriptorKeys, describeOperation } from "./codegen-common
 
 // The header is sent as given. Plaky created two comments from two requests
 // with one key on 2026-11-29, so the help must not promise deduplication.
-const idempotencyKeyHelp = "Forwarded as the Idempotency-Key header. Plaky was observed not to deduplicate on it (2026-11-29). The CLI never retries a write.";
+const idempotencyKeyHelp = "Forwarded as the Idempotency-Key header. Printable ASCII only (U+0020 to U+007E). Plaky was observed not to deduplicate on it (2026-11-29). The CLI never retries a write.";
 
 // Every CLI output is generated from an operation that passed through here, so
 // a request descriptor key this generator does not classify stops all of them.

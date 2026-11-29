@@ -14,7 +14,7 @@ import (
 
 // idempotencyKeyHelp is the --idempotency-key help of the curated commands. It
 // matches the generated raw help in scripts/lib/codegen-cli.mjs.
-const idempotencyKeyHelp = "Forwarded as the Idempotency-Key header. Plaky was observed not to deduplicate on it (2026-11-29). The CLI never retries a write."
+const idempotencyKeyHelp = "Forwarded as the Idempotency-Key header. Printable ASCII only (U+0020 to U+007E). Plaky was observed not to deduplicate on it (2026-11-29). The CLI never retries a write."
 
 func markRequired(cmd *cobra.Command, names ...string) {
 	for _, name := range names {

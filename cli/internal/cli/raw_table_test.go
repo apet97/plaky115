@@ -1370,7 +1370,7 @@ func TestIdempotencyKeyHelpStatesWhatTheHeaderDoes(t *testing.T) {
 			} else {
 				curatedCommands++
 			}
-			for _, fact := range []string{"Forwarded as the Idempotency-Key header", "observed not to deduplicate on it (2026-11-29)", "never retries a write"} {
+			for _, fact := range []string{"Forwarded as the Idempotency-Key header", "Printable ASCII only (U+0020 to U+007E)", "observed not to deduplicate on it (2026-11-29)", "never retries a write"} {
 				if !strings.Contains(flag.Usage, fact) {
 					t.Errorf("%s --idempotency-key help %q omits %q", cmd.CommandPath(), flag.Usage, fact)
 				}

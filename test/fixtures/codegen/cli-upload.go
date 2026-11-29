@@ -22,6 +22,6 @@ func newUploadWidgetFileCmd(getClient ClientFactory) *cobra.Command {
 	cmd.Flags().String("file", "", "File to upload; use - for stdin (required)")
 	cmd.Flags().String("filename", "", "Multipart filename; required with --file - and otherwise defaults to the path basename")
 	cmd.Flags().String("content-type", "", "Optional file media type, such as application/pdf")
-	cmd.Flags().String("idempotency-key", "", "Forwarded as the Idempotency-Key header. Plaky was observed not to deduplicate on it (2026-11-29). The CLI never retries a write.")
+	cmd.Flags().String("idempotency-key", "", "Forwarded as the Idempotency-Key header. Printable ASCII only (U+0020 to U+007E). Plaky was observed not to deduplicate on it (2026-11-29). The CLI never retries a write.")
 	return cmd
 }
