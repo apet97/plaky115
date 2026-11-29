@@ -309,7 +309,9 @@ workflows, cursors and identifier rules. The mutation skill covers
 how to read receipts after a partial or ambiguous result. Listings carry a
 five-minute public cache hint, and each file is published with its size and
 SHA-256 digest. `generated` mode mounts none of the curated tools the skills
-name, so it does not advertise the extension.
+name, so it does not advertise the extension. Skills are not filtered by scope:
+at the default `read` scope the mutation skill is still served,
+`plaky_plan_mutation` is mounted and `plaky_execute_mutation_workflow` is not.
 
 ## License
 

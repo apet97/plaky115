@@ -132,6 +132,8 @@ Controls:
 - The default bind is `127.0.0.1`. A non-loopback bind fails at startup unless
   remote bind is explicitly enabled, at least one allowed hostname is named,
   unauthenticated mode is off and the static token has 32 characters or more.
+  A programmatic `tokenVerifier` satisfies the last condition without any
+  strength check, so its strength is the integrator's responsibility.
 - The token is at least 16 printable ASCII characters and is compared in
   constant time over SHA-256 digests. Exactly one authentication mode can be
   configured; zero or several fail before the listener exists. Unauthenticated

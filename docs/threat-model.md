@@ -21,8 +21,9 @@ or ambiguous human-readable entity references.
 - MCP starts curated/read-only. Write and destructive scopes are opt-in;
   replacing item subscribers requires destructive scope. Uploads accept validated
   base64 and names, never local paths, and upload plans bind execution by digest.
-- MCP skills are static text bundled with the package and served only with the
-  curated tools they name. They carry no workspace data and grant no scope.
+- MCP skills are static text bundled with the package and served only in the
+  modes that mount curated tools. They carry no workspace data and grant no
+  scope: a skill can name a tool that the startup scopes did not mount.
 - Plaky applies board field permissions to reads and writes. Hidden field
   definitions are omitted from board details and visible read-only fields
   can retain a board default on create.
@@ -60,7 +61,8 @@ size or its timing.
   and a present `Origin` must be allowed, both before authentication; no CORS
   headers are emitted.
 - Network exposure: the bind is loopback unless remote bind, allowed hostnames
-  and a token of 32 characters or more are all supplied. The listener is plain
+  and either a token of 32 characters or more or a programmatic verifier are
+  all supplied. The listener is plain
   HTTP, so a remote bind without a TLS proxy exposes the token.
 - Token guessing: comparison is constant-time over SHA-256 digests. There is
   no rate limit or lockout, so the token must be high-entropy and the port
