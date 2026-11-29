@@ -134,7 +134,7 @@ export function serializeBody(body: unknown, headers: Headers, operationId?: str
 // with U+FFFD, so what is stored would depend on the surface that sent it.
 //
 // Binary data has no JSON form: a typed array becomes an object of indexes, a
-// Buffer `{ type, data }` and an ArrayBuffer `{}`.
+// Buffer `{ type, data }`, and an ArrayBuffer, a Blob or a File `{}`.
 //
 // The replacer returns every value unchanged, so all other output is what
 // JSON.stringify alone produces.
@@ -169,12 +169,13 @@ function refuseUnfaithfulValue(this: unknown, key: string, value: unknown): unkn
 const BODY_PROPERTY_NAME = "body contains a property name with";
 
 function binaryBody(): TypeError {
-  return new TypeError("Request body contains binary data (an ArrayBuffer, a typed array or a Buffer), which JSON cannot carry");
+  return new TypeError("Request body contains binary data (an ArrayBuffer, a typed array, a Buffer, a Blob or a File), which JSON cannot carry");
 }
 
 function isBinary(value: unknown): boolean {
   return ArrayBuffer.isView(value) || value instanceof ArrayBuffer ||
-    (typeof SharedArrayBuffer !== "undefined" && value instanceof SharedArrayBuffer);
+    (typeof SharedArrayBuffer !== "undefined" && value instanceof SharedArrayBuffer) ||
+    (typeof Blob !== "undefined" && value instanceof Blob);
 }
 
 // What Buffer.prototype.toJSON returns. The replacer sees this in place of the

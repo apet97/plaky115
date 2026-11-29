@@ -534,13 +534,15 @@ test("updateField refuses a body that would reach the API without value", async 
   const incomplete = [
     undefined, null, "text", '{"value":1}', 7, [], [{ value: 1 }], {}, { value: undefined }, { valeu: "typo" },
     { value() {} }, { value: Symbol("s") }, Object.create({ value: 1 }), { value: { toJSON() { return undefined; } } },
-    { value: 1, toJSON() { return {}; } }, new URLSearchParams("value=1"), new Blob(['{"value":1}']),
+    { value: 1, toJSON() { return {}; } }, new URLSearchParams("value=1"),
   ];
   for (const [index, body] of incomplete.entries()) {
     await assert.rejects(client.items.updateField({ ...field, body }, options), error =>
       error instanceof TypeError && error.message === "body.value is required; pass { value: null } to clear the field",
     `incomplete body ${index}`);
   }
+  // A Blob has no JSON form at all, so it is refused as binary data and not as an empty object.
+  await assert.rejects(client.items.updateField({ ...field, body: new Blob(['{"value":1}']) }, options), binaryRefused);
   assert.deepEqual(seen, { fetch: [], interceptor: 0, dispatch: 0 });
 
   const sent = [
@@ -905,13 +907,15 @@ test("a guard judges the one serialization that is sent, whatever a getter or to
 });
 
 const binaryRefused = error => error instanceof TypeError &&
-  error.message === "Request body contains binary data (an ArrayBuffer, a typed array or a Buffer), which JSON cannot carry";
+  error.message === "Request body contains binary data (an ArrayBuffer, a typed array, a Buffer, a Blob or a File), which JSON cannot carry";
 
 test("binary data is refused as a JSON body, at the root and nested, before any request", async () => {
   const { client, seen, options } = countingClient();
   const binaries = [
     new Uint8Array([1, 2, 3]), Buffer.from([1, 2, 3]), new Uint8Array(4).buffer, new Float64Array(2), new DataView(new ArrayBuffer(2)),
     Buffer.alloc(0), new Uint8Array(0), new SharedArrayBuffer(2),
+    // JSON.stringify writes {} for a Blob or a File, whatever it holds.
+    new Blob(["bytes"]), new File(["bytes"], "a.txt", { type: "text/plain" }), new Blob([]),
   ];
   const echo = { method: "POST", path: "/v1/public/echo" };
   for (const [index, binary] of binaries.entries()) {
@@ -956,7 +960,11 @@ test("binary data is refused as a JSON body, at the root and nested, before any 
   } });
   await raw.request({ ...echo, body: new Uint8Array([7, 8]).buffer });
   await raw.request({ ...echo, body: { a: 1 } });
-  assert.deepEqual(contentTypes, [null, "application/json"]);
+  // A Blob as the whole body is a raw body too.
+  await raw.request({ ...echo, body: new Blob(["raw"]) });
+  assert.deepEqual(contentTypes, [null, "application/json", null]);
+  await client.request({ ...echo, body: new Blob(["raw"]), expectedStatuses: [201] }, options);
+  assert.equal(await seen.fetch.at(-1)[1].text(), "raw");
   await client.itemFiles.upload({ ...scope, file: new Blob([new Uint8Array([1, 2, 3])]), fileName: "bytes.bin" }, options);
   assert.deepEqual([...new Uint8Array(await seen.fetch.at(-1)[1].get("file").arrayBuffer())], [1, 2, 3]);
 });
