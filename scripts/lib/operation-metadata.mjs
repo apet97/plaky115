@@ -23,9 +23,11 @@ const REQUIRED_OPERATION_KEYS = [
   "success",
   "mcpName",
   "mcpTitle",
+  "description",
   "scopes",
   "readOnly",
   "destructive",
+  "destructiveHint",
   "idempotent",
   "openWorld",
   "confirmation",
@@ -70,11 +72,12 @@ export function validateOperationMetadata(metadata) {
     requireString(operation.path, id, "path");
     requireString(operation.mcpName, id, "mcpName");
     requireString(operation.mcpTitle, id, "mcpTitle");
+    requireString(typeof operation.description === "string" ? operation.description.trim() : operation.description, id, "description");
     if (!Array.isArray(operation.scopes) || operation.scopes.some((scope) => typeof scope !== "string")) {
       fail(id, "scopes", "must be an array of strings");
     }
     for (const key of [
-      "readOnly", "destructive", "idempotent", "openWorld", "sensitiveOutput",
+      "readOnly", "destructive", "destructiveHint", "idempotent", "openWorld", "sensitiveOutput",
       "list", "mutation",
     ]) {
       if (typeof operation[key] !== "boolean") fail(id, key, "must be a boolean");

@@ -11,6 +11,7 @@ import {
   CONFIRMATION_VALUES,
   REQUEST_KINDS,
   SUCCESS_KINDS,
+  loadOperationMetadata,
   validateOperationMetadata,
 } from "./lib/operation-metadata.mjs";
 
@@ -53,6 +54,30 @@ test("missing keys and unknown request, success, compact, or confirmation kinds 
     const candidate = metadata([operation("fixture")]);
     setPath(candidate.operations[0], path, value);
     assert.throws(() => validateOperationMetadata(candidate), message);
+  }
+});
+
+test("destructiveHint and description must be present and correctly typed", () => {
+  const cases = [
+    ["destructiveHint", undefined, /operation fixture at destructiveHint: is required/],
+    ["destructiveHint", null, /operation fixture at destructiveHint: must be a boolean/],
+    ["destructiveHint", "true", /operation fixture at destructiveHint: must be a boolean/],
+    ["description", undefined, /operation fixture at description: is required/],
+    ["description", "", /operation fixture at description: must be a non-empty string/],
+    ["description", "   ", /operation fixture at description: must be a non-empty string/],
+    ["description", 7, /operation fixture at description: must be a non-empty string/],
+  ];
+  for (const [key, value, message] of cases) {
+    const candidate = metadata([operation("fixture")]);
+    if (value === undefined) delete candidate.operations[0][key];
+    else candidate.operations[0][key] = value;
+    assert.throws(() => validateOperationMetadata(candidate), message, `${key}=${JSON.stringify(value)}`);
+  }
+  const accepted = loadOperationMetadata(root).operations;
+  assert.equal(accepted.length, 35);
+  for (const { operationId, destructiveHint, description } of accepted) {
+    assert.equal(typeof destructiveHint, "boolean", operationId);
+    assert.ok(description.trim().length > 0, operationId);
   }
 });
 
@@ -198,9 +223,11 @@ function operation(operationId) {
     },
     mcpName: `plaky_${operationId}`,
     mcpTitle: operationId,
+    description: `${operationId} fixture description.`,
     scopes: ["read"],
     readOnly: true,
     destructive: false,
+    destructiveHint: false,
     idempotent: true,
     openWorld: true,
     confirmation: "none",
