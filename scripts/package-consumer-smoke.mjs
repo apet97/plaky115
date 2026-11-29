@@ -94,14 +94,14 @@ try {
   run("node", [
     "--input-type=module",
     "-e",
-    "import { buildServer } from 'plaky115-mcp'; if (typeof buildServer !== 'function') throw new Error('missing buildServer');",
+    "import { buildServer, createPlakyHttpHandler } from 'plaky115-mcp'; if (typeof buildServer !== 'function') throw new Error('missing buildServer'); const handler = createPlakyHttpHandler({ apiKey: 'fixture', mode: 'curated', scopes: ['read'], allowUnauthenticatedLocalhost: true }); await handler.close();",
   ], { cwd: consumer });
 
   run("node", ["node_modules/plaky115-mcp/bin/mcp-server.js", "--help"], { cwd: consumer });
   const shim = join("node_modules/.bin", process.platform === "win32" ? "mcp.cmd" : "mcp");
   run(shim, ["--help"], { cwd: consumer, shell: process.platform === "win32" });
-  const [{ Client }, { StdioClientTransport }] = await Promise.all([
-    importMcpModule("client"), importMcpModule("client", "./stdio"),
+  const [{ Client }, { StdioClientTransport }, { SkillsClient }] = await Promise.all([
+    importMcpModule("client"), importMcpModule("client", "./stdio"), importMcpModule("client", "./ext/skills"),
   ]);
   const client = new Client({ name: "package-smoke", version: "1" }, { versionNegotiation: { mode: { pin: "2026-07-28" } } });
   const transport = new StdioClientTransport({
@@ -109,7 +109,13 @@ try {
     env: { PLAKY115_API_KEY: "package-smoke-fixture" },
   });
   try {
+    const skills = new SkillsClient(client);
     await client.connect(transport);
+    const { skills: entries } = await skills.list();
+    if (!skills.supported || entries.length !== 2) throw new Error("installed skill catalog is incomplete");
+    for (const entry of entries) {
+      if (!(await skills.read(entry)).verified) throw new Error("installed skill failed verification");
+    }
     const { contents } = await client.readResource({ uri: "plaky://docs/index" });
     if (!JSON.parse(contents[0].text).some(entry => entry.name === "op:getSubscriptions")) throw new Error("installed docs index is incomplete");
   } finally {

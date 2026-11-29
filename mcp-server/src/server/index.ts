@@ -1,4 +1,5 @@
 import { McpServer, type ServerContext } from "@modelcontextprotocol/server";
+import { attachPlakySkills } from "./skills.js";
 import { registerDocs } from "../tools/curated/search-docs.js";
 import { readFileSync } from "node:fs";
 import {
@@ -61,6 +62,7 @@ export function buildServer(opts: ServerOptions): { server: McpServer; tools: Mc
   );
 
   registerDocs(server);
+  attachPlakySkills(server);
 
   const createContext = (extra: ServerContext["mcpReq"], tool: McpToolDefinition): McpToolContext => {
     const attempt = createMutationAttempt(client, extra.signal);
@@ -304,3 +306,9 @@ function redactedError(error: unknown): Error {
 }
 
 export type { McpToolError, McpToolErrorEnvelope, Mode, McpScope, McpToolDefinition };
+
+export { attachPlakySkills, plakySkillsCatalog } from "./skills.js";
+export {
+  createPlakyHttpHandler, startPlakyHttpServer, DEFAULT_MCP_HTTP_MAX_BODY_BYTES, MAX_MCP_HTTP_BODY_BYTES,
+  type HttpHandlerOptions, type HttpServerOptions, type PlakyHttpHandler, type PlakyHttpServer,
+} from "./http.js";

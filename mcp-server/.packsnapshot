@@ -33,6 +33,10 @@ esm/server/config.d.ts
 esm/server/config.d.ts.map
 esm/server/config.js
 esm/server/config.js.map
+esm/server/http.d.ts
+esm/server/http.d.ts.map
+esm/server/http.js
+esm/server/http.js.map
 esm/server/index.d.ts
 esm/server/index.d.ts.map
 esm/server/index.js
@@ -49,6 +53,10 @@ esm/server/scopes.d.ts
 esm/server/scopes.d.ts.map
 esm/server/scopes.js
 esm/server/scopes.js.map
+esm/server/skills.d.ts
+esm/server/skills.d.ts.map
+esm/server/skills.js
+esm/server/skills.js.map
 esm/server/stdio.d.ts
 esm/server/stdio.d.ts.map
 esm/server/stdio.js
