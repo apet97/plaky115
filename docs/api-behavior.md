@@ -25,7 +25,9 @@ Statements that only a live result can settle are collected under
 ## Where the API differs from the contract
 
 Observed on 2026-11-29. The toolkit does not yet reconcile every item; each row
-says what it does today.
+says what it does today. With the three response corrections below in the
+overlay, every success response of 34 operations validated against the
+contract; `archiveItemGroup` was exercised separately. `[live 2026-11-29]`
 
 | Operation | Contract | Live API | Toolkit today |
 | --- | --- | --- | --- |
@@ -33,8 +35,8 @@ says what it does today.
 | `updateItemGroup` | `title` and `ranking` are required. `[documented]` | `{title}` returns 400 `INVALID_ARGUMENT`. `{title, ranking}` returns HTTP 500. `{title, color, ranking}` returns 200. `[live 2026-11-29]` | SDK, raw CLI and raw MCP require `title`, `ranking` and `color` before dispatch. `[toolkit]` |
 | `updateItemField` | The body has no required property. `[documented]` | `{}` returns 200 and clears the value. Omitting `value` equals `{"value": null}`. `[live 2026-11-29]` | All three surfaces send `{}` unchanged. `[toolkit]` |
 | `overrideSubscriptions` | Neither array is required. `[documented]` | An omitted array behaves as an empty array. `{}` returns 200 and removes every subscriber. `[live 2026-11-29]` | All three surfaces send `{}` unchanged. `[toolkit]` |
-| `deleteItemGroup` | "Delete item group", with no stated effect on its items. `[documented]` | Deleting a group deletes the items in it. A second delete returns 400 `ITEM_GROUP_ALREADY_DELETED`, not 404. `[live 2026-11-29]` | Requires confirmation as a destructive operation. The cascade is not described in tool or command help. `[toolkit]` |
-| `createItemComment` | `text` is required with no minimum length. `[documented]` | Empty `text` returns 200. Missing `text` returns 400. `[live 2026-11-29]` Not observed for `updateItemComment`. | The SDK and raw MCP reject empty `text` on create and update before dispatch. The raw CLI sends it. `[toolkit]` |
+| `deleteItemGroup` | "Delete item group", with no stated effect on its items. `[documented]` | Deleting a group deletes the items in it. A second delete returns 400 `ITEM_GROUP_ALREADY_DELETED`, not 404. `[live 2026-11-29]` | Requires the destructive scope on MCP and `--confirm` on the raw CLI. The raw MCP tool description and the docs-index entry state the cascade; raw CLI help shows only the summary. `[toolkit]` (`scripts/test-operation-metadata-v2.rb`, `mcp-server/test/raw-tools.test.mjs`) |
+| `createItemComment`, `updateItemComment` | `text` is required with no minimum length. `[documented]` | Empty `text` returns 200 on create and on update, where the stored content has length 0 and `updatedAt` is set. Whitespace-only `text` returns 200 on update. Missing `text` returns 400 on create. `[live 2026-11-29]` | Toolkit policy, stricter than the API: the overlay sets `minLength: 1`, so the SDK and raw MCP reject empty `text` on create and update before dispatch. The raw CLI sends it. `[toolkit]` (`mcp-server/test/protocol.test.mjs`) |
 | Item responses | `ItemFieldResponse.type` lists nine field types and omits `DEPENDENCY`. `[documented]` | Items on a board with a dependency field report `fields[*].type: "DEPENDENCY"`. `[live 2026-11-29]` | The overlay adds `DEPENDENCY` to the item-side enum. `[toolkit]` (`scripts/test-overlay-application.rb`, `scripts/test-live-read-sweep.mjs`) |
 | File responses | `ItemFileResponse.description` is a non-nullable string. `[documented]` | A file uploaded without a description returns `description: null`. `[live 2026-11-29]` | The overlay widens it to `[string, "null"]`. `[toolkit]` (`scripts/test-overlay-application.rb`, `scripts/test-live-read-sweep.mjs`) |
 | Comment responses | `CommentResponse.updatedAt` is a non-nullable string. `[documented]` | A comment or reply that was never edited returns `updatedAt: null`. `[live 2026-11-29]` | The overlay widens it to `[string, "null"]`. `[toolkit]` (`scripts/test-overlay-application.rb`, `scripts/test-live-read-sweep.mjs`) |
@@ -58,8 +60,19 @@ array is transmitted as supplied. `[toolkit]` (`sdk/test/client.test.mjs`,
 Archiving and deleting a group are different operations. `[documented]` After
 `archiveItemGroup` the group returns 404 `ITEM_GROUP_NOT_FOUND`, is no longer
 listed, a second archive returns 400 `ITEM_GROUP_ALREADY_ARCHIVED`, and an
-update returns 403 `FORBIDDEN`. An archived group can still be deleted.
+update returns 403 `FORBIDDEN`. An archived group can still be deleted:
+`deleteItemGroup` on it returned 200, and a second delete returned 400
+`ITEM_GROUP_ALREADY_DELETED`, as it does for a group that was never archived.
 `[live 2026-11-29]` The contract has no unarchive operation. `[not exposed]`
+Archived and deleted groups are both absent from the list and from
+`getItemGroup`, so the public API gives no way to tell them apart or to
+confirm physical removal other than the second-delete answer. `[inferred]`
+
+`moveItemToGroup` to the group the item is already in returned 200.
+`[live 2026-11-29]` The toolkit therefore marks the raw MCP tool
+`idempotentHint: true`. `[toolkit]` (`mcp-server/test/raw-tools.test.mjs`)
+That the repeated move left the item unchanged was not compared field by
+field. `[unverified]`
 
 For `createItemGroup`, `color: "#3366ff"` was accepted, `"#36F"` returned 400
 `INVALID_ARGUMENT`, and `"red"` returned 201 with a stored colour that differed
@@ -175,9 +188,16 @@ validation shape, and no operation references it. `[documented]`
 
 | Shape | Keys | Seen for |
 | --- | --- | --- |
-| Domain | `errorCode` (number), `errorLabel`, `message`, `status` | 401 `MISSING_AUTHORIZATION`, 403 `FORBIDDEN`, 404 `ITEM_NOT_FOUND`, 400 `UNKNOWN_EXPAND_FIELD` and 500 `INTERNAL_SERVER_ERROR`, among others. |
+| Domain | `errorCode` (number), `errorLabel`, `message`, `status` | 401 `MISSING_AUTHORIZATION`, 403 `FORBIDDEN`, 404 `ITEM_NOT_FOUND`, 400 `UNKNOWN_EXPAND_FIELD`, 400 `ILLEGAL_ATTRIBUTE_VALUE`, 400 `INVALID_PAGE_SIZE` and 500 `INTERNAL_SERVER_ERROR`, among others. |
 | Validation | `errorCode`, `errorLabel`, `violations: [{fieldName, message}]`, with no `message` or `status` | 400 `INVALID_ARGUMENT` and 400 `INVALID_CONSTRAINT`. |
-| Problem details | `detail`, `instance`, `status`, `title` | Non-numeric or out-of-range path IDs, a non-numeric `pageSize`, a zero-byte upload and unknown routes. |
+| Problem details | `detail`, `instance`, `status`, `title` | Non-numeric or out-of-range path IDs, a non-numeric `pageSize`, a `page` or `pageSize` above the `int32` range, a zero-byte upload and unknown routes. |
+
+MCP tool errors carry the HTTP status, the numeric `errorCode` as `code`, the
+`errorLabel` as `label` and, for the validation shape, up to eight
+`violations` reduced to `fieldName` and `message`, each redacted and
+length-bounded. The problem-details shape has no label or violations, and the
+download-link tool reports a fixed error with neither. `[toolkit]`
+(`mcp-server/test/raw-tools.test.mjs`)
 
 ## Live-verified nullable wire fields
 
@@ -207,11 +227,21 @@ it to `[string, "null"]`. `[toolkit]` (`scripts/test-overlay-application.rb`,
 Unset `STRING`, `RICH_TEXT` and `DEPENDENCY` field values read as `null`.
 `[live 2026-11-29]`
 
-The overlay also widens twelve more response properties to accept `null`:
-`SpaceResponse.iconUrl`, `TeamResponse.iconUrl`, `BoardResponse.defaultBoard`,
-`defaultValues`, `description` and `folder`, and `ItemResponse.deleted`,
-`deletedAt`, `parent`, `subitems`, `subscribedTeams` and `subscribedUsers`.
-`[unverified]` No observation of `null` in these twelve is recorded.
+The overlay also widens twelve more response properties to accept `null`.
+`[toolkit]` Eight of them were present and `null` on the wire:
+`SpaceResponse.iconUrl`, `TeamResponse.iconUrl`, `BoardResponse.defaultValues`
+and `folder`, and `ItemResponse.deletedAt`, `parent`, `subitems` and
+`subscribedTeams`. `subitems` was `null` even with `subitemsBehaviour=EMBED`
+on an item without subitems, and `subscribedTeams` was `null` with
+`expand=subscriptions` on an item without team subscribers.
+`[live 2026-11-29]`
+
+The other four were not seen as `null`: `BoardResponse.defaultBoard` and
+`description` and `ItemResponse.deleted` were non-null on the observed
+workspace, and `ItemResponse.subscribedUsers` was an array. `[live 2026-11-29]`
+Whether Plaky ever returns `null` for them is `[unverified]`.
+`UserResponse.photoUrl`, which the overlay does not widen, was also non-null.
+`[live 2026-11-29]`
 
 ## Pagination
 
@@ -225,7 +255,14 @@ and no other paging parameter. `[documented]`
   the end returned 200 with empty `data` and `hasMore: false`.
   `[live 2026-11-29]`
 - `page` and `pageSize` must be at least 1; 0 or a negative value returns 400.
-  `pageSize=1000` was accepted. `[live 2026-11-29]`
+  `[live 2026-11-29]`
+- `pageSize=1000` is the largest accepted value and `pageSize=1001` returns 400
+  `INVALID_PAGE_SIZE` ("Page size is bigger than maximum allowed"), on
+  `listItems`, `listSpaces`, `listUsers` and `listItemGroups`. The other paged
+  lists were not probed. `[live 2026-11-29]` The contract documents no maximum
+  below `int32`. `[documented]`
+- `pageSize=2147483648` or larger and `page=2147483648` return a 400 problem
+  body. `page=2147483647` returns 200 with an empty page. `[live 2026-11-29]`
 - `limit` is not a server parameter. `limit=2` returned the full result set
   (all 28 items), so the server ignored it. `[live June 2026]`
 - `offset` is not a server parameter. `offset=2` returned the same first id as
@@ -236,7 +273,10 @@ and no other paging parameter. `[documented]`
 Raw CLI commands and raw MCP tools reject `page` or `pageSize` below 1 or above
 the documented `int32` range before dispatch. `[toolkit]`
 (`scripts/test-operation-metadata-v2.rb`,
-`scripts/test-cross-surface-parity.mjs`)
+`scripts/test-cross-surface-parity.mjs`) They do not enforce the observed
+limit of 1000, because the contract does not state it; a larger `pageSize` is
+sent and the API answers 400. The operation descriptions name the limit.
+`[toolkit]` (`scripts/test-operation-metadata-v2.rb`)
 
 The SDK iterators expose a `limit` option, but it is a client-side cap on the
 total number of items yielded. It is not sent to the server. `[toolkit]`
@@ -250,7 +290,8 @@ const items = await client.items.iterate({ spaceId, boardId, pageSize: 100, limi
 
 ### Page-count safety valve
 
-`[toolkit]` No tracked test asserts the cap itself.
+`[toolkit]` (`cli/internal/cli/root_test.go` asserts the CLI cap; no tracked
+test asserts the SDK cap.)
 
 Both the SDK and the CLI cap an unbounded paging loop at the same number of
 pages (`10000`) so a server that always reports `hasMore: true` cannot spin
@@ -259,8 +300,8 @@ configurable:
 
 - SDK: `MAX_PAGES` in `sdk/src/runtime/pagination.ts` throws a `RangeError` when
   exceeded.
-- CLI: `maxPaginationPages` in `cli/internal/cli/curated_helpers.go` aborts with an error
-  when exceeded.
+- CLI: `maxPaginationPages`, defined in `cli/internal/cli/items.go`, aborts
+  with an error when exceeded.
 
 ### Bounded item search
 
@@ -281,6 +322,7 @@ accepts both forms and fully expands every listed relationship:
 - comma form (spec-aligned): `?expand=group,createdBy` `[live June 2026]`
   `[live 2026-11-29]`
 - repeated form: `?expand=group&expand=createdBy` `[live June 2026]`
+  `[live 2026-11-29]`
 
 The SDK serializes `expand` as the comma form. `[toolkit]`
 (`scripts/test-cross-surface-parity.mjs`) When unexpanded, relationship
@@ -290,13 +332,14 @@ when expanded, `createdBy` becomes `{ id, email, name, type }`.
 
 Item operations accept exactly seven expand values: `space`, `board`, `group`,
 `createdBy`, `parent`, `subscriptions`, `fields` (`subscriptions` covers
-subscribed users and teams). `[documented]` All seven work, and `subitems`
-returns HTTP 400 `UNKNOWN_EXPAND_FIELD`. `[live 2026-11-29]` Any other value,
-including `subscribedUsers` or `subscribedTeams`, returns the same 400.
-`[live June 2026]` `ItemExpand` mirrors this enum, and raw CLI commands and raw
-MCP tools reject other values before dispatch. `[toolkit]`
-(`scripts/test-cross-surface-parity.mjs`) Subitem objects are reachable via
-`items.listSubitems`. `[documented]`
+subscribed users and teams). `[documented]` All seven work, and
+`subscribedUsers`, `subscribedTeams`, `subitems`, `comments` and `files` each
+return HTTP 400 `UNKNOWN_EXPAND_FIELD`. `[live 2026-11-29]` `ItemExpand`
+mirrors this enum, and raw CLI commands and raw MCP tools reject other values
+before dispatch. `[toolkit]` (`scripts/test-cross-surface-parity.mjs`) Subitem
+objects are reachable via `items.listSubitems`. `[documented]`
+
+An unexpanded `getSpace` returned `boards: []`. `[live 2026-11-29]`
 
 ## Server-side filters
 
@@ -499,34 +542,38 @@ which `GET` and `DELETE` return 404. `[live 2026-11-29]`
 
 Plaky's public API exposes no webhooks endpoint: the generated OpenAPI types
 declare no webhooks. `[not exposed]` `GET /v1/public/webhooks` returns `404` on
-both the generic and tenant hosts. `[live June 2026]` It returned 404 again.
-`[live 2026-11-29]` The SDK ships no webhook-verification helper. `[toolkit]`
-See `SECURITY.md`.
+both the generic and tenant hosts. `[live June 2026]` On the generic host it
+returned 404 again, with a problem-details body; the tenant host was not
+probed that day. `[live 2026-11-29]` The SDK ships no webhook-verification
+helper. `[toolkit]` See `SECURITY.md`.
 
 ## Open evidence gaps
 
 Only a live result can settle these. Until one exists, treat the related
 statements above as their tags say.
 
-- **Twelve nullable response properties.** Whether Plaky returns `null` for the
-  twelve properties listed under
-  [Live-verified nullable wire fields](#live-verified-nullable-wire-fields).
+- **Four nullable response properties.** Whether Plaky ever returns `null` for
+  `BoardResponse.defaultBoard`, `BoardResponse.description`,
+  `ItemResponse.deleted` or `ItemResponse.subscribedUsers`. The other eight
+  listed under
+  [Live-verified nullable wire fields](#live-verified-nullable-wire-fields)
+  were observed `null` on 2026-11-29.
 - **Restricted fields.** Everything under
   [Field permissions](#field-permissions), which needs a second user.
 - **`DEPENDENCY` value shape.** The value of a dependency set in the Plaky UI
   has not been observed; only the unset `null` has.
-- **Empty `text` on `updateItemComment`.** Observed for `createItemComment`
-  only.
 - **IDs above 2^53 as real entity IDs.** A `NUMBER` field value above 2^53
   round-trips exactly, but no real entity ID that large has been seen.
 - **Rate limiting.** The 429 body and any `Retry-After` header.
-- **`pageSize` upper limit.** `1000` is accepted; the largest accepted value and
-  the response to a value above the `int32` range are unknown.
-- **Repeated-form `expand`** and the `subscribedUsers` and `subscribedTeams`
-  expand values, last observed in June 2026.
+- **`pageSize` limit on the other paged lists.** The limit of 1000 was observed
+  on four operations; `listBoards`, `listSubitems` and `listTeams` were not
+  probed.
+- **Repeated `moveItemToGroup`.** It returned 200; whether the item is
+  byte-for-byte unchanged was not compared.
 - **Tenant host.** Whether the generic host ever fails to route for an account,
   and the webhooks 404 on the tenant host, last observed in June 2026.
 - **`UserDetails.customFields` item shape**, marked
-  `x-plaky115-evidence: unverified` in the overlay.
+  `x-plaky115-evidence: unverified` in the overlay. The array was empty on
+  2026-11-29, so no item has been observed.
 - **Ambiguous outcomes.** What the server did when a write timed out or its
   acknowledgement was lost.
