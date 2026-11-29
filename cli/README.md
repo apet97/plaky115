@@ -144,8 +144,10 @@ one element that is not an ID refuses the whole body, `null` in place of the
 array is refused, `[]` is sent as `[]`, and duplicates and order are sent as
 written. The `name` in an `update-item-file` body follows the upload file-name
 rule: not empty, not `.` or `..`, no `/`, `\`, or control character, and at most
-255 UTF-8 bytes. The one difference from raw MCP is a JSON number above
-2^53 - 1 given as an ID: the CLI reads the literal and sends it exactly, while
+255 UTF-8 bytes. The cross-surface parity table
+(`scripts/test-cross-surface-parity.mjs`) states one decision that differs from
+raw MCP, a JSON number above 2^53 - 1 given as an ID: the CLI reads the literal
+and sends it exactly, while
 raw MCP receives it already rounded and refuses it, so pass such an ID to MCP
 as a digit string. A curated write command applies the same check to the body
 it builds before it prints a
