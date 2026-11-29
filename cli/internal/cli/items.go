@@ -2,7 +2,6 @@ package cli
 
 import (
 	"encoding/json"
-	"errors"
 	"fmt"
 	"strings"
 
@@ -107,7 +106,7 @@ func newItemsBulkUpdateCommand(getClient clientFactory) *cobra.Command {
 				c, setupErr = getClient(cmd)
 			}
 			results := make([]map[string]any, len(updates))
-			incomplete := 0
+			incomplete, attemptedRows := 0, 0
 			for i, u := range updates {
 				row := map[string]any{"itemId": u.ItemID, "attempted": false, "mayHaveCommitted": false}
 				results[i] = row
@@ -124,20 +123,23 @@ func newItemsBulkUpdateCommand(getClient clientFactory) *cobra.Command {
 					row["status"] = "dry-run"
 					continue
 				default:
+					// The per-entry observer replaces the run-level one; the
+					// report and PartialBatchError carry the outcome instead.
 					attempted := false
 					client := c.WithWriteDispatchObserver(func() { attempted = true })
 					_, err := client.UpdateItemFields(ctx, plakysdk.UpdateItemFieldsOptions{
 						SpaceId: u.SpaceID, BoardId: u.BoardID, ItemId: u.ItemID, JSONBody: u.Body,
 					})
 					row["attempted"] = attempted
+					if attempted {
+						attemptedRows++
+					}
 					if err == nil {
 						row["status"] = "completed"
 						continue
 					}
 					row["status"], row["detail"] = "failed", FormatError(err)
-					var apiErr *plakysdk.APIError
-					rejected := errors.As(err, &apiErr) && apiErr.Status >= 400 && apiErr.Status < 500 && apiErr.Status != 408 && apiErr.Status != 429
-					if attempted && !rejected {
+					if attempted && !definiteRejection(err) {
 						row["status"], row["mayHaveCommitted"] = "ambiguous", true
 					}
 				}
@@ -147,7 +149,7 @@ func newItemsBulkUpdateCommand(getClient clientFactory) *cobra.Command {
 				return err
 			}
 			if incomplete > 0 {
-				return &PartialBatchError{Incomplete: incomplete, Total: len(results)}
+				return &PartialBatchError{Incomplete: incomplete, Total: len(results), Attempted: attemptedRows}
 			}
 			return ctx.Err()
 		},
@@ -159,7 +161,9 @@ func newItemsBulkUpdateCommand(getClient clientFactory) *cobra.Command {
 	return cmd
 }
 
-type PartialBatchError struct{ Incomplete, Total int }
+// PartialBatchError reports a bulk update with incomplete entries. Attempted
+// counts the entries whose write was sent.
+type PartialBatchError struct{ Incomplete, Total, Attempted int }
 
 func (e *PartialBatchError) Error() string {
 	return fmt.Sprintf("bulk update: %d of %d entries incomplete", e.Incomplete, e.Total)

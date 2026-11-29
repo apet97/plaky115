@@ -26,6 +26,13 @@ const (
 )
 
 func NewRootCommand() (*cobra.Command, error) {
+	return newRootCommand(nil)
+}
+
+// newRootCommand builds the command tree. onWriteDispatch, when set, runs each
+// time a command hands a write to the HTTP client, which lets the caller tell
+// a failure before any write apart from one that may have been applied.
+func newRootCommand(onWriteDispatch func()) (*cobra.Command, error) {
 	root := &cobra.Command{
 		Use:           "plaky115",
 		Short:         "Unofficial Plaky115 CLI (hand-crafted toolkit).",
@@ -46,7 +53,11 @@ func NewRootCommand() (*cobra.Command, error) {
 	root.PersistentPreRunE = validateStdinOwnership
 
 	getClient := func(cmd *cobra.Command) (*plakysdk.Client, error) {
-		return buildClient(cmd.Root())
+		client, err := buildClient(cmd.Root())
+		if err != nil || onWriteDispatch == nil {
+			return client, err
+		}
+		return client.WithWriteDispatchObserver(onWriteDispatch), nil
 	}
 
 	rawRoot := raw.NewRawRoot(getClient)

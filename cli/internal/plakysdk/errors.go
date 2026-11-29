@@ -1,6 +1,7 @@
 package plakysdk
 
 import (
+	"errors"
 	"fmt"
 	"net/http"
 	"regexp"
@@ -59,6 +60,27 @@ type APIError struct {
 }
 
 func (e *APIError) Unwrap() error { return e.cause }
+
+// responseFailure marks a response that arrived but could not be decoded or
+// did not have the documented shape. It adds no text to the wrapped error.
+type responseFailure struct{ error }
+
+func (e *responseFailure) Unwrap() error { return e.error }
+
+// IsRequestFailure reports whether err came from the HTTP exchange itself: an
+// error status, a transport failure, or an unreadable or malformed response.
+// Errors raised before a request is built, such as invalid input, are not.
+func IsRequestFailure(err error) bool {
+	var (
+		api        *APIError
+		decode     *DecodeError
+		unexpected *UnexpectedStatusError
+		transport  *transportFailure
+		response   *responseFailure
+	)
+	return errors.As(err, &api) || errors.As(err, &decode) || errors.As(err, &unexpected) ||
+		errors.As(err, &transport) || errors.As(err, &response)
+}
 
 func maskedRequestID(id string) string {
 	if id == "" {

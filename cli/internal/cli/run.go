@@ -5,6 +5,7 @@ import (
 	"io"
 	"strconv"
 	"strings"
+	"sync/atomic"
 )
 
 func Run(args []string, stdout, stderr io.Writer) int {
@@ -12,10 +13,11 @@ func Run(args []string, stdout, stderr io.Writer) int {
 }
 
 func RunContext(ctx context.Context, args []string, stdout, stderr io.Writer) int {
-	root, err := NewRootCommand()
+	var writeSent atomic.Bool
+	root, err := newRootCommand(func() { writeSent.Store(true) })
 	if err != nil {
 		PrintError(stderr, err, false)
-		return 1
+		return ExitError
 	}
 	root.SetArgs(args)
 	root.SetOut(stdout)
@@ -25,8 +27,14 @@ func RunContext(ctx context.Context, args []string, stdout, stderr io.Writer) in
 		if !root.PersistentFlags().Changed("json") {
 			asJSON = jsonRequested(args)
 		}
-		PrintError(stderr, err, asJSON)
-		return 1
+		sent := writeSent.Load()
+		uncertain := sent && !definiteRejection(err)
+		if asJSON {
+			printErrorJSON(stderr, err, sent, uncertain)
+		} else {
+			PrintError(stderr, err, false)
+		}
+		return exitCode(err, uncertain)
 	}
 	return 0
 }

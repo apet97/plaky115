@@ -170,6 +170,13 @@ func ValidateJSONBody(body any, required bool, requiredProperties ...string) err
 }
 
 func ValidateResponseShape(operationID, kind string, value any, requiredProperties []string, createdID, sensitiveLink bool) error {
+	if err := validateResponseShape(operationID, kind, value, requiredProperties, createdID, sensitiveLink); err != nil {
+		return &responseFailure{err}
+	}
+	return nil
+}
+
+func validateResponseShape(operationID, kind string, value any, requiredProperties []string, createdID, sensitiveLink bool) error {
 	if kind == "json-array" {
 		if _, ok := value.([]any); !ok {
 			return fmt.Errorf("%s: response must be an array", operationID)
@@ -260,7 +267,7 @@ func (c *Client) Do(ctx context.Context, req Request, out any) error {
 	if errors.As(err, &unexpected) {
 		return &UnexpectedStatusError{Status: unexpected.Status, RequestID: maskedRequestID(unexpected.RequestID), sensitive: true}
 	}
-	return errors.New(downloadFailed)
+	return &responseFailure{errors.New(downloadFailed)}
 }
 
 func (c *Client) doWithRetries(ctx context.Context, req Request, out any) error {
@@ -403,7 +410,7 @@ func (c *Client) doOnce(ctx context.Context, req Request, out any) error {
 		return nil
 	}
 	if err := decodeResponse(raw, out, c.preserveNumbers); err != nil {
-		return operationError(req, "decode response body", err)
+		return operationError(req, "decode response body", &responseFailure{err})
 	}
 	return nil
 }

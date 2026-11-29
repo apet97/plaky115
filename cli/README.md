@@ -128,6 +128,23 @@ Writes use one attempt on fresh connections and return an unexpected-status erro
 for undocumented 2xx statuses (such as HTTP 202). Stdin inputs (`--api-key-stdin`,
 `--body @-`, and `--file -`) respect context cancellation and size bounds.
 
+## Exit Status and Errors
+
+Data goes to stdout and diagnostics to stderr.
+
+| Status | Meaning |
+| --- | --- |
+| `0` | Success, including `--dry-run` plans and help. |
+| `1` | Usage, validation, configuration, or local I/O error; cancellation before a write was sent; or an export stopped by `--max-items`/`--max-bytes`. |
+| `3` | The API request failed: an HTTP error status, an unreachable host or timeout, or a response that could not be read or decoded. No write is left in doubt. |
+| `4` | A write was sent and its outcome is unconfirmed (timeout, connection loss, cancellation, HTTP 408/429/5xx, an undocumented 2xx, or an unreadable result), or `items-bulk-update` stopped after sending at least one write. Check the item or the bulk report before retrying. |
+
+`--json` prints an error as one JSON object on stderr:
+`{"error":{"message":"..."}}`. It adds `category`, `status`, `requestId`, and
+`retryAfterMs` when known, `continuation` for a truncated export, `incomplete`
+and `total` for a bulk update, and `attempted` with `mayHaveCommitted` once a
+write was sent.
+
 ## See Also
 
 - [Repository README](https://github.com/apet97/plaky115#readme)

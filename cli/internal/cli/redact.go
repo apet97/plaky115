@@ -21,14 +21,21 @@ func PrintError(w io.Writer, err error, asJSON bool) {
 		return
 	}
 	if asJSON {
-		printErrorJSON(w, err)
+		printErrorJSON(w, err, false, false)
 		return
 	}
 	fmt.Fprintln(w, FormatError(err))
 }
 
-func printErrorJSON(w io.Writer, err error) {
+// printErrorJSON writes the error envelope. writeSent and uncertain describe
+// the single write of the failed command: once it was handed to the HTTP
+// client the envelope states attempted and whether it may have been applied.
+func printErrorJSON(w io.Writer, err error, writeSent, uncertain bool) {
 	envelope := map[string]any{"message": FormatError(err)}
+	if writeSent {
+		envelope["attempted"] = true
+		envelope["mayHaveCommitted"] = uncertain
+	}
 	var apiErr *plakysdk.APIError
 	if errors.As(err, &apiErr) {
 		envelope["category"] = "api"
@@ -62,6 +69,12 @@ func printErrorJSON(w io.Writer, err error) {
 	if errors.As(err, &schema) {
 		envelope["category"] = "schema-change"
 		envelope["continuation"] = map[string]int{"page": schema.Page, "index": schema.Index}
+	}
+	var partial *PartialBatchError
+	if errors.As(err, &partial) {
+		envelope["category"] = "partial"
+		envelope["incomplete"] = partial.Incomplete
+		envelope["total"] = partial.Total
 	}
 	var truncated *exportTruncatedError
 	if errors.As(err, &truncated) {

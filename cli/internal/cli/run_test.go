@@ -160,6 +160,117 @@ func TestRunJSONEnvelopeCarriesExportContinuation(t *testing.T) {
 	}
 }
 
+func TestRunExitCodesSeparateLocalAPIAndUncertainWriteFailures(t *testing.T) {
+	// The space ID selects the response: an HTTP status, a truncated JSON body
+	// (200), or a connection closed without a response (599).
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch strings.Split(r.URL.Path, "/")[4] {
+		case "404":
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = w.Write([]byte(`{"message":"missing"}`))
+		case "500":
+			w.WriteHeader(http.StatusInternalServerError)
+		case "202":
+			w.WriteHeader(http.StatusAccepted)
+		case "200":
+			if r.Method == http.MethodPost {
+				w.WriteHeader(http.StatusCreated)
+			}
+			_, _ = w.Write([]byte(`{"id":`))
+		case "599":
+			conn, _, err := w.(http.Hijacker).Hijack()
+			if err == nil {
+				_ = conn.Close()
+			}
+		default:
+			_, _ = w.Write([]byte(`{"id":3}`))
+		}
+	}))
+	defer server.Close()
+	closed := httptest.NewServer(http.NotFoundHandler())
+	closed.Close()
+	t.Setenv("PLAKY115_API_KEY", "from-env")
+	t.Setenv("PLAKY115_API_KEY_AUTH", "")
+
+	bulk := filepath.Join(t.TempDir(), "bulk.json")
+	if err := os.WriteFile(bulk, []byte(`[{"spaceId":1,"boardId":2,"itemId":3,"body":{}},{"spaceId":500,"boardId":2,"itemId":4,"body":{}}]`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	invalidBulk := filepath.Join(t.TempDir(), "invalid.json")
+	if err := os.WriteFile(invalidBulk, []byte(`[{"spaceId":1,"boardId":2,"itemId":"03","body":{}}]`), 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	yes, no := true, false
+	get := func(space string) []string {
+		return []string{"raw", "get-item", "--space-id", space, "--board-id", "2", "--item-id", "3"}
+	}
+	create := func(space string) []string {
+		return []string{"raw", "create-item", "--space-id", space, "--board-id", "2", "--body", `{"title":"x"}`}
+	}
+	remove := func(space string) []string {
+		return []string{"raw", "delete-item", "--space-id", space, "--board-id", "2", "--item-id", "3", "--confirm"}
+	}
+	for _, test := range []struct {
+		name             string
+		url              string
+		args             []string
+		code             int
+		attempted        *bool
+		mayHaveCommitted *bool
+	}{
+		{name: "success", args: get("1"), code: 0},
+		{name: "dry run", args: []string{"comments-add", "--space-id", "1", "--board-id", "2", "--item-id", "3", "--text", "x", "--dry-run"}, code: 0},
+		{name: "unknown command", args: []string{"nonsense"}, code: 1},
+		{name: "missing body", args: create("1")[:6], code: 1},
+		{name: "invalid id", args: get("01"), code: 1},
+		{name: "invalid bulk entry", args: []string{"items-bulk-update", "--file", invalidBulk}, code: 1},
+		{name: "read rejected", args: get("404"), code: 3},
+		{name: "read undecodable", args: get("200"), code: 3},
+		{name: "read unreachable", url: closed.URL, args: get("1"), code: 3},
+		{name: "write rejected", args: remove("404"), code: 3, attempted: &yes, mayHaveCommitted: &no},
+		{name: "write server error", args: remove("500"), code: 4, attempted: &yes, mayHaveCommitted: &yes},
+		{name: "write undocumented status", args: create("202"), code: 4, attempted: &yes, mayHaveCommitted: &yes},
+		{name: "write connection lost", args: create("599"), code: 4, attempted: &yes, mayHaveCommitted: &yes},
+		{name: "write undecodable result", args: create("200"), code: 4, attempted: &yes, mayHaveCommitted: &yes},
+		{name: "bulk applied in part", args: []string{"items-bulk-update", "--file", bulk}, code: 4},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			url := test.url
+			if url == "" {
+				url = server.URL
+			}
+			var stdout, stderr bytes.Buffer
+			code := Run(append([]string{"--json", "--max-retries", "0", "--server-url", url}, test.args...), &stdout, &stderr)
+			if code != test.code {
+				t.Fatalf("exit %d, want %d; stderr %q", code, test.code, &stderr)
+			}
+			if code == 0 {
+				return
+			}
+			var envelope struct {
+				Error struct {
+					Attempted        *bool `json:"attempted"`
+					MayHaveCommitted *bool `json:"mayHaveCommitted"`
+				} `json:"error"`
+			}
+			if err := json.Unmarshal(stderr.Bytes(), &envelope); err != nil {
+				t.Fatalf("decode %v: %q", err, &stderr)
+			}
+			for field, pair := range map[string][2]*bool{
+				"attempted":        {envelope.Error.Attempted, test.attempted},
+				"mayHaveCommitted": {envelope.Error.MayHaveCommitted, test.mayHaveCommitted},
+			} {
+				got, want := pair[0], pair[1]
+				if (got == nil) != (want == nil) || (got != nil && *got != *want) {
+					t.Fatalf("%s mismatch in %q", field, &stderr)
+				}
+			}
+		})
+	}
+}
+
 func TestRunRejectsUnknownRawSubcommand(t *testing.T) {
 	var stdout, stderr bytes.Buffer
 	code := Run([]string{"raw", "get-curent-user"}, &stdout, &stderr)
