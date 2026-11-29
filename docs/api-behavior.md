@@ -36,6 +36,7 @@ says what it does today.
 | `deleteItemGroup` | "Delete item group", with no stated effect on its items. `[documented]` | Deleting a group deletes the items in it. A second delete returns 400 `ITEM_GROUP_ALREADY_DELETED`, not 404. `[live 2026-11-29]` | Requires confirmation as a destructive operation. The cascade is not described in tool or command help. `[toolkit]` |
 | `createItemComment` | `text` is required with no minimum length. `[documented]` | Empty `text` returns 200. Missing `text` returns 400. `[live 2026-11-29]` Not observed for `updateItemComment`. | The SDK and raw MCP reject empty `text` on create and update before dispatch. The raw CLI sends it. `[toolkit]` |
 | Item responses | `ItemFieldResponse.type` lists nine field types and omits `DEPENDENCY`. `[documented]` | Items on a board with a dependency field report `fields[*].type: "DEPENDENCY"`. `[live 2026-11-29]` | The overlay adds `DEPENDENCY` to the item-side enum. `[toolkit]` (`scripts/test-overlay-application.rb`, `scripts/test-live-read-sweep.mjs`) |
+| File responses | `ItemFileResponse.description` is a non-nullable string. `[documented]` | A file uploaded without a description returns `description: null`. `[live 2026-11-29]` | The overlay widens it to `[string, "null"]`. `[toolkit]` (`scripts/test-overlay-application.rb`, `scripts/test-live-read-sweep.mjs`) |
 | Comment responses | `CommentResponse.updatedAt` is a non-nullable string. `[documented]` | A comment or reply that was never edited returns `updatedAt: null`. `[live 2026-11-29]` | The overlay widens it to `[string, "null"]`. `[toolkit]` (`scripts/test-overlay-application.rb`, `scripts/test-live-read-sweep.mjs`) |
 | Any write | No `Idempotency-Key` header. `[not exposed]` | The server ignores the header. Two `createItemComment` requests with one key created two comments. `[live 2026-11-29]` | See [Retries and idempotency keys](#retries-and-idempotency-keys). |
 
@@ -196,6 +197,13 @@ TypeScript types match actual API payloads. `[toolkit]`
 edited and a date-time string after `updateItemComment`. `[live 2026-11-29]`
 The overlay widens it to `[string, "null"]`. `[toolkit]`
 (`scripts/test-overlay-application.rb`, `scripts/test-live-read-sweep.mjs`)
+
+`ItemFileResponse.description` is `null` for a file uploaded without a
+description, on `uploadItemFile`, `listItemFiles` and `getItemFile`, and a
+string after `updateItemFile` sets one. `[live 2026-11-29]` The overlay widens
+it to `[string, "null"]`. `[toolkit]` (`scripts/test-overlay-application.rb`,
+`scripts/test-live-read-sweep.mjs`)
+
 Unset `STRING`, `RICH_TEXT` and `DEPENDENCY` field values read as `null`.
 `[live 2026-11-29]`
 
