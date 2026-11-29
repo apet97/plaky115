@@ -1,23 +1,72 @@
 # Plaky API behavior
 
 The accepted public contract covers 35 operations (18 GETs and 17 writes).
-The pagination, expansion and payload observations below come from the June 2026
-workspace sweep. The following item and field rules come from the accepted
-[OpenAPI contract](../api-1.yaml).
+This page separates what the contract says, what was seen on the live API, and
+what this toolkit does on its own.
+
+## Evidence classes
+
+Every statement below carries one of these tags.
+
+| Tag | Meaning |
+| --- | --- |
+| `[documented]` | Stated by the accepted [OpenAPI contract](../api-1.yaml). |
+| `[live 2026-11-29]` | Observed on the live API on 2026-11-29 against a sacrificial board. Only statuses, API error labels and value shapes were recorded. |
+| `[live June 2026]` | Observed during the June 2026 workspace sweep and not observed again since, unless a second tag says so. No receipt for that sweep is tracked in this repository. |
+| `[inferred]` | Follows from documented or observed behavior but was not itself documented or observed. |
+| `[not exposed]` | The contract declares no such operation, parameter or guarantee. |
+| `[toolkit]` | Behavior of the SDK, CLI or MCP server, not of the Plaky API. The backing test is named where one exists. |
+| `[unverified]` | No contract clause, tracked test or live observation supports the statement. |
+
+Statements that only a live result can settle are collected under
+[Open evidence gaps](#open-evidence-gaps).
+
+## Where the API differs from the contract
+
+Observed on 2026-11-29. The toolkit does not yet reconcile every item; each row
+says what it does today.
+
+| Operation | Contract | Live API | Toolkit today |
+| --- | --- | --- | --- |
+| `createItemGroup` | Only `title` is required. `[documented]` | `{title}` and `{title, ranking}` return HTTP 500 `INTERNAL_SERVER_ERROR`, and no group was created. `{title, color}` returns 201 with a server-assigned `ranking`. `[live 2026-11-29]` | SDK, raw CLI and raw MCP require `color` before dispatch. `[toolkit]` (`scripts/test-overlay-application.rb`, `sdk/test/mutation-plans.test.mjs`) |
+| `updateItemGroup` | `title` and `ranking` are required. `[documented]` | `{title}` returns 400 `INVALID_ARGUMENT`. `{title, ranking}` returns HTTP 500. `{title, color, ranking}` returns 200. `[live 2026-11-29]` | SDK, raw CLI and raw MCP require `title`, `ranking` and `color` before dispatch. `[toolkit]` |
+| `updateItemField` | The body has no required property. `[documented]` | `{}` returns 200 and clears the value. Omitting `value` equals `{"value": null}`. `[live 2026-11-29]` | All three surfaces send `{}` unchanged. `[toolkit]` |
+| `overrideSubscriptions` | Neither array is required. `[documented]` | An omitted array behaves as an empty array. `{}` returns 200 and removes every subscriber. `[live 2026-11-29]` | All three surfaces send `{}` unchanged. `[toolkit]` |
+| `deleteItemGroup` | "Delete item group", with no stated effect on its items. `[documented]` | Deleting a group deletes the items in it. A second delete returns 400 `ITEM_GROUP_ALREADY_DELETED`, not 404. `[live 2026-11-29]` | Requires confirmation as a destructive operation. The cascade is not described in tool or command help. `[toolkit]` |
+| `createItemComment`, `updateItemComment` | `text` is required with no minimum length. `[documented]` | Empty `text` returns 200. Missing `text` returns 400. `[live 2026-11-29]` | The SDK and raw MCP reject empty `text` before dispatch. The raw CLI sends it. `[toolkit]` |
+| Any write | No `Idempotency-Key` header. `[not exposed]` | The server ignores the header. Two `createItemComment` requests with one key created two comments. `[live 2026-11-29]` | See [Retries and idempotency keys](#retries-and-idempotency-keys). |
 
 ## Item groups and subscribers
 
 | Operation | Route relative to an item | Behavior |
 | --- | --- | --- |
-| `moveItemToGroup` | `PATCH /group` | Send `{"itemGroupId":321}` to append the item to a group on its board. Returns the updated item. |
-| `getSubscriptions` | `GET /subscriptions` | Returns active subscribers grouped into `users` and `teams`. |
-| `overrideSubscriptions` | `PUT /subscriptions` | Replaces all subscribers. Send the full desired `userIds` and `teamIds` arrays. Two empty arrays clear them. Success has an empty body. |
+| `moveItemToGroup` | `PATCH /group` | Send `{"itemGroupId":321}` to append the item to a group on its board. Returns the updated item. `[documented]` Repeating the move returns 200 and an unknown group returns 400 `INVALID_ARGUMENT`. `[live 2026-11-29]` |
+| `getSubscriptions` | `GET /subscriptions` | Returns active subscribers grouped into `users` and `teams`. `[documented]` User entries are `{id, email, name, type}` and team entries are `{id, title, allUsersTeam}`. `[live 2026-11-29]` |
+| `overrideSubscriptions` | `PUT /subscriptions` | Replaces all subscribers. `[documented]` Send the full desired `userIds` and `teamIds` arrays. Two empty arrays clear them. `[inferred]` Success has an empty body. `[documented]` `[live 2026-11-29]` An unknown user ID returns 400. `[live 2026-11-29]` |
 
 On create, `ItemCreateRequest` accepts `subscribedUserIds` and
 `subscribedTeamIds`. Omitting `subscribedUserIds` uses the creator and
-template defaults. An explicit empty array is transmitted as supplied.
+template defaults. `[documented]` With the field omitted the creator was
+subscribed, and with `[]` nobody was. `[live 2026-11-29]` An explicit empty
+array is transmitted as supplied. `[toolkit]` (`sdk/test/client.test.mjs`,
+`scripts/test-cross-surface-parity.mjs`)
+
+Archiving and deleting a group are different operations. After
+`archiveItemGroup` the group returns 404 `ITEM_GROUP_NOT_FOUND`, is no longer
+listed, a second archive returns 400 `ITEM_GROUP_ALREADY_ARCHIVED`, and an
+update returns 403 `FORBIDDEN`. An archived group can still be deleted.
+`[live 2026-11-29]` The contract has no unarchive operation. `[not exposed]`
+
+For `createItemGroup`, `color: "#3366ff"` was accepted, `"#36F"` returned 400
+`INVALID_ARGUMENT`, and `"red"` returned 201 with a stored colour that differed
+from the request. `[live 2026-11-29]` The SDK accepts only a six-digit RGB
+hexadecimal colour. `[toolkit]` No tracked test asserts the six-digit rule;
+`sdk/test/mutation-plans.test.mjs` covers the missing-colour case.
 
 ## Field permissions
+
+`[documented]` for this whole section, from the contract's "Field permissions"
+text. None of it has been observed live; doing so needs a second user.
 
 On eligible plans, a board owner can restrict field visibility and editing to
 selected users or teams. Plaky also enforces workspace, role and board access.
@@ -34,30 +83,52 @@ field used for scheduling. Its `mode` is `NONE`, `FLEXIBLE` or `STRICT`.
 
 ## Base URL and tenant host
 
-- The SDK and CLI default to `https://api.plaky.com`.
-- Real workspaces are account-prefixed, for example `https://<account>.api.plaky.com`.
-- Set the host explicitly when the generic host does not route for your account:
+- The SDK and CLI default to `https://api.plaky.com`. `[toolkit]` This is the
+  only server the contract names. `[documented]`
+- Real workspaces are account-prefixed, for example
+  `https://<account>.api.plaky.com`. `[not exposed]` The account-prefixed host
+  returned the same read results as the generic host. `[live 2026-11-29]`
+- Set the host explicitly when the generic host does not route for your
+  account. `[unverified]` No observation of the generic host failing to route
+  is recorded.
   - SDK: `new PlakyClient({ apiKey, serverURL: "https://<account>.api.plaky.com" })`
   - CLI: `plaky115 --server-url https://<account>.api.plaky.com ...`
   - Live sweep: `PLAKY115_BASE_URL=https://<account>.api.plaky.com`
 - The toolkit does not hardcode a tenant host as the default; deriving the host
-  from the account is the caller's responsibility.
+  from the account is the caller's responsibility. `[toolkit]`
+
+## Authentication
+
+Every request must carry the `X-API-Key` header. `[documented]` A missing key,
+an invalid key and a valid key sent as `Authorization: Bearer` all return 401
+`MISSING_AUTHORIZATION`; only `X-API-Key` authenticates. `[live 2026-11-29]`
 
 ## Retries and idempotency keys
 
 The SDK and Go CLI retry transient `GET` failures only. `POST`, `PUT`, `PATCH`, and
 `DELETE` requests are attempted once, even when `maxRetries` and an explicit
-idempotency key are present. Plaky's public contract does not document write
+idempotency key are present. `[toolkit]` (`sdk/test/idempotency.test.mjs`,
+`sdk/test/retries.test.mjs`) Plaky's public contract does not document write
 deduplication, so the SDK does not infer that a key makes a mutation safe to
-repeat.
+repeat. `[not exposed]` The server did not deduplicate two writes that carried
+the same key. `[live 2026-11-29]`
 
 Resource methods do not generate or attach idempotency keys automatically. A
 caller-supplied `params.idempotencyKey` takes precedence over the per-request
 `options.idempotencyKey`; when neither is supplied, the header is omitted.
 `newIdempotencyKey()` remains available for applications that want to create and
-manage a stable request identifier explicitly.
+manage a stable request identifier explicitly. `[toolkit]`
+(`sdk/test/idempotency.test.mjs`)
+
+The contract documents a limit of 200 requests per user per minute, answered
+with 429. `[documented]` No 429 and no rate-limit or request-ID response header
+was seen. `[live 2026-11-29]`
 
 ## Transport boundaries
+
+`[toolkit]` for this whole section (`sdk/test/http.test.mjs`,
+`sdk/test/interceptors.test.mjs`, `sdk/test/client.test.mjs`,
+`cli/internal/plakysdk/client_test.go`, `mcp-server/test/server.test.mjs`).
 
 Remote base URLs require HTTPS; only literal loopback hosts may use HTTP for
 local development. Base URLs cannot contain credentials, a query, or a
@@ -76,11 +147,37 @@ non-retryable receipts. Sensitive download-link requests suppress error causes
 and response bodies on HTTP or decode failures so reflected capability URLs are
 never exposed.
 
+All 17 writes returned the success status the contract documents.
+`[live 2026-11-29]`
+
+## Path identifiers
+
+Numeric path IDs are `int64`. `[documented]` The largest `int64` returned 404, one above
+it returned 400, and `abc`, `1e3` and `1.0` returned 400. `-1` and `0` returned
+404. An ID with leading zeros returned the same item as the canonical ID.
+`[live 2026-11-29]`
+
+The toolkit accepts only canonical non-negative decimal IDs and rejects
+everything else, including leading zeros, before dispatch. This is stricter
+than the server. `[toolkit]` (`sdk/test/client.test.mjs`,
+`cli/internal/plakysdk/client_test.go`)
+
+## Error bodies
+
+Three body shapes were seen. `[live 2026-11-29]` The contract defines only the
+validation shape, and no operation references it. `[documented]`
+
+| Shape | Keys | Seen for |
+| --- | --- | --- |
+| Domain | `errorCode` (number), `errorLabel`, `message`, `status` | 401 `MISSING_AUTHORIZATION`, 403 `FORBIDDEN`, 404 `ITEM_NOT_FOUND`, 400 `UNKNOWN_EXPAND_FIELD` and 500 `INTERNAL_SERVER_ERROR`, among others. |
+| Validation | `errorCode`, `errorLabel`, `violations: [{fieldName, message}]`, with no `message` or `status` | 400 `INVALID_ARGUMENT` and 400 `INVALID_CONSTRAINT`. |
+| Problem details | `detail`, `instance`, `status`, `title` | Non-numeric or out-of-range path IDs, a non-numeric `pageSize`, a zero-byte upload and unknown routes. |
+
 ## Live-verified nullable wire fields
 
 Live `GET` validation against a real workspace confirmed that Plaky returns
 `null` for eight optional string fields that upstream `api-1.yaml` declares as
-non-nullable strings:
+non-nullable strings: `[live June 2026]`
 
 - `UserDetails`: `birthDay`, `location`, `mobilePhone`, `phone`, `title`, `workAnniversary`
 - `ItemAttributeDefinition`: `description`
@@ -88,22 +185,41 @@ non-nullable strings:
 
 `overlays/plaky115-dx.overlay.yaml` widens these eight properties to
 `[string, "null"]` so schema validation (`npm run live:read`) and generated
-TypeScript types match actual API payloads.
+TypeScript types match actual API payloads. `[toolkit]`
+
+The overlay also widens twelve more response properties to accept `null`:
+`SpaceResponse.iconUrl`, `TeamResponse.iconUrl`, `BoardResponse.defaultBoard`,
+`defaultValues`, `description` and `folder`, and `ItemResponse.deleted`,
+`deletedAt`, `parent`, `subitems`, `subscribedTeams` and `subscribedUsers`.
+`[unverified]` No observation of `null` in these twelve is recorded.
 
 ## Pagination
 
-The API is strictly page-based. Confirmed live:
+The API is strictly page-based.
 
+- `page` is 1-indexed and list pages return `{ data, hasMore }`. `[documented]`
 - `page` and `pageSize` are honored. `pageSize=2` returns 2 items with
-  `hasMore: true`, and page 1 differs from page 2.
+  `hasMore: true`, and page 1 differs from page 2. `[live June 2026]` Paging by
+  3 returned the same rows in the same order as one page, and a page beyond
+  the end returned 200 with empty `data` and `hasMore: false`.
+  `[live 2026-11-29]`
+- `page` and `pageSize` must be at least 1; 0 or a negative value returns 400.
+  `pageSize=1000` was accepted. `[live 2026-11-29]`
 - `limit` is not a server parameter. `limit=2` returned the full result set
-  (all 28 items), so the server ignored it.
+  (all 28 items), so the server ignored it. `[live June 2026]`
 - `offset` is not a server parameter. `offset=2` returned the same first id as
-  `offset=0`, so the server ignored it.
+  `offset=0`, so the server ignored it. `[live June 2026]`
+- There is no ordering parameter, and the unknown parameters `limit`, `offset`
+  and `sort` are ignored. `[live 2026-11-29]`
+
+Raw CLI commands and raw MCP tools reject `page` or `pageSize` below 1 or above
+the documented `int32` range before dispatch. `[toolkit]`
+(`scripts/test-operation-metadata-v2.rb`,
+`scripts/test-cross-surface-parity.mjs`)
 
 The SDK iterators expose a `limit` option, but it is a client-side cap on the
-total number of items yielded. It is not sent to the server. There is no
-server-side `offset`. List pages return `{ data, hasMore }`.
+total number of items yielded. It is not sent to the server. `[toolkit]`
+(`sdk/test/pagination.test.mjs`) There is no server-side `offset`.
 
 ```ts
 // Walk pages; stop after 500 items client-side.
@@ -111,6 +227,8 @@ const items = await client.items.iterate({ spaceId, boardId, pageSize: 100, limi
 ```
 
 ### Page-count safety valve
+
+`[toolkit]` No tracked test asserts the cap itself.
 
 Both the SDK and the CLI cap an unbounded paging loop at the same number of
 pages (`10000`) so a server that always reports `hasMore: true` cannot spin
@@ -124,6 +242,8 @@ configurable:
 
 ### Bounded item search
 
+`[toolkit]` (`sdk/test/workflows.test.mjs`)
+
 `searchItemsDetailed(client, { space, board, query, limit })` defaults to a
 200-item scan cap and returns `data`, `scanned`, `matched`, `complete`,
 `truncated`, and an exact page/index `continuation` when more records remain.
@@ -133,32 +253,78 @@ configurable:
 
 ## Expand serialization
 
-`expand` is declared `explode: false` in the spec. Confirmed live, the API
+`expand` is declared `explode: false` in the spec. `[documented]` The API
 accepts both forms and fully expands every listed relationship:
 
-- comma form (spec-aligned): `?expand=group,createdBy`
-- repeated form: `?expand=group&expand=createdBy`
+- comma form (spec-aligned): `?expand=group,createdBy` `[live June 2026]`
+  `[live 2026-11-29]`
+- repeated form: `?expand=group&expand=createdBy` `[live June 2026]`
 
-The SDK serializes `expand` as the comma form. When unexpanded, relationship
+The SDK serializes `expand` as the comma form. `[toolkit]`
+(`scripts/test-cross-surface-parity.mjs`) When unexpanded, relationship
 fields (for example `createdBy`, `board`, `space`, `group`) are numeric ids;
 when expanded, `createdBy` becomes `{ id, email, name, type }`.
+`[live June 2026]`
 
 Item operations accept exactly seven expand values: `space`, `board`, `group`,
 `createdBy`, `parent`, `subscriptions`, `fields` (`subscriptions` covers
-subscribed users and teams). Any other value, including `subitems`,
-`subscribedUsers`, or `subscribedTeams`, returns HTTP 400
-`UNKNOWN_EXPAND_FIELD`. `ItemExpand` mirrors this enum; subitem objects are
-reachable via `items.listSubitems`.
+subscribed users and teams). `[documented]` All seven work, and `subitems`
+returns HTTP 400 `UNKNOWN_EXPAND_FIELD`. `[live 2026-11-29]` Any other value,
+including `subscribedUsers` or `subscribedTeams`, returns the same 400.
+`[live June 2026]` `ItemExpand` mirrors this enum, and raw CLI commands and raw
+MCP tools reject other values before dispatch. `[toolkit]`
+(`scripts/test-cross-surface-parity.mjs`) Subitem objects are reachable via
+`items.listSubitems`. `[documented]`
 
 ## Server-side filters
 
 `listUsers` accepts `emails` (array, repeated keys: `?emails=a&emails=b`),
 `status`, and `type`; `listItems` accepts `boardViewId`, `parentId`, and
-`subitemsBehaviour`. These are threaded through the SDK, the CLI raw commands,
-and the MCP raw tools (`emails` is a repeatable `--emails` flag / `z.array`
-input). Confirmed live: `?emails=<address>` narrows the user list to the match.
+`subitemsBehaviour`. `[documented]` These are threaded through the SDK, the CLI
+raw commands, and the MCP raw tools (`emails` is a repeatable `--emails` flag /
+`z.array` input). `[toolkit]` (`scripts/test-cross-surface-parity.mjs`)
+`?emails=<address>` narrows the user list to the match. `[live June 2026]`
+`emails`, `status` and `type` filter as documented, and an invalid enum value
+returns 400. `[live 2026-11-29]`
+
+For `listItems`, the default and `INCLUDE` return subitems as top-level rows,
+`EXCLUDE` omits them, and `EMBED` nests full objects under the parent's
+`subitems`. `parentId` narrows the list to that parent's subitems. An invalid
+`subitemsBehaviour` returns 400 and an unknown `boardViewId` returns 404.
+A subitem of a subitem is rejected with 400 `INVALID_CONSTRAINT`.
+`[live 2026-11-29]`
+
+## Field values
+
+`[live 2026-11-29]` for this whole section, on a board with `DATE_TIME`,
+`PERSON`, `STATUS`, `TAG`, `LINK`, `NUMBER` and `TIMELINE` fields. `STRING` and
+`RICH_TEXT` values were not exercised then; the `string-2` examples under
+[Real request/response payloads](#real-requestresponse-payloads) are from June
+2026.
+
+| Type | Accepted input | Stored value | `null` |
+| --- | --- | --- | --- |
+| `NUMBER` | A number or a numeric string. A non-numeric value returns 400 `ILLEGAL_ATTRIBUTE_VALUE`. `9007199254740993` is stored and returned exactly. | Number | Clears to `null` |
+| `DATE_TIME` | A full ISO date-time. A date without a time returns 400. | Date-time | Clears to `null` |
+| `STATUS` | An option key or title. An unknown option returns 400. | The key string, or `{key, label, color}` when fields are expanded | 400 |
+| `TAG` | Keys or titles, as an array or a single scalar. | An array of key strings, or `[{key, label, color}]` when expanded | `[]` |
+| `LINK` | A URL string or `{url, displayText}`. | `{url, displayText}`; a bare URL is used as its own display text | 400 |
+| `PERSON` | `{users: [{id} or {email}], teams: [{id}]}`, with `id` as a number or string. An unknown user returns 400. | `{assignedUsers, assignedTeams}` as integer arrays, or user and team objects when expanded | Both arrays empty |
+| `TIMELINE` | `{start, end}`. An end before the start returns 400 `INVALID_CONSTRAINT`. | `{start, end}` | 400 |
+
+The field key in the `updateItemField` URL must be the key; a title returns 404
+`ITEM_ATTRIBUTE_NOT_FOUND`. The `updateItemFields` body accepts a key or a
+title. `updateItemFields` is atomic: one unknown field returns 400 and the
+valid fields in the same body are not applied. `{}` returns 200 and changes
+nothing. On `createItem`, an unknown field returns 400 `UNKNOWN_ATTRIBUTE`, and
+`groupId` and `groupTitle` both place the item; an unknown `groupTitle` returns
+400 `INVALID_ARGUMENT`.
 
 ## CSV export
+
+`[toolkit]` for this whole section (`sdk/test/workflows.test.mjs`,
+`cli/internal/cli/csv_exact_test.go`, `cli/internal/cli/root_test.go`,
+`mcp-server/test/protocol.test.mjs`).
 
 SDK `exportItems(..., {format:"csv"})` and CLI `items-export --format csv`
 produce the same deterministic CSV. Top-level columns sort first. Field columns
@@ -188,35 +354,47 @@ streams pages directly to stdout; it supports `--max-items`, `--max-bytes`,
 ## Comments listing
 
 `listItemComments` is non-paginated and returns a bare JSON array of comments,
-not a `{ data, hasMore }` envelope. `comments.list` normalizes that array into a
-single `PagedResult` page so `iterate`/`listAll` behave like the other list
-resources.
+not a `{ data, hasMore }` envelope. `[documented]` `comments.list` normalizes
+that array into a single `PagedResult` page so `iterate`/`listAll` behave like
+the other list resources. `[toolkit]` (`sdk/test/comments.test.mjs`)
+
+A reply created with `repliesToId` is nested under the root comment's
+`replies`, and the list returns root comments only. An unknown `repliesToId`
+returns 404. `[live 2026-11-29]`
 
 ## Reactions contract
 
 `replaceCommentReactions` is `PUT
 /v1/public/spaces/{spaceId}/boards/{boardId}/items/{itemId}/comments/{itemCommentId}/reactions`.
+`[documented]`
 
 Request body (each `value` is the emoji Unicode codepoint hex, not the emoji
-character or a shortname):
+character or a shortname): `[documented]`
 
 ```json
 { "reactions": [{ "value": "1f44d" }] }
 ```
 
+The server accepted an arbitrary string as `value` and returned 400 when
+`reactions` was missing. `[live 2026-11-29]`
+
 Response is HTTP 200 with a keyed map (not an array, not 204). Keys are reaction
 codes; inner objects carry `createdById` (number) and `createdAt`:
+`[documented]` `[live 2026-11-29]`
 
 ```json
 { "reactions": { "1f44d": [{ "createdById": 1001, "createdAt": "2026-06-28T12:00:00Z" }] } }
 ```
 
-An empty `reactions` array removes the caller's reactions.
+An empty `reactions` array removes the caller's reactions. `[documented]` It
+returned `{}`. `[live 2026-11-29]`
 
 ## Real request/response payloads
 
 These are the captured shapes for each mutation. Field values are illustrative;
-key sets and types are from live responses.
+key sets and types are from live responses. `[live June 2026]` unless a line
+says otherwise. Every status below is also `[documented]` and
+`[live 2026-11-29]`.
 
 ### createItem (HTTP 201)
 
@@ -240,7 +418,8 @@ is an array of `{ key, type, title, value }`.
 { "value": "new value" }
 ```
 
-Returns the full item (same keys as createItem).
+Returns the full item (same keys as createItem). `[live June 2026]`
+`[live 2026-11-29]`
 
 ### updateItemFields (HTTP 200)
 
@@ -254,7 +433,8 @@ Returns the full item.
 
 ### createItemComment (HTTP 200)
 
-Request uses `text`; the response uses `content`:
+Request uses `text`; the response uses `content`: `[live June 2026]`
+`[live 2026-11-29]`
 
 ```json
 { "text": "smoke: comment" }
@@ -267,14 +447,53 @@ empty arrays and `updatedAt` is `null`. `createdBy` is a number.
 ### updateItemComment (HTTP 200)
 
 `PUT .../comments/{commentId}` with `text`; the response uses `content`.
+The update sets `updatedAt`. `[live 2026-11-29]`
 
 ### deleteItem / deleteItemComment (HTTP 200)
 
-`DELETE` with an empty response body (no JSON).
+`DELETE` with an empty response body (no JSON). `[live June 2026]`
+`[live 2026-11-29]` Afterwards a `GET`, `DELETE` or `PATCH` of the item returns
+404 `ITEM_NOT_FOUND`, and a second comment delete returns 404.
+`[live 2026-11-29]`
+
+### Item files
+
+`uploadItemFile` returns 201 with `id`, `name`, `extension`, `fileType`, `size`,
+`description`, `createdAt` and `uploadedBy`. A zero-byte file returns 400.
+`listItemFiles` returns a bare array. `getItemFileDownload` returns an HTTPS
+`url` and an integer `expiresInSeconds`. `updateItemFile` returns 200, and an
+empty name returns 400. `deleteItemFile` returns 200 with an empty body, after
+which `GET` and `DELETE` return 404. `[live 2026-11-29]`
 
 ## Webhooks (none exposed)
 
-Plaky's public API exposes no webhooks endpoint: `GET /v1/public/webhooks`
-returns `404` on both the generic and tenant hosts, and the generated OpenAPI
-types declare no webhooks. The SDK ships no webhook-verification helper. See
-`SECURITY.md`.
+Plaky's public API exposes no webhooks endpoint: the generated OpenAPI types
+declare no webhooks. `[not exposed]` `GET /v1/public/webhooks` returns `404` on
+both the generic and tenant hosts. `[live June 2026]` It returned 404 again.
+`[live 2026-11-29]` The SDK ships no webhook-verification helper. `[toolkit]`
+See `SECURITY.md`.
+
+## Open evidence gaps
+
+Only a live result can settle these. Until one exists, treat the related
+statements above as their tags say.
+
+- **Twelve nullable response properties.** Whether Plaky returns `null` for the
+  twelve properties listed under
+  [Live-verified nullable wire fields](#live-verified-nullable-wire-fields).
+- **Restricted fields.** Everything under
+  [Field permissions](#field-permissions), which needs a second user.
+- **`STRING` and `RICH_TEXT` field values.** Not exercised on 2026-11-29.
+- **IDs above 2^53 as real entity IDs.** A `NUMBER` field value above 2^53
+  round-trips exactly, but no real entity ID that large has been seen.
+- **Rate limiting.** The 429 body and any `Retry-After` header.
+- **`pageSize` upper limit.** `1000` is accepted; the largest accepted value and
+  the response to a value above the `int32` range are unknown.
+- **Repeated-form `expand`** and the `subscribedUsers` and `subscribedTeams`
+  expand values, last observed in June 2026.
+- **Tenant host.** Whether the generic host ever fails to route for an account,
+  and the webhooks 404 on the tenant host, last observed in June 2026.
+- **`UserDetails.customFields` item shape**, marked
+  `x-plaky115-evidence: unverified` in the overlay.
+- **Ambiguous outcomes.** What the server did when a write timed out or its
+  acknowledgement was lost.
