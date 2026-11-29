@@ -217,6 +217,63 @@ test("each raw tool description carries the operation description from metadata"
   assert.match(byName.get("plaky_update_item_field").description, /\{"value": null\} clears it/);
 });
 
+test("API errors keep the Plaky label and bounded violations for the three live error shapes", async t => {
+  const secret = ["pl", "k_", "violation_secret"].join("");
+  const violations = [
+    { fieldName: "color", message: "must not be null" },
+    { fieldName: `${"f".repeat(200)}`, message: `${"m".repeat(300)} ${secret}` },
+    { fieldName: 7, message: `leaked ${secret}` },
+    "not an object", null, { other: true },
+    ...Array.from({ length: 12 }, (_, index) => ({ fieldName: `field${index}`, message: "invalid" })),
+  ];
+  let body;
+  const { call, calls } = await generated(t, () => json(body, 400));
+  const group = { spaceId: 1, boardId: 2, itemGroupId: 4, body: { title: "Review", ranking: "a", color: "#3366FF" } };
+  const failed = {
+    operation: "updateItemGroup", index: 0, status: "failed", attempted: true, mayHaveCommitted: false, phase: "response",
+    targetIds: { spaceId: "1", boardId: "2", itemGroupId: "4" },
+  };
+  const base = { category: "api", retryable: false, status: 400, attempted: true, mayHaveCommitted: false, phase: "response" };
+
+  // Validation shape: errorCode, errorLabel and violations, with no message or status.
+  body = JSON.stringify({ errorCode: 6000000, errorLabel: "INVALID_ARGUMENT", violations });
+  const validation = (await call("plaky_update_item_group", group)).structuredContent.error;
+  assert.deepEqual(validation, {
+    ...base, name: "PlakyValidationError", message: "INVALID_ARGUMENT", code: 6000000,
+    label: "INVALID_ARGUMENT",
+    violations: [
+      { fieldName: "color", message: "must not be null" },
+      { fieldName: "f".repeat(128), message: "m".repeat(256) },
+      { message: "leaked [REDACTED_PLAKY_API_KEY]" },
+      ...Array.from({ length: 5 }, (_, index) => ({ fieldName: `field${index}`, message: "invalid" })),
+    ],
+    receipts: [{ ...failed, error: { name: "PlakyValidationError", message: "INVALID_ARGUMENT" } }],
+  });
+
+  // Domain shape: errorCode, errorLabel, message and status.
+  body = '{"errorCode":40010004,"errorLabel":"ILLEGAL_ATTRIBUTE_VALUE","message":"Dependency attribute values are not supported via the public API","status":400}';
+  const domain = (await call("plaky_update_item_group", group)).structuredContent.error;
+  const message = "Dependency attribute values are not supported via the public API";
+  assert.deepEqual(domain, {
+    ...base, name: "PlakyValidationError", message, code: 40010004, label: "ILLEGAL_ATTRIBUTE_VALUE",
+    receipts: [{ ...failed, error: { name: "PlakyValidationError", message } }],
+  });
+
+  // RFC 7807 shape: no label and no violations to carry.
+  body = '{"detail":"Failed to convert pageSize","instance":"/v1/public/spaces","status":400,"title":"Bad Request"}';
+  const problem = (await call("plaky_list_spaces", {})).structuredContent.error;
+  assert.deepEqual(problem, { category: "api", name: "PlakyValidationError", message: "Failed to convert pageSize", retryable: false, status: 400 });
+
+  // The download tool keeps its fixed error and discloses neither field.
+  body = JSON.stringify({ errorCode: 6000000, errorLabel: "INVALID_ARGUMENT", violations });
+  const download = await call("plaky_get_item_file_download", { ...item, itemFileId: 4 });
+  assert.deepEqual(download.structuredContent.error, {
+    category: "api", name: "DownloadError", message: "Download link request failed.", retryable: false, status: 400,
+  });
+  assert.equal(calls.mock.callCount(), 4);
+  for (const response of [validation, domain, problem]) assert.ok(!JSON.stringify(response).includes(secret));
+});
+
 test("each operation docs entry carries the same description beside its summary", () => {
   for (const operation of operations.values()) {
     const entry = docsIndex.find((candidate) => candidate.id === `op:${operation.operationId}`);

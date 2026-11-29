@@ -87,7 +87,9 @@ a short summary in `content[0].text`; the bounded chunk is available in
 `structuredContent`. Known Plaky API failures are returned as tool errors with
 `isError: true` and structured error details, so clients can recover from 404s,
 rate limits, and validation errors without treating them as MCP protocol
-failures.
+failures. An API error carries the HTTP `status`, the numeric Plaky `code`, the
+Plaky error `label` (for example `INVALID_ARGUMENT`) and, for a validation
+failure, up to eight `violations` with the `fieldName` and `message` to fix.
 
 ## Raw Tools
 

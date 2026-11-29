@@ -27,6 +27,7 @@ import type {
   McpToolDefinition,
   McpToolError,
   McpToolErrorEnvelope,
+  McpToolErrorViolation,
   McpToolResponse,
 } from "../runtime/types.js";
 
@@ -267,13 +268,38 @@ function plakyDetail(category: McpToolError["category"], error: PlakyError, retr
 }
 
 function withApiDetails(error: PlakyApiError, detail: McpToolError, state?: McpAttemptSnapshot): McpToolError {
+  const label = error.problem?.label;
+  const violations = apiViolations(error.problem?.violations);
   return withAttemptDetails({
     ...detail,
     status: error.status,
     ...(error.code !== undefined ? { code: error.code } : {}),
+    ...(typeof label === "string" && label.length > 0 ? { label: redact(label).slice(0, MAX_ERROR_LABEL_LENGTH) } : {}),
+    ...(violations.length > 0 ? { violations } : {}),
     ...(error.requestId !== undefined ? { requestId: error.requestId } : {}),
     ...(error.retryAfterMs !== undefined ? { retryAfterMs: error.retryAfterMs } : {}),
   }, state);
+}
+
+const MAX_ERROR_LABEL_LENGTH = 128;
+const MAX_ERROR_VIOLATIONS = 8;
+const MAX_VIOLATION_FIELD_LENGTH = 128;
+const MAX_VIOLATION_MESSAGE_LENGTH = 256;
+
+// The upstream body is untrusted: keep only the two documented string keys, redacted and bounded.
+function apiViolations(value: unknown): McpToolErrorViolation[] {
+  const violations: McpToolErrorViolation[] = [];
+  if (!Array.isArray(value)) return violations;
+  for (const entry of value) {
+    if (violations.length === MAX_ERROR_VIOLATIONS) break;
+    if (entry === null || typeof entry !== "object") continue;
+    const { fieldName, message } = entry as Record<string, unknown>;
+    const violation: McpToolErrorViolation = {};
+    if (typeof fieldName === "string") violation.fieldName = redact(fieldName).slice(0, MAX_VIOLATION_FIELD_LENGTH);
+    if (typeof message === "string") violation.message = redact(message).slice(0, MAX_VIOLATION_MESSAGE_LENGTH);
+    if (violation.fieldName !== undefined || violation.message !== undefined) violations.push(violation);
+  }
+  return violations;
 }
 
 function withAttemptDetails(detail: McpToolError, state: McpAttemptSnapshot | undefined): McpToolError {
@@ -305,7 +331,7 @@ function redactedError(error: unknown): Error {
   return safe;
 }
 
-export type { McpToolError, McpToolErrorEnvelope, Mode, McpScope, McpToolDefinition };
+export type { McpToolError, McpToolErrorEnvelope, McpToolErrorViolation, Mode, McpScope, McpToolDefinition };
 
 export { attachPlakySkills, plakySkillsCatalog } from "./skills.js";
 export {

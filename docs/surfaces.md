@@ -75,7 +75,10 @@ MCP has 6 curated tools, 35 raw tools and read-only `plaky://docs/*` resources.
 Ordinary results return redacted JSON text and a compact object in
 `structuredContent`. Exports return a text summary and the chunk in `structuredContent`.
 Known Plaky API failures are tool errors (`isError: true`) with structured
-details such as status, request ID, code, and retry-after values. Raw delete
+details such as status, request ID, code, and retry-after values. An API error
+also carries the Plaky `errorLabel` as `label` and, for a validation failure,
+up to eight `violations` (`fieldName` and `message`, redacted and
+length-bounded) so the caller can tell which field to fix. Raw delete
 tools return `{ "ok": true }` receipts.
 
 `includeRaw: true` adds the original API payload as `raw` on `plaky_find`,

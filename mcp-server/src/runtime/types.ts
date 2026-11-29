@@ -20,6 +20,11 @@ export type McpToolResponse = {
 
 export type McpToolErrorCategory = "api" | "timeout" | "connection" | "decode" | "abort" | "validation" | "usage" | "plaky";
 
+export type McpToolErrorViolation = {
+  fieldName?: string;
+  message?: string;
+};
+
 export type McpToolError = {
   category: McpToolErrorCategory;
   name: string;
@@ -27,6 +32,10 @@ export type McpToolError = {
   retryable: boolean;
   status?: number;
   code?: string | number;
+  /** Plaky `errorLabel`, such as `INVALID_ARGUMENT`. Present only for API errors that carry one. */
+  label?: string;
+  /** Bounded copy of the Plaky validation `violations`, naming the request fields to fix. */
+  violations?: McpToolErrorViolation[];
   path?: string;
   requestId?: string;
   retryAfterMs?: number;
