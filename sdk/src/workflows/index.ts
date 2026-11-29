@@ -78,10 +78,10 @@ export type SearchItemsParams = {
   space: EntityRef;
   board: EntityRef;
   query: string;
-  limit?: number;
+  limit?: number | undefined;
   cursor?: PageCursor | undefined;
-  signal?: AbortSignal;
-  onProgress?: (scanned: number, limit: number) => void | Promise<void>;
+  signal?: AbortSignal | undefined;
+  onProgress?: ((scanned: number, limit: number) => void | Promise<void>) | undefined;
 };
 
 export type SearchItemsDetailedResult = {
@@ -182,10 +182,10 @@ export type BulkUpdateParams = {
   space: EntityRef;
   board: EntityRef;
   updates: Array<{ itemId: number | string; body: Record<string, unknown> }>;
-  dryRun?: boolean;
-  throwOnError?: boolean;
-  signal?: AbortSignal;
-  onProgress?: (completed: number, total: number) => void | Promise<void>;
+  dryRun?: boolean | undefined;
+  throwOnError?: boolean | undefined;
+  signal?: AbortSignal | undefined;
+  onProgress?: ((completed: number, total: number) => void | Promise<void>) | undefined;
 };
 
 export async function bulkUpdateItems(client: PlakyClient, options: BulkUpdateParams): Promise<readonly MutationReceipt[]> {

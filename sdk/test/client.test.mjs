@@ -482,3 +482,32 @@ test("unexpected success statuses preserve the request ID for writes and fail de
     error instanceof PlakyDecodeError && error.status === 202 && error.requestId === "request-42");
   assert.deepEqual(await c.request({ method: "GET", path: "/", expectedStatuses: [200, 202] }), {});
 });
+
+test("explicitly undefined optional inputs are omitted from the query, body and headers", async () => {
+  const wire = [];
+  const c = new PlakyClient({ apiKey: "fixture", serverURL: "https://example.test", fetch: async (url, init) => {
+    const { pathname, search } = new URL(url);
+    wire.push([init.method, search, init.body ?? null, new Headers(init.headers).get("idempotency-key")]);
+    if (init.method === "GET") return Response.json({ data: [], hasMore: false });
+    return Response.json({ id: 1 }, { status: /\/(items|item-groups)$/.test(pathname) ? 201 : 200 });
+  } });
+  const u = undefined;
+  await c.items.list({ spaceId: 1, boardId: 2, page: u, pageSize: u, parentId: u, boardViewId: u, subitemsBehaviour: u, expand: u });
+  await c.boards.list({ spaceId: 1, page: u, pageSize: u });
+  await c.teams.list({ page: u, pageSize: u });
+  await c.items.create({ ...scope, idempotencyKey: u, dryRun: u, body: {
+    title: "t", groupTitle: u, groupId: u, parentId: u, subscribedUserIds: u, subscribedTeamIds: u, fields: u,
+  } });
+  await c.items.overrideSubscriptions({ ...scope, idempotencyKey: u, dryRun: u, body: { userIds: u, teamIds: u } });
+  await c.comments.create({ ...scope, idempotencyKey: u, body: { text: "hi", repliesToId: u } });
+  await c.itemGroups.create({ ...scope, idempotencyKey: u, body: { title: "g", color: "#abcdef", ranking: u } });
+  await c.itemFiles.update({ ...scope, itemFileId: 4, idempotencyKey: u, body: { name: "a.txt", description: u } });
+  assert.deepEqual(wire, [
+    ["GET", "", null, null], ["GET", "", null, null], ["GET", "", null, null],
+    ["POST", "", '{"title":"t"}', null],
+    ["PUT", "", "{}", null],
+    ["POST", "", '{"text":"hi"}', null],
+    ["POST", "", '{"title":"g","color":"#abcdef"}', null],
+    ["PUT", "", '{"name":"a.txt"}', null],
+  ]);
+});

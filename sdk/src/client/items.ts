@@ -5,16 +5,16 @@ import { assertPagedResult, paginate, type PaginatedIterator } from "../runtime/
 import { resolveExplicitIdempotencyKey } from "../runtime/idempotency.js";
 import type { ResourceRequestOverrides } from "../runtime/types.js";
 import type { SpaceId, BoardId, ItemId, FieldKey } from "../runtime/ids.js";
-import type { StrictPagedResult, ItemShape, ExactId, ItemSubscriptionShape } from "./shapes.js";
+import type { StrictPagedResult, ItemShape, ExactId, ItemSubscriptionShape, OptionalInput } from "./shapes.js";
 import type { components } from "../generated/types.js";
 import { normalizeItemCreatePlan, normalizeItemUpdateFieldsPlan, normalizeMoveToGroupPlan, normalizeOverrideSubscriptionsPlan } from "../workflows/mutation-plans.js";
 
-export type ItemCreateBody = Omit<components["schemas"]["ItemCreateRequest"],
-  "parentId" | "groupId" | "subscribedUserIds" | "subscribedTeamIds"> & {
-  readonly parentId?: ExactId;
-  readonly groupId?: ExactId;
-  readonly subscribedUserIds?: readonly ExactId[];
-  readonly subscribedTeamIds?: readonly ExactId[];
+export type ItemCreateBody = OptionalInput<Omit<components["schemas"]["ItemCreateRequest"],
+  "parentId" | "groupId" | "subscribedUserIds" | "subscribedTeamIds">> & {
+  readonly parentId?: ExactId | undefined;
+  readonly groupId?: ExactId | undefined;
+  readonly subscribedUserIds?: readonly ExactId[] | undefined;
+  readonly subscribedTeamIds?: readonly ExactId[] | undefined;
 };
 
 export type ItemFieldValueBody = components["schemas"]["FieldValueChangeRequest"];
@@ -36,8 +36,8 @@ export type ItemListParams = {
   parentId?: ItemId | string | number | undefined;
   subitemsBehaviour?: SubitemsBehaviour | undefined;
   expand?: readonly ItemExpand[] | undefined;
-  page?: number;
-  pageSize?: number;
+  page?: number | undefined;
+  pageSize?: number | undefined;
 };
 
 export type ItemGetParams = {
@@ -64,8 +64,8 @@ export type ItemCreateParams = {
   spaceId: SpaceId | string | number;
   boardId: BoardId | string | number;
   body: ItemCreateBody;
-  idempotencyKey?: string;
-  dryRun?: boolean;
+  idempotencyKey?: string | undefined;
+  dryRun?: boolean | undefined;
 };
 
 export type ItemUpdateFieldParams = {
@@ -74,7 +74,7 @@ export type ItemUpdateFieldParams = {
   itemId: ItemId | string | number;
   itemFieldKey: FieldKey | string;
   body: ItemFieldValueBody;
-  idempotencyKey?: string;
+  idempotencyKey?: string | undefined;
 };
 
 export type ItemUpdateFieldsParams = {
@@ -82,21 +82,21 @@ export type ItemUpdateFieldsParams = {
   boardId: BoardId | string | number;
   itemId: ItemId | string | number;
   body: Record<string, unknown>;
-  idempotencyKey?: string;
-  dryRun?: boolean;
+  idempotencyKey?: string | undefined;
+  dryRun?: boolean | undefined;
 };
 
 export type ItemDeleteParams = {
   spaceId: SpaceId | string | number;
   boardId: BoardId | string | number;
   itemId: ItemId | string | number;
-  idempotencyKey?: string;
+  idempotencyKey?: string | undefined;
 };
 
 export type ItemSubscriptionsParams = Pick<ItemGetParams, "spaceId" | "boardId" | "itemId">;
 export type ItemMoveToGroupParams = Omit<ItemUpdateFieldsParams, "body"> & { body: { itemGroupId: ExactId } };
 export type ItemOverrideSubscriptionsParams = Omit<ItemUpdateFieldsParams, "body"> & {
-  body: { userIds?: readonly ExactId[]; teamIds?: readonly ExactId[] };
+  body: { userIds?: readonly ExactId[] | undefined; teamIds?: readonly ExactId[] | undefined };
 };
 
 export type DryRunPlan = {
@@ -167,7 +167,7 @@ export class ItemsResource {
   }
 
   create(params: ItemCreateParams & { dryRun: true }, options?: ResourceRequestOverrides): Promise<DryRunPlan>;
-  create(params: ItemCreateParams & { dryRun?: false }, options?: ResourceRequestOverrides): Promise<ItemShape>;
+  create(params: ItemCreateParams & { dryRun?: false | undefined }, options?: ResourceRequestOverrides): Promise<ItemShape>;
   create(params: ItemCreateParams, options?: ResourceRequestOverrides): Promise<ItemShape | DryRunPlan>;
   async create(params: ItemCreateParams, options?: ResourceRequestOverrides): Promise<ItemShape | DryRunPlan> {
     const normalized = normalizeItemCreatePlan(params);
@@ -190,7 +190,7 @@ export class ItemsResource {
   }
 
   moveToGroup(params: ItemMoveToGroupParams & { dryRun: true }, options?: ResourceRequestOverrides): Promise<DryRunPlan>;
-  moveToGroup(params: ItemMoveToGroupParams & { dryRun?: false }, options?: ResourceRequestOverrides): Promise<ItemShape>;
+  moveToGroup(params: ItemMoveToGroupParams & { dryRun?: false | undefined }, options?: ResourceRequestOverrides): Promise<ItemShape>;
   moveToGroup(params: ItemMoveToGroupParams, options?: ResourceRequestOverrides): Promise<ItemShape | DryRunPlan>;
   async moveToGroup(params: ItemMoveToGroupParams, options?: ResourceRequestOverrides): Promise<ItemShape | DryRunPlan> {
     const plan = normalizeMoveToGroupPlan(params);
@@ -225,7 +225,7 @@ export class ItemsResource {
   }
 
   overrideSubscriptions(params: ItemOverrideSubscriptionsParams & { dryRun: true }, options?: ResourceRequestOverrides): Promise<DryRunPlan>;
-  overrideSubscriptions(params: ItemOverrideSubscriptionsParams & { dryRun?: false }, options?: ResourceRequestOverrides): Promise<void>;
+  overrideSubscriptions(params: ItemOverrideSubscriptionsParams & { dryRun?: false | undefined }, options?: ResourceRequestOverrides): Promise<void>;
   overrideSubscriptions(params: ItemOverrideSubscriptionsParams, options?: ResourceRequestOverrides): Promise<void | DryRunPlan>;
   async overrideSubscriptions(params: ItemOverrideSubscriptionsParams, options?: ResourceRequestOverrides): Promise<void | DryRunPlan> {
     const plan = normalizeOverrideSubscriptionsPlan(params);
@@ -270,7 +270,7 @@ export class ItemsResource {
   }
 
   updateFields(params: ItemUpdateFieldsParams & { dryRun: true }, options?: ResourceRequestOverrides): Promise<DryRunPlan>;
-  updateFields(params: ItemUpdateFieldsParams & { dryRun?: false }, options?: ResourceRequestOverrides): Promise<ItemShape>;
+  updateFields(params: ItemUpdateFieldsParams & { dryRun?: false | undefined }, options?: ResourceRequestOverrides): Promise<ItemShape>;
   updateFields(params: ItemUpdateFieldsParams, options?: ResourceRequestOverrides): Promise<ItemShape | DryRunPlan>;
   async updateFields(params: ItemUpdateFieldsParams, options?: ResourceRequestOverrides): Promise<ItemShape | DryRunPlan> {
     const normalized = normalizeItemUpdateFieldsPlan(params);
