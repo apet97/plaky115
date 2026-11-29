@@ -1,8 +1,10 @@
-// Curated CLI commands for item groups.
 package cli
 
 import (
+	"encoding/hex"
 	"fmt"
+	"unicode/utf8"
+
 	"github.com/apet97/plaky115-cli/internal/plakydx"
 	"github.com/apet97/plaky115-cli/internal/plakysdk"
 	"github.com/spf13/cobra"
@@ -77,13 +79,19 @@ func newItemGroupsCreateCommand(getClient clientFactory) *cobra.Command {
 			); err != nil {
 				return err
 			}
+			if utf8.RuneCountInString(title) > 255 || !utf8.ValidString(title) {
+				return fmt.Errorf("--title must contain 1 to 255 Unicode characters")
+			}
+			if len(color) != 7 || color[0] != '#' {
+				return fmt.Errorf("--color must be in #RRGGBB format")
+			}
+			if _, err := hex.DecodeString(color[1:]); err != nil {
+				return fmt.Errorf("--color must be in #RRGGBB format")
+			}
 			ranking, _ := cmd.Flags().GetString("ranking")
 			idempotencyKey, _ := cmd.Flags().GetString("idempotency-key")
 			dryRun, _ := cmd.Flags().GetBool("dry-run")
-			body := map[string]any{"title": title}
-			if color != "" {
-				body["color"] = color
-			}
+			body := map[string]any{"title": title, "color": color}
 			if ranking != "" {
 				body["ranking"] = ranking
 			}

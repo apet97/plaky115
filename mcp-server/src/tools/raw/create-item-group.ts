@@ -1,16 +1,16 @@
 // AUTO-GENERATED. Source: openapi/plaky115-operation-metadata.json operationId=createItemGroup
-import { z } from "zod/v3";
+import { z } from "zod";
 import { request } from "plaky115/runtime/http.js";
 import { int64Id } from "../../runtime/ids.js";
 import type { McpToolDefinition } from "../../runtime/types.js";
 
-const args = z.object({
+const args = z.strictObject({
   spaceId: int64Id.describe("Represents unique space identifier across the system."),
   boardId: int64Id.describe("Represents unique board identifier across the system."),
-  body: z.record(z.unknown()).superRefine((body, ctx) => { if (!Object.prototype.hasOwnProperty.call(body, "title")) ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["title"], message: "required" }); if (!Object.prototype.hasOwnProperty.call(body, "color")) ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["color"], message: "required" }); }).describe("JSON request body for Create an item group."),
-}).strict();
-const output = z.object({ id: z.unknown() }).passthrough();
-const rawOutput = z.object({ id: z.unknown() }).passthrough();
+  body: z.looseObject({ title: z.string().min(1).max(255), color: z.string() }).describe("JSON request body for Create an item group."),
+});
+const rawOutput = z.looseObject({ id: z.unknown() });
+const output = rawOutput.extend({ receipts: z.array(z.unknown()) });
 
 export const createItemGroupTool: McpToolDefinition = {
   name: "plaky_create_item_group",
@@ -36,6 +36,8 @@ export const createItemGroupTool: McpToolDefinition = {
         const result = await request<Record<string, unknown>>({
           method: "POST",
           path: `/v1/public/spaces/${encodeURIComponent(String(parsed.spaceId))}/boards/${encodeURIComponent(String(parsed.boardId))}/item-groups`,
+          expectedStatuses: [201],
+          requireCreatedId: true,
           body: parsed.body,
           operationId: "createItemGroup",
         }, ctx.requestOptions);
@@ -43,6 +45,6 @@ export const createItemGroupTool: McpToolDefinition = {
         return result;
       },
     });
-    return ctx.respond(result, { compactKind: "itemGroup" });
+    return ctx.respond(result, { compactKind: "itemGroup", includeReceipts: true });
   },
 };

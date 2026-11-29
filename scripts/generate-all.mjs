@@ -16,14 +16,12 @@ mkdirSync(options.outputRoot, { recursive: true });
 const steps = [
   ["ruby", ["scripts/apply-overlay.rb", "--source", join(options.sourceRoot, "api-1.yaml"), "--overlay", join(options.sourceRoot, "overlays/plaky115-dx.overlay.yaml"), "--out", derivedOpenApi]],
 ];
-if (!isolated) {
-  steps.push(["npm", ["run", "lint:openapi"]]);
-  steps.push(["npm", ["run", "openapi:test"]]);
-}
+if (!isolated) steps.push(["npm", ["run", "lint:openapi"]]);
+steps.push(["node", ["scripts/generate-types.mjs", "--source-root", options.sourceRoot, "--output-root", options.outputRoot]]);
+if (!isolated) steps.push(["npm", ["run", "openapi:test"]]);
 steps.push(["ruby", ["scripts/generate-operation-metadata.rb", "--source", derivedOpenApi, "--source-label", "openapi/plaky115-dx.openapi.yaml", "--out", metadata]]);
 if (!isolated) steps.push(["npm", ["run", "metadata:test"]]);
 steps.push(
-  ["node", ["scripts/generate-types.mjs", "--source-root", options.sourceRoot, "--output-root", options.outputRoot]],
   ["node", ["scripts/generate-mcp.mjs", "--source-root", options.sourceRoot, "--output-root", options.outputRoot]],
   ["node", ["scripts/generate-cli.mjs", "--source-root", options.sourceRoot, "--output-root", options.outputRoot]],
   ["node", ["scripts/generate-docs-index.mjs", "--source-root", options.sourceRoot, "--output-root", options.outputRoot]],

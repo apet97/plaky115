@@ -8,8 +8,9 @@
 - CLI asset names and SHA-256 checksums:
 - Operation count and generated-surface status:
 - SDK/MCP/Go test counts:
+- Formal verification (TLC 2.19 invariants, mutants, coupled traces):
 - npm audit and govulncheck summaries:
-- Node/Bun/Ruby/Go/OS matrix results:
+- Node/Ruby/Go/OS matrix results:
 - GET-only live result: pass/fail/skip counts:
 - Authorized mutation result and cleanup counts, or `not authorized`:
 - Registry/tag absence preflight:

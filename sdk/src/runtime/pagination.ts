@@ -20,13 +20,11 @@ export type PaginatedIterator<T> = AsyncIterableIterator<T> & {
   toArray(limit?: number): Promise<T[]>;
 };
 
-/** Validate a paged API root once, before any list/search control flow uses it. */
 export function assertPagedResult<T>(value: unknown, operationId: string): StrictPagedResult<T> {
   const record = assertPageFields(value, operationId);
   return record as StrictPagedResult<T>;
 }
 
-/** Validate a bare-array API root once, before a caller treats it as complete. */
 export function assertArrayResult<T>(value: unknown, operationId: string): T[] {
   if (!Array.isArray(value)) {
     throw new PlakyResponseContractError(operationId, "/", { cause: value });
@@ -36,13 +34,35 @@ export function assertArrayResult<T>(value: unknown, operationId: string): T[] {
 
 const DEFAULT_PAGE_SIZE = 100;
 
-/**
- * Safety valve, not an API contract. Bounds an otherwise unbounded paging loop
- * so a server that always reports `hasMore: true` cannot spin forever. The CLI
- * uses the same value (`cli/internal/cli/curated_helpers.go`). Not configurable. See
- * `docs/api-behavior.md`.
- */
 const MAX_PAGES = 10_000;
+
+export function serializedIterator<T>(read: () => Promise<IteratorResult<T>>): AsyncIterableIterator<T> {
+  let queue = Promise.resolve();
+  let closed = false;
+  function enqueue<R>(operation: () => R | Promise<R>): Promise<R> {
+    const result = queue.then(operation);
+    queue = result.then(() => undefined, () => undefined);
+    return result;
+  }
+  return {
+    [Symbol.asyncIterator]() { return this; },
+    next() {
+      return enqueue<IteratorResult<T>>(() => closed ? { done: true, value: undefined } : read());
+    },
+    return() {
+      return enqueue(() => {
+        closed = true;
+        return { done: true as const, value: undefined };
+      });
+    },
+    throw(error) {
+      return enqueue(() => {
+        closed = true;
+        throw error;
+      });
+    },
+  };
+}
 
 export function paginate<T>(fetcher: PageFetcher<T>, opts: PageOptions = {}): PaginatedIterator<T> {
   const pageSize = opts.pageSize ?? DEFAULT_PAGE_SIZE;
@@ -57,31 +77,26 @@ export function paginate<T>(fetcher: PageFetcher<T>, opts: PageOptions = {}): Pa
   let bufferIndex = 0;
   let done = false;
 
-  const iterator: AsyncIterableIterator<T> = {
-    [Symbol.asyncIterator]() {
-      return this;
-    },
-    async next() {
-      if (iteratorLimit !== undefined && yielded >= iteratorLimit) {
-        return { done: true, value: undefined as never };
-      }
+  const iterator = serializedIterator<T>(async () => {
+    if (iteratorLimit !== undefined && yielded >= iteratorLimit) {
+      return { done: true, value: undefined as never };
+    }
 
-      while (bufferIndex >= buffer.length && !done) {
-        const current = await fetchPage(fetcher, page, pageSize);
-        page++;
-        buffer = current.data.slice();
-        bufferIndex = 0;
-        done = !current.hasMore;
-      }
+    while (bufferIndex >= buffer.length && !done) {
+      const current = await fetchPage(fetcher, page, pageSize);
+      page++;
+      buffer = current.data.slice();
+      bufferIndex = 0;
+      done = !current.hasMore;
+    }
 
-      if (bufferIndex >= buffer.length) {
-        return { done: true, value: undefined as never };
-      }
+    if (bufferIndex >= buffer.length) {
+      return { done: true, value: undefined as never };
+    }
 
-      yielded++;
-      return { done: false, value: buffer[bufferIndex++]! };
-    },
-  };
+    yielded++;
+    return { done: false, value: buffer[bufferIndex++]! };
+  });
 
   async function firstPage(): Promise<Page<T>> {
     return fetchPage(fetcher, 1, pageSize);
@@ -91,20 +106,15 @@ export function paginate<T>(fetcher: PageFetcher<T>, opts: PageOptions = {}): Pa
     let nextPage = 1;
     let stop = false;
 
-    return {
-      [Symbol.asyncIterator]() {
-        return this;
-      },
-      async next() {
-        if (stop) return { done: true, value: undefined as never };
+    return serializedIterator<Page<T>>(async () => {
+      if (stop) return { done: true, value: undefined as never };
 
-        const current = await fetchPage(fetcher, nextPage, pageSize);
-        nextPage++;
-        stop = !current.hasMore;
+      const current = await fetchPage(fetcher, nextPage, pageSize);
+      nextPage++;
+      stop = !current.hasMore;
 
-        return { done: false, value: current };
-      },
-    };
+      return { done: false, value: current };
+    });
   }
 
   async function toArray(limit?: number): Promise<T[]> {

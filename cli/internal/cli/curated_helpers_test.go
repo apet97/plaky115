@@ -19,7 +19,7 @@ func TestMustIDPreservesExactJSONIntegers(t *testing.T) {
 			t.Fatalf("mustID(%v) = %q, %v", test.value, got, err)
 		}
 	}
-	for _, value := range []any{9007199254740992.0, 1.5, json.Number("01"), "9223372036854775808", json.Number("-9223372036854775808"), int64(-1)} {
+	for _, value := range []any{-1.0, 9007199254740992.0, 1.5, json.Number("01"), "9223372036854775808", json.Number("-9223372036854775808"), int64(-1)} {
 		if _, err := mustID(value); err == nil {
 			t.Fatalf("mustID(%v) succeeded", value)
 		}

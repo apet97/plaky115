@@ -1,4 +1,4 @@
-import type { PlakyClient } from "./client.js";
+import { requestObject, type PlakyClient } from "./client.js";
 import { idPathSegment } from "./path.js";
 import { assertPagedResult, paginate, type PaginatedIterator } from "../runtime/pagination.js";
 import { resolveExplicitIdempotencyKey } from "../runtime/idempotency.js";
@@ -43,7 +43,6 @@ export type ItemGroupDeleteParams = ItemGroupGetParams & {
   idempotencyKey?: string | undefined;
 };
 
-/** Item Groups resource. Access via `client.itemGroups`. */
 export class ItemGroupsResource {
   constructor(private readonly client: PlakyClient) {}
 
@@ -55,13 +54,13 @@ export class ItemGroupsResource {
         path: `/v1/public/spaces/${idPathSegment(spaceId)}/boards/${idPathSegment(boardId)}/item-groups`,
         query,
         operationId: "listItemGroups",
+        expectedStatuses: [200],
       },
       options,
     );
     return assertPagedResult<ItemGroupShape>(response, "listItemGroups");
   }
 
-  /** Lazily iterate item groups across pages. */
   iterate(params: ItemGroupIteratorParams, options?: ResourceRequestOverrides): PaginatedIterator<ItemGroupShape> {
     const { limit, pageSize, ...scope } = params;
     return paginate<ItemGroupShape>(
@@ -77,7 +76,6 @@ export class ItemGroupsResource {
     );
   }
 
-  /** Collect every item group on the board. */
   async listAll(params: ItemGroupIteratorParams, options?: ResourceRequestOverrides): Promise<ItemGroupShape[]> {
     const groups: ItemGroupShape[] = [];
     for await (const group of this.iterate(params, options)) groups.push(group);
@@ -85,11 +83,13 @@ export class ItemGroupsResource {
   }
 
   get(params: ItemGroupGetParams, options?: ResourceRequestOverrides): Promise<ItemGroupShape> {
-    return this.client.request<ItemGroupShape>(
+    return requestObject<ItemGroupShape>(
+      this.client,
       {
         method: "GET",
         path: itemGroupPath(params),
         operationId: "getItemGroup",
+        expectedStatuses: [200],
       },
       options,
     );
@@ -98,12 +98,15 @@ export class ItemGroupsResource {
   create(params: ItemGroupCreateParams, options?: ResourceRequestOverrides): Promise<ItemGroupShape> {
     const normalized = normalizeItemGroupCreatePlan(params);
     const idempotencyKey = resolveExplicitIdempotencyKey(params, options);
-    return this.client.request<ItemGroupShape>(
+    return requestObject<ItemGroupShape>(
+      this.client,
       {
         method: "POST",
         path: `/v1/public/spaces/${idPathSegment(params.spaceId)}/boards/${idPathSegment(params.boardId)}/item-groups`,
         body: normalized.body,
         operationId: "createItemGroup",
+        requireCreatedId: true,
+        expectedStatuses: [201],
       },
       { ...options, idempotencyKey },
     );
@@ -112,12 +115,14 @@ export class ItemGroupsResource {
   update(params: ItemGroupUpdateParams, options?: ResourceRequestOverrides): Promise<ItemGroupShape> {
     const normalized = normalizeItemGroupUpdatePlan(params);
     const idempotencyKey = resolveExplicitIdempotencyKey(params, options);
-    return this.client.request<ItemGroupShape>(
+    return requestObject<ItemGroupShape>(
+      this.client,
       {
         method: "PUT",
         path: itemGroupPath(params),
         body: normalized.body,
         operationId: "updateItemGroup",
+        expectedStatuses: [200],
       },
       { ...options, idempotencyKey },
     );
@@ -130,6 +135,7 @@ export class ItemGroupsResource {
         method: "DELETE",
         path: itemGroupPath(params),
         operationId: "deleteItemGroup",
+        expectedStatuses: [200],
         responseType: "void",
       },
       { ...options, idempotencyKey },
@@ -143,6 +149,7 @@ export class ItemGroupsResource {
         method: "PUT",
         path: `${itemGroupPath(params)}/archive`,
         operationId: "archiveItemGroup",
+        expectedStatuses: [200],
         responseType: "void",
       },
       { ...options, idempotencyKey },

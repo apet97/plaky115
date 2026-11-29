@@ -1,20 +1,7 @@
 #!/usr/bin/env node
-// Opt-in live sweep against a sacrificial Plaky workspace.
-//
-//   PLAKY115_API_KEY=...                              required
-//   PLAKY115_BASE_URL=https://api.plaky.com           optional
-//   PLAKY115_SMOKE_SPACE_ID=165999                    sacrificial space id
-//   PLAKY115_SMOKE_BOARD_ID=192510                    sacrificial board id
-//   PLAKY115_SMOKE_GROUP_TITLE=Backlog                writable group on the board
-//   PLAKY115_SMOKE_ALLOW_ARCHIVE=1                    acknowledge archive/delete probes
-//   PLAKY115_LIVE_SDK=1                               enable SDK sweep (on by default)
-//   PLAKY115_LIVE_CLI=1                               enable CLI sweep (on by default)
-//   PLAKY115_LIVE_MCP=1                               enable MCP sweep (on by default)
-//
-// The key is never echoed, logged, or written to disk. Every test-created
-// artifact carries one exact UUID-scoped marker and is cleaned up on exit.
 
-import { spawnSync } from "node:child_process";
+import { execFile, spawnSync } from "node:child_process";
+import { connectMcpServer } from "./lib/mcp-protocol.mjs";
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -54,12 +41,32 @@ const allowArchive = process.env["PLAKY115_SMOKE_ALLOW_ARCHIVE"] === "1";
 
 const runMarker = createRunMarker(randomUUID());
 const ledger = createArtifactLedger(runMarker);
-const attemptedMutations = createMutationAttemptLedger();
+const attemptedMutations = { ...createMutationAttemptLedger(), moveItemToGroup: new Set(), overrideSubscriptions: new Set() };
 const summary = [];
 let liveBuilds = {};
-const cleanupOnce = createCleanupCoordinator(cleanup);
+let activeSweep;
+let stopping = false;
+function assertDispatchAllowed() {
+  if (stopping) throw new Error("live sweep interrupted");
+}
+const transportFetch = globalThis.fetch;
+const pendingFetches = new Set();
+function probeFetch(...args) {
+  assertDispatchAllowed();
+  const request = transportFetch(...args);
+  pendingFetches.add(request);
+  return request.finally(() => pendingFetches.delete(request));
+}
+const cleanupOnce = createCleanupCoordinator(async () => {
+  await Promise.allSettled(pendingFetches);
+  await cleanup();
+});
 const shutdownOnce = createShutdownCoordinator({
   cleanup: cleanupOnce,
+  async stopAndDrain() {
+    stopping = true;
+    await activeSweep?.catch(() => {});
+  },
   exit: (code) => process.exit(code),
   onError: (error) => console.error(serializeLiveFailure(error)),
 });
@@ -93,12 +100,13 @@ async function main() {
   });
 
   try {
-    await executeWithCleanup(async () => {
+    activeSweep = (async () => {
       await directAPISweep();
       if (wantSDK) await sdkSweep();
       if (wantCLI) await cliSweep();
       if (wantMCP) await mcpSweep();
-    }, cleanupOnce);
+    })();
+    await executeWithCleanup(() => activeSweep, cleanupOnce);
     printSummary();
   } catch (err) {
     console.error(serializeLiveFailure(err));
@@ -108,7 +116,6 @@ async function main() {
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) await main();
 
-// ---------- helpers ----------
 
 function smokeTitle(prefix) {
   return `${runMarker}${prefix}:${new Date().toISOString().replace(/[:.]/g, "-")}`;
@@ -123,7 +130,7 @@ function record(area, name, detail = {}) {
 }
 
 function trackCreatedComment(itemId, commentId, surface, operation, content) {
-  if (itemId && commentId) {
+  if (itemId !== undefined && commentId !== undefined) {
     trackArtifact(ledger, "comments", { itemId: String(itemId), id: String(commentId), surface, operation, content });
   }
 }
@@ -139,7 +146,12 @@ function forgetArtifact(family, id) {
   if (index >= 0) ledger[family].splice(index, 1);
 }
 
-async function api(method, path, body, options = {}) {
+function api(...args) {
+  assertDispatchAllowed();
+  return directRequest(...args);
+}
+
+async function directRequest(method, path, body, options = {}) {
   const url = `${baseURL.replace(/\/$/, "")}${path}`;
   const headers = { "X-API-Key": apiKey, Accept: "application/json" };
   const multipart = body instanceof FormData;
@@ -162,13 +174,41 @@ async function api(method, path, body, options = {}) {
   return parsed;
 }
 
+function attemptProbeMutation(family, id, mutate) {
+  assertDispatchAllowed();
+  return attemptMutationOnce(attemptedMutations, family, id, mutate);
+}
+
+async function probeItemWorkflows(surface, itemId, groupId, { move, clear, read, remove }) {
+  for (const [family, id] of [["items", itemId], ["groups", groupId]]) {
+    if (!ledger[family].some(entry => entry.id === String(id) && entry.surface === surface && isOwnedArtifact(entry, runMarker))) {
+      throw new Error(`Missing run-owned ${family} target for ${surface}`);
+    }
+  }
+  const moved = await attemptProbeMutation("moveItemToGroup", itemId, move);
+  if (String(moved?.id) !== String(itemId) || String(moved.group?.id ?? moved.group) !== String(groupId)) {
+    throw new Error(`${surface} move returned an unexpected item or group`);
+  }
+  record(surface, "moveItemToGroup");
+  await attemptProbeMutation("overrideSubscriptions", itemId, clear);
+  record(surface, "overrideSubscriptions");
+  const subscriptions = await read();
+  if (![subscriptions?.users, subscriptions?.teams].every(ids => Array.isArray(ids) && ids.length === 0)) {
+    throw new Error(`${surface} subscriber replacement was not reflected by getSubscriptions`);
+  }
+  record(surface, "getSubscriptions");
+  await attemptProbeMutation("items", itemId, remove);
+  forgetArtifact("items", itemId);
+  forgetCreatedCommentsForItem(itemId);
+  record(surface, "deleteItem", { itemId });
+}
+
 async function deleteItemGroupWithVerification(itemGroupId, remove) {
   return verifyDeleteOutcome(remove, () => waitForAbsent(() => itemGroupIsAbsent(itemGroupId)));
 }
 
 async function deleteTrackedItemGroupWithVerification(itemGroupId, remove) {
-  return attemptMutationOnce(
-    attemptedMutations,
+  return attemptProbeMutation(
     "groups",
     itemGroupId,
     () => deleteItemGroupWithVerification(itemGroupId, remove),
@@ -191,13 +231,8 @@ async function itemGroupIsAbsent(itemGroupId) {
   return false;
 }
 
-// ---------- 1. direct API sweep ----------
 
 async function directAPISweep() {
-  if (!spaceId || !boardId) {
-    record("api", "skipped — set PLAKY115_SMOKE_SPACE_ID and _BOARD_ID");
-    return;
-  }
   record("api", "listSpaces", { count: (await api("GET", "/v1/public/spaces?page=1&pageSize=20"))?.data?.length ?? 0 });
   record("api", "getSpace");
   await api("GET", `/v1/public/spaces/${spaceId}?expand=board`);
@@ -211,28 +246,27 @@ async function directAPISweep() {
   const tag = smokeTitle("api");
   const created = await api("POST", `/v1/public/spaces/${spaceId}/boards/${boardId}/items`, { title: tag });
   const newId = idOf(created);
-  if (newId) trackArtifact(ledger, "items", { id: String(newId), title: tag, surface: "api", operation: "createItem" });
+  if (newId === undefined) throw new Error("api item create response is missing an ID");
+  trackArtifact(ledger, "items", { id: String(newId), title: tag, surface: "api", operation: "createItem" });
   record("api", "createItem", { itemId: newId });
 
-  if (newId) {
-    await api("GET", `/v1/public/spaces/${spaceId}/boards/${boardId}/items/${newId}`);
-    record("api", "getItem");
-    const content = smokeText("api-comment");
-    const comment = await api("POST", `/v1/public/spaces/${spaceId}/boards/${boardId}/items/${newId}/comments`, { text: content });
-    const cId = idOf(comment);
-    trackCreatedComment(newId, cId, "api", "createItemComment", content);
-    record("api", "createItemComment", { commentId: cId });
-    await directAPIItemFileSweep(newId);
-  }
+  await api("GET", `/v1/public/spaces/${spaceId}/boards/${boardId}/items/${newId}`);
+  record("api", "getItem");
+  const content = smokeText("api-comment");
+  const comment = await api("POST", `/v1/public/spaces/${spaceId}/boards/${boardId}/items/${newId}/comments`, { text: content });
+  const cId = idOf(comment);
+  trackCreatedComment(newId, cId, "api", "createItemComment", content);
+  record("api", "createItemComment", { commentId: cId });
+  await directAPIItemFileSweep(newId);
 
-  await directAPIItemGroupSweep();
+  await directAPIItemGroupSweep(newId);
 
   record("api", "listTeams", { count: (await api("GET", "/v1/public/teams?page=1&pageSize=5"))?.data?.length ?? 0 });
   record("api", "listUsers", { count: (await api("GET", "/v1/public/users?page=1&pageSize=5"))?.data?.length ?? 0 });
   record("api", "getCurrentUser", { email: maskedEmail((await api("GET", "/v1/public/users/me")).email) });
 }
 
-async function directAPIItemGroupSweep() {
+async function directAPIItemGroupSweep(itemId) {
   const path = `/v1/public/spaces/${spaceId}/boards/${boardId}/item-groups`;
   const listed = await api("GET", `${path}?page=1&pageSize=200`);
   record("api", "itemGroups.list", { count: listed?.data?.length ?? 0 });
@@ -240,7 +274,7 @@ async function directAPIItemGroupSweep() {
   const title = smokeTitle("api-group");
   const created = await api("POST", path, { title, color: "#3366FF", ranking: "0|hzzzzz:" });
   const groupId = idOf(created);
-  if (!groupId) throw new Error("api item group create response is missing an ID");
+  if (groupId === undefined) throw new Error("api item group create response is missing an ID");
   trackArtifact(ledger, "groups", { id: String(groupId), title, surface: "api", operation: "itemGroups.create" });
   record("api", "itemGroups.create", { itemGroupId: groupId });
 
@@ -252,6 +286,13 @@ async function directAPIItemGroupSweep() {
     ranking: current?.ranking ?? "0|hzzzzz:",
   });
   record("api", "itemGroups.update", { itemGroupId: groupId });
+  const itemPath = `/v1/public/spaces/${spaceId}/boards/${boardId}/items/${itemId}`;
+  await probeItemWorkflows("api", itemId, groupId, {
+    move: () => api("PATCH", `${itemPath}/group`, { itemGroupId: JSON.rawJSON(String(groupId)) }),
+    clear: () => api("PUT", `${itemPath}/subscriptions`, { userIds: [], teamIds: [] }, { responseType: "void" }),
+    read: () => api("GET", `${itemPath}/subscriptions`),
+    remove: () => api("DELETE", itemPath, undefined, { responseType: "void" }),
+  });
   await deleteTrackedItemGroupWithVerification(groupId, async () => {
     assertVoidResult(await api("DELETE", `${path}/${groupId}`, undefined, { responseType: "void" }), "api item group delete");
   });
@@ -261,7 +302,7 @@ async function directAPIItemGroupSweep() {
   const archiveTitle = smokeTitle("api-group-archive");
   const archiveGroup = await api("POST", path, { title: archiveTitle, color: "#3366FF", ranking: "0|hzzzzz:" });
   const archiveId = idOf(archiveGroup);
-  if (!archiveId) throw new Error("api archive-group create response is missing an ID");
+  if (archiveId === undefined) throw new Error("api archive-group create response is missing an ID");
   trackArtifact(ledger, "groups", { id: String(archiveId), title: archiveTitle, surface: "api", operation: "itemGroups.archive" });
   assertVoidResult(await api("PUT", `${path}/${archiveId}/archive`, undefined, { responseType: "void" }), "api item group archive");
   record("api", "itemGroups.archive", { itemGroupId: archiveId });
@@ -280,7 +321,7 @@ async function directAPIItemFileSweep(itemId) {
   const fixture = createTextFixture(runMarker, "api");
   const uploaded = await api("POST", path, createFixtureFormData(fixture));
   const itemFileId = idOf(uploaded);
-  if (!itemFileId) throw new Error("api item file upload response is missing an ID");
+  if (itemFileId === undefined) throw new Error("api item file upload response is missing an ID");
   trackArtifact(ledger, "files", { itemId: String(itemId), id: String(itemFileId), name: fixture.fileName, surface: "api", operation: "itemFiles.upload" });
   record("api", "itemFiles.upload", { itemFileId });
 
@@ -295,26 +336,21 @@ async function directAPIItemFileSweep(itemId) {
     description: smokeText("api-file-description"),
   });
   record("api", "itemFiles.update", { itemFileId });
-  await attemptMutationOnce(attemptedMutations, "files", itemFileId, async () => {
+  await attemptProbeMutation("files", itemFileId, async () => {
     assertVoidResult(await api("DELETE", `${path}/${itemFileId}`, undefined, { responseType: "void" }), "api item file delete");
   });
   forgetArtifact("files", itemFileId);
   record("api", "itemFiles.delete", { itemFileId });
 }
 
-// ---------- 2. SDK sweep (PlakyClient) ----------
 
 async function sdkSweep() {
-  if (!spaceId || !boardId) {
-    record("sdk", "skipped — needs PLAKY115_SMOKE_SPACE_ID and _BOARD_ID");
-    return;
-  }
   const built = liveBuilds.sdkBuilt;
   if (!built) {
     throw new Error("SDK build missing. Run `npm --prefix sdk run build` before live sweep.");
   }
   const { PlakyClient, SpaceId, BoardId, ItemId } = await import(`${root}sdk/esm/index.js`);
-  const client = new PlakyClient({ apiKey, serverURL: baseURL });
+  const client = new PlakyClient({ apiKey, serverURL: baseURL, fetch: probeFetch });
 
   const spaces = await client.spaces.list({ page: 1, pageSize: 10 });
   record("sdk", "client.spaces.list", { count: spaces?.data?.length ?? 0 });
@@ -334,29 +370,28 @@ async function sdkSweep() {
   const tag = smokeTitle("sdk");
   const created = await client.items.create({ spaceId: SpaceId(spaceId), boardId: BoardId(boardId), body: { title: tag } });
   const newId = idOf(created);
-  if (newId) trackArtifact(ledger, "items", { id: String(newId), title: tag, surface: "sdk", operation: "items.create" });
+  if (newId === undefined) throw new Error("sdk item create response is missing an ID");
+  trackArtifact(ledger, "items", { id: String(newId), title: tag, surface: "sdk", operation: "items.create" });
   record("sdk", "client.items.create", { itemId: newId });
 
-  if (newId) {
-    const content = smokeText("sdk-comment");
-    const comment = await client.comments.create({
-      spaceId: SpaceId(spaceId),
-      boardId: BoardId(boardId),
-      itemId: ItemId(newId),
-      body: { text: content },
-    });
-    const cId = idOf(comment);
-    trackCreatedComment(newId, cId, "sdk", "comments.create", content);
-    record("sdk", "client.comments.create", { commentId: cId });
-    await sdkItemFileSweep(client, { SpaceId, BoardId, ItemId }, newId);
-  }
+  const content = smokeText("sdk-comment");
+  const comment = await client.comments.create({
+    spaceId: SpaceId(spaceId),
+    boardId: BoardId(boardId),
+    itemId: ItemId(newId),
+    body: { text: content },
+  });
+  const cId = idOf(comment);
+  trackCreatedComment(newId, cId, "sdk", "comments.create", content);
+  record("sdk", "client.comments.create", { commentId: cId });
+  await sdkItemFileSweep(client, { SpaceId, BoardId, ItemId }, newId);
 
-  await sdkItemGroupSweep(client, { SpaceId, BoardId });
+  await sdkItemGroupSweep(client, { SpaceId, BoardId }, newId);
 
   record("sdk", "rateLimit.last", client.rateLimit.last);
 }
 
-async function sdkItemGroupSweep(client, ids) {
+async function sdkItemGroupSweep(client, ids, itemId) {
   const scope = { spaceId: ids.SpaceId(spaceId), boardId: ids.BoardId(boardId) };
   const listed = await client.itemGroups.list({ ...scope, page: 1, pageSize: 200 });
   record("sdk", "itemGroups.list", { count: listed?.data?.length ?? 0 });
@@ -364,7 +399,7 @@ async function sdkItemGroupSweep(client, ids) {
   const title = smokeTitle("sdk-group");
   const created = await client.itemGroups.create({ ...scope, body: { title, color: "#3366FF", ranking: "0|hzzzzz:" } });
   const groupId = idOf(created);
-  if (!groupId) throw new Error("sdk item group create response is missing an ID");
+  if (groupId === undefined) throw new Error("sdk item group create response is missing an ID");
   trackArtifact(ledger, "groups", { id: String(groupId), title, surface: "sdk", operation: "itemGroups.create" });
   record("sdk", "itemGroups.create", { itemGroupId: groupId });
   const current = await client.itemGroups.get({ ...scope, itemGroupId: groupId });
@@ -379,6 +414,13 @@ async function sdkItemGroupSweep(client, ids) {
     },
   });
   record("sdk", "itemGroups.update", { itemGroupId: groupId });
+  const item = { ...scope, itemId };
+  await probeItemWorkflows("sdk", itemId, groupId, {
+    move: () => client.items.moveToGroup({ ...item, body: { itemGroupId: groupId } }),
+    clear: () => client.items.overrideSubscriptions({ ...item, body: { userIds: [], teamIds: [] } }),
+    read: () => client.items.getSubscriptions(item),
+    remove: () => client.items.delete(item),
+  });
   await deleteTrackedItemGroupWithVerification(groupId, async () => {
     assertVoidResult(await client.itemGroups.delete({ ...scope, itemGroupId: groupId }), "sdk item group delete");
   });
@@ -388,7 +430,7 @@ async function sdkItemGroupSweep(client, ids) {
   const archiveTitle = smokeTitle("sdk-group-archive");
   const archiveGroup = await client.itemGroups.create({ ...scope, body: { title: archiveTitle, color: "#3366FF", ranking: "0|hzzzzz:" } });
   const archiveId = idOf(archiveGroup);
-  if (!archiveId) throw new Error("sdk archive-group create response is missing an ID");
+  if (archiveId === undefined) throw new Error("sdk archive-group create response is missing an ID");
   trackArtifact(ledger, "groups", { id: String(archiveId), title: archiveTitle, surface: "sdk", operation: "itemGroups.archive" });
   assertVoidResult(await client.itemGroups.archive({ ...scope, itemGroupId: archiveId }), "sdk item group archive");
   record("sdk", "itemGroups.archive", { itemGroupId: archiveId });
@@ -411,7 +453,7 @@ async function sdkItemFileSweep(client, ids, itemId) {
     fileName: fixture.fileName,
   });
   const itemFileId = idOf(uploaded);
-  if (!itemFileId) throw new Error("sdk item file upload response is missing an ID");
+  if (itemFileId === undefined) throw new Error("sdk item file upload response is missing an ID");
   trackArtifact(ledger, "files", { itemId: String(itemId), id: String(itemFileId), name: fixture.fileName, surface: "sdk", operation: "itemFiles.upload" });
   record("sdk", "itemFiles.upload", { itemFileId });
   const files = assertBareFileList(await client.itemFiles.list(scope), "sdk itemFiles.list");
@@ -426,56 +468,51 @@ async function sdkItemFileSweep(client, ids, itemId) {
     body: { name: `${runMarker}updated-sdk.txt`, description: smokeText("sdk-file-description") },
   });
   record("sdk", "itemFiles.update", { itemFileId });
-  await attemptMutationOnce(attemptedMutations, "files", itemFileId, async () => {
+  await attemptProbeMutation("files", itemFileId, async () => {
     assertVoidResult(await client.itemFiles.delete({ ...scope, itemFileId }), "sdk item file delete");
   });
   forgetArtifact("files", itemFileId);
   record("sdk", "itemFiles.delete", { itemFileId });
 }
 
-// ---------- 3. CLI sweep ----------
 
 async function cliSweep() {
   const bin = liveBuilds.cliBin;
   if (!bin) {
     throw new Error("CLI build failed. Run `cd cli && go build ./cmd/plaky115` before live sweep.");
   }
-  if (!spaceId || !boardId) {
-    record("cli", "skipped — needs PLAKY115_SMOKE_SPACE_ID and _BOARD_ID");
-    return;
-  }
   const env = { ...process.env, PLAKY115_API_KEY: apiKey };
-  record("cli", "doctor", runCLI(bin, ["doctor"], env));
-  record("cli", "raw list-spaces", runCLI(bin, ["raw", "list-spaces", "--page-size", "5"], env, { jsonHead: true }));
-  record("cli", "raw list-boards", runCLI(bin, ["raw", "list-boards", "--space-id", spaceId, "--page-size", "5"], env, { jsonHead: true }));
-  record("cli", "fields-list", runCLI(bin, ["fields-list", "--space-id", spaceId, "--board-id", boardId], env, { jsonHead: true }));
-  record("cli", "items-create-simple --dry-run", runCLI(bin, ["items-create-simple", "--space-id", spaceId, "--board-id", boardId, "--title", smokeTitle("cli-dry"), "--dry-run"], env));
-  record("cli", "items-bulk-update --dry-run", runCLIWithFile(bin, ["items-bulk-update", "--file", "{file}", "--dry-run"], env, JSON.stringify([{ spaceId, boardId, itemId: "0", body: { Status: "Done" } }])));
-  const itemId = ledger.items[0]?.id;
-  if (!itemId) {
-    throw new Error("CLI workflow probes require a smoke item created by the API or SDK sweep");
-  }
-  await cliItemGroupSweep(bin, env);
+  record("cli", "doctor", await runCLI(bin, ["doctor"], env));
+  record("cli", "raw list-spaces", await runCLI(bin, ["raw", "list-spaces", "--page-size", "5"], env, { jsonHead: true }));
+  record("cli", "raw list-boards", await runCLI(bin, ["raw", "list-boards", "--space-id", spaceId, "--page-size", "5"], env, { jsonHead: true }));
+  record("cli", "fields-list", await runCLI(bin, ["fields-list", "--space-id", spaceId, "--board-id", boardId], env, { jsonHead: true }));
+  record("cli", "items-create-simple --dry-run", await runCLI(bin, ["items-create-simple", "--space-id", spaceId, "--board-id", boardId, "--title", smokeTitle("cli-dry"), "--dry-run"], env));
+  record("cli", "items-bulk-update --dry-run", await runCLIWithFile(bin, ["items-bulk-update", "--file", "{file}", "--dry-run"], env, JSON.stringify([{ spaceId, boardId, itemId: "0", body: { Status: "Done" } }])));
+  const title = smokeTitle("cli-item");
+  const itemId = idOf(await runCLIParsed(bin, ["items-create-simple", "--space-id", spaceId, "--board-id", boardId, "--title", title], env));
+  if (itemId === undefined) throw new Error("cli item create response is missing an ID");
+  trackArtifact(ledger, "items", { id: String(itemId), title, surface: "cli", operation: "createItem" });
   await cliItemFileSweep(bin, env, itemId);
-  record("cli", "comments-thread", runCLI(bin, ["comments-thread", "--space-id", spaceId, "--board-id", boardId, "--item-id", itemId], env, { jsonHead: true }));
-  record("cli", "reactions-replace --dry-run", runCLI(bin, ["reactions-replace", "--space-id", spaceId, "--board-id", boardId, "--item-id", itemId, "--comment-id", "0", "--body", "{\"reactions\":[{\"value\":\"1f44d\"}]}", "--dry-run"], env));
+  record("cli", "comments-thread", await runCLI(bin, ["comments-thread", "--space-id", spaceId, "--board-id", boardId, "--item-id", itemId], env, { jsonHead: true }));
+  record("cli", "reactions-replace --dry-run", await runCLI(bin, ["reactions-replace", "--space-id", spaceId, "--board-id", boardId, "--item-id", itemId, "--comment-id", "0", "--body", "{\"reactions\":[{\"value\":\"1f44d\"}]}", "--dry-run"], env));
+  await cliItemGroupSweep(bin, env, itemId);
 }
 
-async function cliItemGroupSweep(bin, env) {
+async function cliItemGroupSweep(bin, env, itemId) {
   const base = ["--space-id", spaceId, "--board-id", boardId];
-  const listed = runCLIParsed(bin, ["item-groups-list", ...base], env);
+  const listed = await runCLIParsed(bin, ["item-groups-list", ...base], env);
   if (!Array.isArray(listed)) throw new Error("cli itemGroups.list must return an array");
   record("cli", "itemGroups.list", { count: listed.length });
 
   const title = smokeTitle("cli-group");
-  const created = runCLIParsed(bin, ["item-groups-create", ...base, "--title", title, "--color", "#3366FF", "--ranking", "0|hzzzzz:"], env);
+  const created = await runCLIParsed(bin, ["item-groups-create", ...base, "--title", title, "--color", "#3366FF", "--ranking", "0|hzzzzz:"], env);
   const groupId = idOf(created);
-  if (!groupId) throw new Error("cli item group create response is missing an ID");
+  if (groupId === undefined) throw new Error("cli item group create response is missing an ID");
   trackArtifact(ledger, "groups", { id: String(groupId), title, surface: "cli", operation: "itemGroups.create" });
   record("cli", "itemGroups.create", { itemGroupId: groupId });
-  const current = runCLIParsed(bin, ["raw", "get-item-group", ...base, "--item-group-id", String(groupId)], env);
+  const current = await runCLIParsed(bin, ["raw", "get-item-group", ...base, "--item-group-id", String(groupId)], env);
   record("cli", "itemGroups.get", { itemGroupId: groupId });
-  runCLIParsed(bin, [
+  await runCLIParsed(bin, [
     "raw", "update-item-group", ...base, "--item-group-id", String(groupId), "--body",
     JSON.stringify({
       title: smokeTitle("cli-group-updated"),
@@ -484,22 +521,29 @@ async function cliItemGroupSweep(bin, env) {
     }),
   ], env);
   record("cli", "itemGroups.update", { itemGroupId: groupId });
+  const item = [...base, "--item-id", String(itemId)];
+  await probeItemWorkflows("cli", itemId, groupId, {
+    move: () => runCLIParsed(bin, ["items-move-to-group", ...item, "--item-group-id", String(groupId)], env),
+    clear: async () => assertOkReceipt(await runCLIParsed(bin, ["items-override-subscriptions", ...item, "--clear", "--confirm"], env), "cli override subscriptions"),
+    read: () => runCLIParsed(bin, ["items-get-subscriptions", ...item], env),
+    remove: async () => assertOkReceipt(await runCLIParsed(bin, ["raw", "delete-item", ...item, "--confirm", "--json"], env), "cli delete item"),
+  });
   await deleteTrackedItemGroupWithVerification(groupId, async () => {
-    assertOkReceipt(runCLIParsed(bin, ["raw", "delete-item-group", ...base, "--item-group-id", String(groupId), "--confirm", "--json"], env), "cli item group delete");
+    assertOkReceipt(await runCLIParsed(bin, ["raw", "delete-item-group", ...base, "--item-group-id", String(groupId), "--confirm", "--json"], env), "cli item group delete");
   });
   forgetArtifact("groups", groupId);
   record("cli", "itemGroups.delete", { itemGroupId: groupId });
 
   const archiveTitle = smokeTitle("cli-group-archive");
-  const archiveGroup = runCLIParsed(bin, ["item-groups-create", ...base, "--title", archiveTitle, "--color", "#3366FF", "--ranking", "0|hzzzzz:"], env);
+  const archiveGroup = await runCLIParsed(bin, ["item-groups-create", ...base, "--title", archiveTitle, "--color", "#3366FF", "--ranking", "0|hzzzzz:"], env);
   const archiveId = idOf(archiveGroup);
-  if (!archiveId) throw new Error("cli archive-group create response is missing an ID");
+  if (archiveId === undefined) throw new Error("cli archive-group create response is missing an ID");
   trackArtifact(ledger, "groups", { id: String(archiveId), title: archiveTitle, surface: "cli", operation: "itemGroups.archive" });
-  assertOkReceipt(runCLIParsed(bin, ["item-groups-archive", ...base, "--item-group-id", String(archiveId), "--confirm"], env), "cli item group archive");
+  assertOkReceipt(await runCLIParsed(bin, ["item-groups-archive", ...base, "--item-group-id", String(archiveId), "--confirm"], env), "cli item group archive");
   record("cli", "itemGroups.archive", { itemGroupId: archiveId });
   try {
     await deleteTrackedItemGroupWithVerification(archiveId, async () => {
-      assertOkReceipt(runCLIParsed(bin, ["raw", "delete-item-group", ...base, "--item-group-id", String(archiveId), "--confirm", "--json"], env), "cli archived item group delete");
+      assertOkReceipt(await runCLIParsed(bin, ["raw", "delete-item-group", ...base, "--item-group-id", String(archiveId), "--confirm", "--json"], env), "cli archived item group delete");
     });
     forgetArtifact("groups", archiveId);
   } catch (error) {
@@ -510,26 +554,26 @@ async function cliItemGroupSweep(bin, env) {
 async function cliItemFileSweep(bin, env, itemId) {
   const base = ["--space-id", spaceId, "--board-id", boardId, "--item-id", String(itemId)];
   const fixture = createTextFixture(runMarker, "cli");
-  const uploaded = runCLIParsed(bin, [
+  const uploaded = await runCLIParsed(bin, [
     "item-files-upload", ...base, "--file", "-", "--filename", fixture.fileName, "--content-type", fixture.contentType,
   ], env, { input: fixture.bytes });
   const itemFileId = idOf(uploaded);
-  if (!itemFileId) throw new Error("cli item file upload response is missing an ID");
+  if (itemFileId === undefined) throw new Error("cli item file upload response is missing an ID");
   trackArtifact(ledger, "files", { itemId: String(itemId), id: String(itemFileId), name: fixture.fileName, surface: "cli", operation: "itemFiles.upload" });
   record("cli", "itemFiles.upload", { itemFileId });
-  const files = assertBareFileList(runCLIParsed(bin, ["item-files-list", ...base], env), "cli itemFiles.list");
+  const files = assertBareFileList(await runCLIParsed(bin, ["item-files-list", ...base], env), "cli itemFiles.list");
   record("cli", "itemFiles.list", { count: files.length });
-  runCLIParsed(bin, ["raw", "get-item-file", ...base, "--item-file-id", String(itemFileId)], env);
+  await runCLIParsed(bin, ["raw", "get-item-file", ...base, "--item-file-id", String(itemFileId)], env);
   record("cli", "itemFiles.get", { itemFileId });
-  const download = runCLIParsed(bin, ["item-files-download-link", ...base, "--item-file-id", String(itemFileId)], env);
+  const download = await runCLIParsed(bin, ["item-files-download-link", ...base, "--item-file-id", String(itemFileId)], env);
   record("cli", "itemFiles.download", summarizeDownloadLink(download));
-  runCLIParsed(bin, [
+  await runCLIParsed(bin, [
     "raw", "update-item-file", ...base, "--item-file-id", String(itemFileId), "--body",
     JSON.stringify({ name: `${runMarker}updated-cli.txt`, description: smokeText("cli-file-description") }),
   ], env);
   record("cli", "itemFiles.update", { itemFileId });
-  await attemptMutationOnce(attemptedMutations, "files", itemFileId, async () => {
-    assertOkReceipt(runCLIParsed(bin, ["raw", "delete-item-file", ...base, "--item-file-id", String(itemFileId), "--confirm", "--json"], env), "cli item file delete");
+  await attemptProbeMutation("files", itemFileId, async () => {
+    assertOkReceipt(await runCLIParsed(bin, ["raw", "delete-item-file", ...base, "--item-file-id", String(itemFileId), "--confirm", "--json"], env), "cli item file delete");
   });
   forgetArtifact("files", itemFileId);
   record("cli", "itemFiles.delete", { itemFileId });
@@ -551,7 +595,6 @@ function archivedGroupDeletionError(artifactId, cause) {
   return error;
 }
 
-// ---------- 4. MCP sweep ----------
 
 async function mcpSweep() {
   const bin = liveBuilds.mcpBin;
@@ -567,103 +610,104 @@ async function mcpSweep() {
     }
   }
 
-  if (!spaceId || !boardId) {
-    record("mcp", "tool execution skipped — needs PLAKY115_SMOKE_SPACE_ID and _BOARD_ID");
-    return;
-  }
   if (!liveBuilds.sdkBuilt) {
     throw new Error("SDK build missing for MCP tool execution. Run `npm --prefix sdk run build` before live sweep.");
   }
 
-  const { tools, ctx } = await createMcpHarness();
-  const mcpSpaceId = Number(spaceId);
-  const mcpBoardId = Number(boardId);
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = probeFetch;
+  try {
+    const { client, handle } = await createMcpHarness();
+    try {
+      await probeMcp(client);
+    } finally {
+      await handle.close();
+      await client.close();
+    }
+  } finally {
+    await Promise.allSettled(pendingFetches);
+    globalThis.fetch = originalFetch;
+  }
+}
 
-  const docs = await invokeMcpTool(tools, ctx, "plaky_search_docs", { query: "items", limit: 3 });
+async function probeMcp(client) {
+  const docs = await invokeMcpTool(client, "plaky_search_docs", { query: "items", limit: 3 });
   record("mcp", "tool plaky_search_docs", { hits: Array.isArray(docs?.hits) ? docs.hits.length : undefined });
 
-  const plan = await invokeMcpTool(tools, ctx, "plaky_plan_mutation", {
+  const plan = await invokeMcpTool(client, "plaky_plan_mutation", {
     workflowId: "items.create",
     input: { spaceId, boardId, body: { title: smokeTitle("mcp-plan") } },
   });
   record("mcp", "tool plaky_plan_mutation", { dryRun: plan?.dryRun === true });
 
-  const searched = await invokeMcpTool(tools, ctx, "plaky_execute_workflow", {
+  const searched = await invokeMcpTool(client, "plaky_execute_read_workflow", {
     workflowId: "items.search",
     input: { space: spaceId, board: boardId, query: "smoke", limit: 5 },
   });
-  record("mcp", "tool plaky_execute_workflow items.search", { count: searched?.data?.length ?? 0 });
+  record("mcp", "tool plaky_execute_read_workflow items.search", { count: searched?.data?.length ?? 0 });
 
-  const spaces = await invokeMcpTool(tools, ctx, "plaky_list_spaces", { pageSize: 5 });
+  const spaces = await invokeMcpTool(client, "plaky_list_spaces", { pageSize: 5 });
   record("mcp", "tool plaky_list_spaces", { count: spaces?.data?.length ?? 0 });
-  await invokeMcpTool(tools, ctx, "plaky_get_space", { spaceId: mcpSpaceId });
+  await invokeMcpTool(client, "plaky_get_space", { spaceId });
   record("mcp", "tool plaky_get_space");
-  const boards = await invokeMcpTool(tools, ctx, "plaky_list_boards", { spaceId: mcpSpaceId, pageSize: 5 });
+  const boards = await invokeMcpTool(client, "plaky_list_boards", { spaceId, pageSize: 5 });
   record("mcp", "tool plaky_list_boards", { count: boards?.data?.length ?? 0 });
-  await invokeMcpTool(tools, ctx, "plaky_get_board", { spaceId: mcpSpaceId, boardId: mcpBoardId });
+  await invokeMcpTool(client, "plaky_get_board", { spaceId, boardId });
   record("mcp", "tool plaky_get_board");
-  const items = await invokeMcpTool(tools, ctx, "plaky_list_items", { spaceId: mcpSpaceId, boardId: mcpBoardId, pageSize: 5 });
+  const items = await invokeMcpTool(client, "plaky_list_items", { spaceId, boardId, pageSize: 5 });
   record("mcp", "tool plaky_list_items", { count: items?.data?.length ?? 0 });
 
-  await mcpItemGroupSweep(tools, ctx, mcpSpaceId, mcpBoardId);
-
-  const created = await invokeMcpTool(tools, ctx, "plaky_create_item", {
-    spaceId: mcpSpaceId,
-    boardId: mcpBoardId,
-    body: { title: smokeTitle("mcp-raw") },
+  const itemTitle = smokeTitle("mcp-raw");
+  const created = await invokeMcpTool(client, "plaky_create_item", {
+    spaceId,
+    boardId,
+    body: { title: itemTitle },
   });
   const itemId = idOf(created);
-  const itemTitle = created?.title ?? smokeTitle("mcp-raw");
-  if (itemId) trackArtifact(ledger, "items", { id: String(itemId), title: itemTitle, surface: "mcp", operation: "plaky_create_item" });
+  if (itemId === undefined) throw new Error("mcp item create response is missing an ID");
+  trackArtifact(ledger, "items", { id: String(itemId), title: itemTitle, surface: "mcp", operation: "plaky_create_item" });
   record("mcp", "tool plaky_create_item", { itemId });
 
-  if (itemId) {
-    await invokeMcpTool(tools, ctx, "plaky_get_item", { spaceId: mcpSpaceId, boardId: mcpBoardId, itemId });
-    record("mcp", "tool plaky_get_item");
+  await invokeMcpTool(client, "plaky_get_item", { spaceId, boardId, itemId });
+  record("mcp", "tool plaky_get_item");
 
-    const content = smokeText("mcp-comment");
-    const comment = await invokeMcpTool(tools, ctx, "plaky_create_item_comment", {
-      spaceId: mcpSpaceId,
-      boardId: mcpBoardId,
-      itemId,
-      body: { text: content },
-    });
-    const commentId = idOf(comment);
-    trackCreatedComment(itemId, commentId, "mcp", "plaky_create_item_comment", content);
-    record("mcp", "tool plaky_create_item_comment", { commentId });
+  const content = smokeText("mcp-comment");
+  const comment = await invokeMcpTool(client, "plaky_create_item_comment", {
+    spaceId,
+    boardId,
+    itemId,
+    body: { text: content },
+  });
+  const commentId = idOf(comment);
+  trackCreatedComment(itemId, commentId, "mcp", "plaky_create_item_comment", content);
+  record("mcp", "tool plaky_create_item_comment", { commentId });
 
-    const comments = await invokeMcpTool(tools, ctx, "plaky_list_item_comments", { spaceId: mcpSpaceId, boardId: mcpBoardId, itemId });
-    record("mcp", "tool plaky_list_item_comments", { count: comments?.data?.length ?? 0 });
+  const comments = await invokeMcpTool(client, "plaky_list_item_comments", { spaceId, boardId, itemId });
+  record("mcp", "tool plaky_list_item_comments", { count: comments?.data?.length ?? 0 });
 
-    await mcpItemFileSweep(tools, ctx, mcpSpaceId, mcpBoardId, itemId);
+  await mcpItemFileSweep(client, itemId);
 
-    await attemptMutationOnce(attemptedMutations, "items", itemId, () => (
-      invokeMcpTool(tools, ctx, "plaky_delete_item", { spaceId: mcpSpaceId, boardId: mcpBoardId, itemId })
-    ));
-    forgetArtifact("items", itemId);
-    forgetCreatedCommentsForItem(itemId);
-    record("mcp", "tool plaky_delete_item", { itemId });
-  }
+  await mcpItemGroupSweep(client, itemId);
 }
 
-async function mcpItemGroupSweep(tools, ctx, mcpSpaceId, mcpBoardId) {
-  const scope = { spaceId: mcpSpaceId, boardId: mcpBoardId };
-  const listed = await invokeMcpTool(tools, ctx, "plaky_list_item_groups", { ...scope, page: 1, pageSize: 200 });
+async function mcpItemGroupSweep(client, itemId) {
+  const scope = { spaceId, boardId };
+  const listed = await invokeMcpTool(client, "plaky_list_item_groups", { ...scope, page: 1, pageSize: 200 });
   if (!listed || !Array.isArray(listed.data)) throw new Error("mcp itemGroups.list must return a structured data envelope");
   record("mcp", "itemGroups.list", { count: listed.data.length });
 
   const title = smokeTitle("mcp-group");
-  const created = await invokeMcpTool(tools, ctx, "plaky_create_item_group", {
+  const created = await invokeMcpTool(client, "plaky_create_item_group", {
     ...scope,
     body: { title, color: "#3366FF", ranking: "0|hzzzzz:" },
   });
   const groupId = idOf(created);
-  if (!groupId) throw new Error("mcp item group create response is missing an ID");
+  if (groupId === undefined) throw new Error("mcp item group create response is missing an ID");
   trackArtifact(ledger, "groups", { id: String(groupId), title, surface: "mcp", operation: "itemGroups.create" });
   record("mcp", "itemGroups.create", { itemGroupId: groupId });
-  const current = await invokeMcpTool(tools, ctx, "plaky_get_item_group", { ...scope, itemGroupId: groupId });
+  const current = await invokeMcpTool(client, "plaky_get_item_group", { ...scope, itemGroupId: groupId });
   record("mcp", "itemGroups.get", { itemGroupId: groupId });
-  await invokeMcpTool(tools, ctx, "plaky_update_item_group", {
+  await invokeMcpTool(client, "plaky_update_item_group", {
     ...scope,
     itemGroupId: groupId,
     body: {
@@ -673,22 +717,34 @@ async function mcpItemGroupSweep(tools, ctx, mcpSpaceId, mcpBoardId) {
     },
   });
   record("mcp", "itemGroups.update", { itemGroupId: groupId });
+  const item = { ...scope, itemId };
+  const mutate = async (workflowId, input) => {
+    const receipt = await invokeMcpTool(client, "plaky_execute_mutation_workflow", { workflowId, input, dryRun: false });
+    if (receipt?.status !== "completed") throw new Error(`Incomplete MCP workflow: ${workflowId}`);
+    return receipt.result;
+  };
+  await probeItemWorkflows("mcp", itemId, groupId, {
+    move: () => mutate("items.moveToGroup", { ...item, itemGroupId: groupId }),
+    clear: async () => assertOkReceipt(await mutate("items.overrideSubscriptions", { ...item, userIds: [], teamIds: [] }), "mcp override subscriptions"),
+    read: () => invokeMcpTool(client, "plaky_execute_read_workflow", { workflowId: "items.getSubscriptions", input: item }),
+    remove: async () => assertOkReceipt(await invokeMcpTool(client, "plaky_delete_item", item), "mcp delete item"),
+  });
   await deleteTrackedItemGroupWithVerification(groupId, async () => {
-    assertOkReceipt(await invokeMcpTool(tools, ctx, "plaky_delete_item_group", { ...scope, itemGroupId: groupId }), "mcp item group delete");
+    assertOkReceipt(await invokeMcpTool(client, "plaky_delete_item_group", { ...scope, itemGroupId: groupId }), "mcp item group delete");
   });
   forgetArtifact("groups", groupId);
   record("mcp", "itemGroups.delete", { itemGroupId: groupId });
 
   const archiveTitle = smokeTitle("mcp-group-archive");
-  const archiveGroup = await invokeMcpTool(tools, ctx, "plaky_create_item_group", { ...scope, body: { title: archiveTitle, color: "#3366FF", ranking: "0|hzzzzz:" } });
+  const archiveGroup = await invokeMcpTool(client, "plaky_create_item_group", { ...scope, body: { title: archiveTitle, color: "#3366FF", ranking: "0|hzzzzz:" } });
   const archiveId = idOf(archiveGroup);
-  if (!archiveId) throw new Error("mcp archive-group create response is missing an ID");
+  if (archiveId === undefined) throw new Error("mcp archive-group create response is missing an ID");
   trackArtifact(ledger, "groups", { id: String(archiveId), title: archiveTitle, surface: "mcp", operation: "itemGroups.archive" });
-  assertOkReceipt(await invokeMcpTool(tools, ctx, "plaky_archive_item_group", { ...scope, itemGroupId: archiveId }), "mcp item group archive");
+  assertOkReceipt(await invokeMcpTool(client, "plaky_archive_item_group", { ...scope, itemGroupId: archiveId }), "mcp item group archive");
   record("mcp", "itemGroups.archive", { itemGroupId: archiveId });
   try {
     await deleteTrackedItemGroupWithVerification(archiveId, async () => {
-      assertOkReceipt(await invokeMcpTool(tools, ctx, "plaky_delete_item_group", { ...scope, itemGroupId: archiveId }), "mcp archived item group delete");
+      assertOkReceipt(await invokeMcpTool(client, "plaky_delete_item_group", { ...scope, itemGroupId: archiveId }), "mcp archived item group delete");
     });
     forgetArtifact("groups", archiveId);
   } catch (error) {
@@ -696,89 +752,54 @@ async function mcpItemGroupSweep(tools, ctx, mcpSpaceId, mcpBoardId) {
   }
 }
 
-async function mcpItemFileSweep(tools, ctx, mcpSpaceId, mcpBoardId, itemId) {
-  const scope = { spaceId: mcpSpaceId, boardId: mcpBoardId, itemId };
+async function mcpItemFileSweep(client, itemId) {
+  const scope = { spaceId, boardId, itemId };
   const fixture = createTextFixture(runMarker, "mcp");
-  const uploaded = await invokeMcpTool(tools, ctx, "plaky_upload_item_file", {
+  const uploaded = await invokeMcpTool(client, "plaky_upload_item_file", {
     ...scope,
     fileBase64: Buffer.from(fixture.bytes).toString("base64"),
     fileName: fixture.fileName,
     contentType: fixture.contentType,
   });
   const itemFileId = idOf(uploaded);
-  if (!itemFileId) throw new Error("mcp item file upload response is missing an ID");
+  if (itemFileId === undefined) throw new Error("mcp item file upload response is missing an ID");
   trackArtifact(ledger, "files", { itemId: String(itemId), id: String(itemFileId), name: fixture.fileName, surface: "mcp", operation: "itemFiles.upload" });
   record("mcp", "itemFiles.upload", { itemFileId });
-  const files = await invokeMcpTool(tools, ctx, "plaky_list_item_files", scope);
+  const files = await invokeMcpTool(client, "plaky_list_item_files", scope);
   if (!files || !Array.isArray(files.data)) throw new Error("mcp itemFiles.list must return a structured data envelope");
   record("mcp", "itemFiles.list", { count: files.data.length });
-  await invokeMcpTool(tools, ctx, "plaky_get_item_file", { ...scope, itemFileId });
+  await invokeMcpTool(client, "plaky_get_item_file", { ...scope, itemFileId });
   record("mcp", "itemFiles.get", { itemFileId });
-  const download = await invokeMcpTool(tools, ctx, "plaky_get_item_file_download", { ...scope, itemFileId });
+  const download = await invokeMcpTool(client, "plaky_get_item_file_download", { ...scope, itemFileId });
   record("mcp", "itemFiles.download", summarizeDownloadLink(download));
-  await invokeMcpTool(tools, ctx, "plaky_update_item_file", {
+  await invokeMcpTool(client, "plaky_update_item_file", {
     ...scope,
     itemFileId,
     body: { name: `${runMarker}updated-mcp.txt`, description: smokeText("mcp-file-description") },
   });
   record("mcp", "itemFiles.update", { itemFileId });
-  await attemptMutationOnce(attemptedMutations, "files", itemFileId, async () => {
-    assertOkReceipt(await invokeMcpTool(tools, ctx, "plaky_delete_item_file", { ...scope, itemFileId }), "mcp item file delete");
+  await attemptProbeMutation("files", itemFileId, async () => {
+    assertOkReceipt(await invokeMcpTool(client, "plaky_delete_item_file", { ...scope, itemFileId }), "mcp item file delete");
   });
   forgetArtifact("files", itemFileId);
   record("mcp", "itemFiles.delete", { itemFileId });
 }
 
 async function createMcpHarness() {
-  const [{ PlakyClient }, { compactByKind, serializeForMcp, structuredForMcp }, { createMutationAttempt }, { curatedTools }, { rawTools }] = await Promise.all([
-    import(`${root}sdk/esm/index.js`),
-    import(`${root}mcp-server/esm/runtime/compaction.js`),
-    import(`${root}mcp-server/esm/runtime/attempts.js`),
-    import(`${root}mcp-server/esm/tools/curated/index.js`),
-    import(`${root}mcp-server/esm/tools/raw/index.js`),
-  ]);
-  const controller = new AbortController();
-  const client = new PlakyClient({ apiKey, serverURL: baseURL });
-  const ctx = {
-    client,
-    requestOptions: client.requestOptions({ signal: controller.signal }),
-    signal: controller.signal,
-    attempt: createMutationAttempt(),
-    respond(value, ro) {
-      const compacted = ro?.compactKind
-        ? compactByKind(value, ro.compactKind, { includeRaw: ro.includeRaw === true })
-        : value;
-      const structuredContent = structuredForMcp(compacted);
-      return {
-        content: [{ type: "text", text: serializeForMcp(structuredContent) }],
-        structuredContent,
-      };
-    },
-    progress: () => {
-      /* no-op for live sweep */
-    },
-  };
-  return { tools: new Map([...curatedTools, ...rawTools].map((tool) => [tool.name, tool])), ctx };
+  const { buildServer } = await import("../mcp-server/esm/server/index.js");
+  const { server } = buildServer({ apiKey, serverURL: baseURL, mode: "all", scopes: ["read", "write", "destructive"] });
+  return connectMcpServer(server, "plaky115-live");
 }
 
-async function invokeMcpTool(tools, ctx, name, input) {
-  const tool = tools.get(name);
-  if (!tool) throw new Error(`MCP tool not found: ${name}`);
-  const result = await tool.handler(input, ctx);
-  const response = isMcpResponse(result) ? result : ctx.respond(result);
-  const value = parseMcpResponse(response);
-  if (tool.sensitiveOutput) {
-    record("mcp", `tool ${name} sensitive output`, summarizeSensitiveMcpOutput(value));
+async function invokeMcpTool(client, name, input) {
+  assertDispatchAllowed();
+  const result = await client.callTool({ name, arguments: input });
+  if (result.isError) {
+    const error = new Error(`MCP tool failed: ${name}`);
+    error.status = result.structuredContent?.error?.status;
+    throw error;
   }
-  return value;
-}
-
-function summarizeSensitiveMcpOutput(value) {
-  return summarizeDownloadLink(value);
-}
-
-function isMcpResponse(value) {
-  return value && typeof value === "object" && Array.isArray(value.content);
+  return parseMcpResponse(result);
 }
 
 function parseMcpResponse(response) {
@@ -791,10 +812,8 @@ function parseMcpResponse(response) {
   }
 }
 
-// ---------- cleanup ----------
 
 async function cleanup() {
-  if (!spaceId || !boardId) return;
   const result = await cleanupOwnedArtifacts({ ledger, adapters: createCleanupAdapters(), attempted: attemptedMutations });
   record("cleanup", "run-owned artifact cleanup", {
     discovered: result.discovered,
@@ -806,41 +825,41 @@ function createCleanupAdapters() {
   return {
     comments: {
       list: listAllComments,
-      remove: (artifact) => api("DELETE", `/v1/public/spaces/${spaceId}/boards/${boardId}/items/${artifact.itemId}/comments/${artifact.id}`),
+      remove: (artifact) => directRequest("DELETE", `/v1/public/spaces/${spaceId}/boards/${boardId}/items/${artifact.itemId}/comments/${artifact.id}`),
     },
     files: {
       list: listAllFiles,
-      remove: (artifact) => api("DELETE", `/v1/public/spaces/${spaceId}/boards/${boardId}/items/${artifact.itemId}/files/${artifact.id}`),
+      remove: (artifact) => directRequest("DELETE", `/v1/public/spaces/${spaceId}/boards/${boardId}/items/${artifact.itemId}/files/${artifact.id}`),
     },
     items: {
       list: listAllItems,
-      remove: (artifact) => api("DELETE", `/v1/public/spaces/${spaceId}/boards/${boardId}/items/${artifact.id}`),
+      remove: (artifact) => directRequest("DELETE", `/v1/public/spaces/${spaceId}/boards/${boardId}/items/${artifact.id}`),
     },
     groups: {
       list: listAllGroups,
       remove: (artifact) => deleteItemGroupWithVerification(
         artifact.id,
-        () => api("DELETE", `/v1/public/spaces/${spaceId}/boards/${boardId}/item-groups/${artifact.id}`),
+        () => directRequest("DELETE", `/v1/public/spaces/${spaceId}/boards/${boardId}/item-groups/${artifact.id}`),
       ),
     },
   };
 }
 
 async function listAllItems() {
-  return collectPages((page) => api("GET", `/v1/public/spaces/${spaceId}/boards/${boardId}/items?page=${page}&pageSize=200`));
+  return collectPages((page) => directRequest("GET", `/v1/public/spaces/${spaceId}/boards/${boardId}/items?page=${page}&pageSize=200`));
 }
 
 async function listAllGroups() {
-  return collectPages((page) => api("GET", `/v1/public/spaces/${spaceId}/boards/${boardId}/item-groups?page=${page}&pageSize=200`));
+  return collectPages((page) => directRequest("GET", `/v1/public/spaces/${spaceId}/boards/${boardId}/item-groups?page=${page}&pageSize=200`));
 }
 
 async function listAllComments() {
   const out = [];
   for (const item of await listAllItems()) {
     const itemId = idOf(item);
-    if (itemId === undefined) continue;
-    const response = await api("GET", `/v1/public/spaces/${spaceId}/boards/${boardId}/items/${itemId}/comments`);
-    for (const comment of normalizeList(response)) out.push({ ...comment, itemId });
+    if (itemId === undefined) throw new Error("cleanup item is missing its ID");
+    const response = await directRequest("GET", `/v1/public/spaces/${spaceId}/boards/${boardId}/items/${itemId}/comments`);
+    for (const comment of assertBareFileList(response, "cleanup list")) out.push({ ...comment, itemId });
   }
   return out;
 }
@@ -849,19 +868,12 @@ async function listAllFiles() {
   const out = [];
   for (const item of await listAllItems()) {
     const itemId = idOf(item);
-    if (itemId === undefined) continue;
-    const response = await api("GET", `/v1/public/spaces/${spaceId}/boards/${boardId}/items/${itemId}/files`);
-    for (const file of normalizeList(response)) out.push({ ...file, itemId });
+    if (itemId === undefined) throw new Error("cleanup item is missing its ID");
+    const response = await directRequest("GET", `/v1/public/spaces/${spaceId}/boards/${boardId}/items/${itemId}/files`);
+    for (const file of assertBareFileList(response, "cleanup list")) out.push({ ...file, itemId });
   }
   return out;
 }
-
-function normalizeList(value) {
-  if (Array.isArray(value)) return value;
-  return Array.isArray(value?.data) ? value.data : [];
-}
-
-// ---------- ensure binaries ----------
 
 function ensureSDKBuilt() {
   const indexPath = `${root}sdk/esm/index.js`;
@@ -883,15 +895,26 @@ function ensureMCPBuilt() {
   return existsSync(bin) ? bin : null;
 }
 
-function runCLI(bin, args, env, opts = {}) {
-  const r = spawnSync(bin, args, { encoding: "utf8", env });
+function dispatchCLI(bin, args, env, input) {
+  assertDispatchAllowed();
+  return new Promise(resolve => {
+    const child = execFile(bin, ["--server-url", baseURL, ...args], { encoding: "utf8", env }, (error, stdout, stderr) => {
+      resolve({ status: error ? error.code ?? 1 : 0, stdout, stderr });
+    });
+    child.stdin.on("error", () => {});
+    child.stdin.end(input);
+  });
+}
+
+async function runCLI(bin, args, env, opts = {}) {
+  const r = await dispatchCLI(bin, args, env);
   if (r.status !== 0) {
     throw new Error(`CLI ${args.join(" ")} failed: ${redact((r.stderr ?? "").slice(0, 200))}`);
   }
   const stdout = r.stdout ?? "";
   if (opts.jsonHead) {
     try {
-      const parsed = JSON.parse(stdout);
+      const parsed = parseLiveJSON(stdout);
       const sample = Array.isArray(parsed) ? parsed.slice(0, 2) : Array.isArray(parsed?.data) ? parsed.data.slice(0, 2) : parsed;
       return { status: 0, sample };
     } catch {
@@ -901,12 +924,8 @@ function runCLI(bin, args, env, opts = {}) {
   return { status: 0, stdoutLen: stdout.length };
 }
 
-function runCLIParsed(bin, args, env, options = {}) {
-  const r = spawnSync(bin, args, {
-    encoding: "utf8",
-    env,
-    ...(options.input !== undefined ? { input: options.input } : {}),
-  });
+async function runCLIParsed(bin, args, env, options = {}) {
+  const r = await dispatchCLI(bin, args, env, options.input);
   if (r.status !== 0) {
     const stderr = r.stderr ?? "";
     const error = new Error(`CLI ${args.join(" ")} failed: ${redact(stderr.slice(0, 200))}`);
@@ -915,25 +934,24 @@ function runCLIParsed(bin, args, env, options = {}) {
     throw error;
   }
   try {
-    return JSON.parse(r.stdout ?? "");
+    return parseLiveJSON(r.stdout ?? "");
   } catch (error) {
     throw new Error(`CLI ${args.join(" ")} did not return JSON`, { cause: error });
   }
 }
 
-function runCLIWithFile(bin, args, env, fileContents) {
+async function runCLIWithFile(bin, args, env, fileContents) {
   const dir = mkdtempSync(join(tmpdir(), "plaky-sweep-"));
   const file = join(dir, "input.json");
   writeFileSync(file, fileContents);
   try {
     const expanded = args.map((a) => a.replace("{file}", file));
-    return runCLI(bin, expanded, env);
+    return await runCLI(bin, expanded, env);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
 }
 
-// ---------- printers ----------
 
 function printSummary() {
   const tracked = Object.values(ledger).filter(Array.isArray).reduce((count, entries) => count + entries.length, 0);
@@ -942,7 +960,12 @@ function printSummary() {
 
 function idOf(value) {
   if (value && typeof value === "object") {
-    if ("id" in value && (typeof value.id === "string" || typeof value.id === "number")) return value.id;
+    if ("id" in value) {
+      const id = value.id;
+      if (typeof id === "number" && Number.isSafeInteger(id) && id >= 0) return id;
+      if (typeof id === "string" && /^(0|[1-9]\d{0,18})$/.test(id) && BigInt(id) <= 9223372036854775807n) return id;
+      throw new Error("Invalid artifact ID");
+    }
     if ("data" in value) return idOf(value.data);
   }
   return undefined;

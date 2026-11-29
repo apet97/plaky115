@@ -1,4 +1,6 @@
-import type { PlakyClient } from "./client.js";
+import { PlakyResponseContractError } from "../runtime/errors.js";
+import { validateBlobUpload } from "../runtime/upload.js";
+import { requestObject, type PlakyClient } from "./client.js";
 import { idPathSegment } from "./path.js";
 import { resolveExplicitIdempotencyKey } from "../runtime/idempotency.js";
 import { assertArrayResult } from "../runtime/pagination.js";
@@ -6,7 +8,7 @@ import type { ResourceRequestOverrides } from "../runtime/types.js";
 import type { SpaceId, BoardId, ItemId, ItemFileId } from "../runtime/ids.js";
 import type { ItemFileDownloadShape, ItemFileShape } from "./shapes.js";
 import type { components } from "../generated/types.js";
-import { normalizeBlobUploadPlan, normalizeItemFileUpdatePlan } from "../workflows/mutation-plans.js";
+import { normalizeItemFileUpdatePlan } from "../workflows/mutation-plans.js";
 
 export type ItemFileUpdateBody = components["schemas"]["ItemFileUpdateRequest"];
 
@@ -35,7 +37,6 @@ export type ItemFileDeleteParams = ItemFileGetParams & {
   idempotencyKey?: string | undefined;
 };
 
-/** Item files resource. Access via `client.itemFiles`. */
 export class ItemFilesResource {
   constructor(private readonly client: PlakyClient) {}
 
@@ -45,6 +46,7 @@ export class ItemFilesResource {
         method: "GET",
         path: itemFilesPath(params),
         operationId: "listItemFiles",
+        expectedStatuses: [200],
       },
       options,
     );
@@ -52,49 +54,69 @@ export class ItemFilesResource {
   }
 
   async upload(params: ItemFileUploadParams, options?: ResourceRequestOverrides): Promise<ItemFileShape> {
-    const normalized = await normalizeBlobUploadPlan(params);
+    const source = params.file;
+    const { mediaType, fileName } = validateBlobUpload(source, params.fileName, undefined);
     const body = new FormData();
-    const mediaType = normalized.upload?.mediaType ?? "application/octet-stream";
-    const file = params.file.type === mediaType
-      ? params.file
-      : new Blob([params.file], { type: mediaType });
-    if (params.fileName === undefined) body.append("file", file);
-    else body.append("file", file, normalized.upload?.fileName);
+    const file = source.type === mediaType
+      ? source
+      : new Blob([source], { type: mediaType });
+    body.append("file", file, fileName);
 
     const idempotencyKey = resolveExplicitIdempotencyKey(params, options);
-    return this.client.request<ItemFileShape>(
+    return requestObject<ItemFileShape>(
+      this.client,
       {
         method: "POST",
         path: itemFilesPath(params),
         body,
         operationId: "uploadItemFile",
+        requireCreatedId: true,
+        expectedStatuses: [201],
       },
       { ...options, idempotencyKey },
     );
   }
 
   get(params: ItemFileGetParams, options?: ResourceRequestOverrides): Promise<ItemFileShape> {
-    return this.client.request<ItemFileShape>(
+    return requestObject<ItemFileShape>(
+      this.client,
       {
         method: "GET",
         path: itemFilePath(params),
         operationId: "getItemFile",
+        expectedStatuses: [200],
       },
       options,
     );
   }
 
   async getDownload(params: ItemFileGetParams, options?: ResourceRequestOverrides): Promise<ItemFileDownloadShape> {
-    const result = await this.client.request<ItemFileDownloadShape>(
+    return this.getDownloadLink(params, options);
+  }
+
+  async getDownloadLink(params: ItemFileGetParams, options?: ResourceRequestOverrides): Promise<ItemFileDownloadShape> {
+    const result = await requestObject<ItemFileDownloadShape>(
+      this.client,
       {
         method: "GET",
         path: `${itemFilePath(params)}/download`,
         operationId: "getItemFileDownload",
+        sensitiveOutput: true,
+        expectedStatuses: [200],
       },
       options,
     );
+    const url = typeof result.url === "string" ? URL.parse(result.url) : null;
+    if (url?.protocol !== "https:" || !url.hostname) throw new PlakyResponseContractError("getItemFileDownload", "/url");
+    if (result.expiresInSeconds !== undefined) {
+      try {
+        idPathSegment(result.expiresInSeconds);
+      } catch {
+        throw new PlakyResponseContractError("getItemFileDownload", "/expiresInSeconds");
+      }
+    }
     return {
-      ...(result.url !== undefined ? { url: result.url } : {}),
+      url: result.url!,
       ...(result.expiresInSeconds !== undefined ? { expiresInSeconds: result.expiresInSeconds } : {}),
     };
   }
@@ -102,12 +124,14 @@ export class ItemFilesResource {
   update(params: ItemFileUpdateParams, options?: ResourceRequestOverrides): Promise<ItemFileShape> {
     const normalized = normalizeItemFileUpdatePlan(params);
     const idempotencyKey = resolveExplicitIdempotencyKey(params, options);
-    return this.client.request<ItemFileShape>(
+    return requestObject<ItemFileShape>(
+      this.client,
       {
         method: "PUT",
         path: itemFilePath(params),
         body: normalized.body,
         operationId: "updateItemFile",
+        expectedStatuses: [200],
       },
       { ...options, idempotencyKey },
     );
@@ -120,6 +144,7 @@ export class ItemFilesResource {
         method: "DELETE",
         path: itemFilePath(params),
         operationId: "deleteItemFile",
+        expectedStatuses: [200],
         responseType: "void",
       },
       { ...options, idempotencyKey },

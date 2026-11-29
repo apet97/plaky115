@@ -1,10 +1,11 @@
-// Curated CLI commands for reactions.
 package cli
 
 import (
+	"fmt"
 	"github.com/apet97/plaky115-cli/internal/plakydx"
 	"github.com/apet97/plaky115-cli/internal/plakysdk"
 	"github.com/spf13/cobra"
+	"strings"
 )
 
 func newReactionsReplaceCommand(getClient clientFactory) *cobra.Command {
@@ -46,6 +47,16 @@ func newReactionsReplaceCommand(getClient clientFactory) *cobra.Command {
 			if err != nil {
 				return err
 			}
+			reactions, ok := plakydx.AsRecord(body)["reactions"].([]any)
+			if !ok {
+				return fmt.Errorf("reactions must be an array")
+			}
+			for i, reaction := range reactions {
+				value, _ := plakydx.AsRecord(reaction)["value"].(string)
+				if strings.TrimSpace(value) == "" {
+					return fmt.Errorf("reactions[%d].value must be a non-empty string", i)
+				}
+			}
 			if dry {
 				return plakydx.EmitJSON(cmd, map[string]any{
 					"dryRun":    true,
@@ -68,7 +79,7 @@ func newReactionsReplaceCommand(getClient clientFactory) *cobra.Command {
 				BoardId:       boardID,
 				ItemId:        itemID,
 				ItemCommentId: commentID,
-				Body:          body,
+				JSONBody:      body,
 			})
 			if err != nil {
 				return err

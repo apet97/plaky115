@@ -1,5 +1,3 @@
-// Package plakysdk is the hand-crafted Go client for the Plaky public API.
-// Generated operation methods live in operations.go.
 package plakysdk
 
 import (
@@ -9,19 +7,26 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"mime"
 	"mime/multipart"
 	"net"
 	"net/http"
 	"net/textproto"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
+	"syscall"
 	"time"
 )
 
 const (
 	DefaultServerURL        = "https://api.plaky.com"
+	DefaultMaxRetries       = 2
+	MaxGETRetries           = 10
 	DefaultMaxResponseBytes = int64(16 * 1024 * 1024)
 	MaxResponseBytes        = int64(64 * 1024 * 1024)
 )
@@ -33,12 +38,17 @@ type ClientOptions struct {
 	UserAgent        string
 	HTTPClient       *http.Client
 	MaxResponseBytes int64
+	MaxRetries       *int
 }
 
 type Client struct {
-	opts    ClientOptions
-	http    *http.Client
-	baseURL *url.URL
+	opts            ClientOptions
+	http            *http.Client
+	baseURL         *url.URL
+	maxRetries      int
+	writeHTTP       *http.Client
+	preserveNumbers bool
+	onWriteDispatch func()
 }
 
 func New(opts ClientOptions) (*Client, error) {
@@ -48,28 +58,18 @@ func New(opts ClientOptions) (*Client, error) {
 	if opts.Timeout < 0 {
 		return nil, fmt.Errorf("plakysdk: Timeout must be non-negative")
 	}
-	if opts.ServerURL == "" {
-		opts.ServerURL = DefaultServerURL
-	}
-	baseURL, err := url.Parse(opts.ServerURL)
+	baseURL, err := ParseServerURL(opts.ServerURL)
 	if err != nil {
-		return nil, fmt.Errorf("plakysdk: invalid ServerURL: %w", err)
+		return nil, err
 	}
-	if (baseURL.Scheme != "http" && baseURL.Scheme != "https") || baseURL.Host == "" || !baseURL.IsAbs() {
-		return nil, fmt.Errorf("plakysdk: ServerURL must be an absolute http or https URL")
-	}
-	if baseURL.Scheme == "http" && !isLoopbackHost(baseURL.Hostname()) {
-		return nil, fmt.Errorf("plakysdk: ServerURL must use https except for a literal loopback host")
-	}
-	if baseURL.User != nil {
-		return nil, fmt.Errorf("plakysdk: ServerURL must not include credentials")
-	}
-	if baseURL.RawQuery != "" || baseURL.ForceQuery || baseURL.Fragment != "" {
-		return nil, fmt.Errorf("plakysdk: ServerURL must not include a query or fragment")
-	}
-	baseURL.Path = strings.TrimRight(baseURL.Path, "/")
-	baseURL.RawPath = strings.TrimRight(baseURL.RawPath, "/")
 	opts.ServerURL = baseURL.String()
+	maxRetries := DefaultMaxRetries
+	if opts.MaxRetries != nil {
+		maxRetries = *opts.MaxRetries
+	}
+	if maxRetries < 0 || maxRetries > MaxGETRetries {
+		return nil, fmt.Errorf("max retries must be between 0 and %d", MaxGETRetries)
+	}
 	if opts.Timeout == 0 {
 		opts.Timeout = 30 * time.Second
 	}
@@ -88,19 +88,59 @@ func New(opts ClientOptions) (*Client, error) {
 	}
 	clone := *hc
 	clone.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
-	return &Client{opts: opts, http: &clone, baseURL: baseURL}, nil
+	writeHTTP := clone
+	transport := clone.Transport
+	if transport == nil {
+		transport = http.DefaultTransport
+	}
+	if standard, ok := transport.(*http.Transport); ok {
+		singleAttempt := standard.Clone()
+		singleAttempt.DisableKeepAlives = true
+		singleAttempt.Protocols = new(http.Protocols)
+		singleAttempt.Protocols.SetHTTP1(true)
+		singleAttempt.TLSNextProto = nil
+		if singleAttempt.TLSClientConfig != nil {
+			singleAttempt.TLSClientConfig.NextProtos = []string{"http/1.1"}
+		}
+		writeHTTP.Transport = singleAttempt
+	}
+	return &Client{opts: opts, http: &clone, writeHTTP: &writeHTTP, baseURL: baseURL, maxRetries: maxRetries}, nil
+}
+
+func ParseServerURL(serverURL string) (*url.URL, error) {
+	if serverURL == "" {
+		serverURL = DefaultServerURL
+	}
+	baseURL, err := url.Parse(serverURL)
+	if err != nil {
+		return nil, fmt.Errorf("plakysdk: invalid ServerURL")
+	}
+	if (baseURL.Scheme != "http" && baseURL.Scheme != "https") || baseURL.Host == "" || !baseURL.IsAbs() {
+		return nil, fmt.Errorf("plakysdk: ServerURL must be an absolute http or https URL")
+	}
+	if baseURL.Scheme == "http" && !isLoopbackHost(baseURL.Hostname()) {
+		return nil, fmt.Errorf("plakysdk: ServerURL must use https except for a literal loopback host")
+	}
+	if baseURL.User != nil {
+		return nil, fmt.Errorf("plakysdk: ServerURL must not include credentials")
+	}
+	if baseURL.RawQuery != "" || baseURL.ForceQuery || baseURL.Fragment != "" {
+		return nil, fmt.Errorf("plakysdk: ServerURL must not include a query or fragment")
+	}
+	baseURL.Path = strings.TrimRight(baseURL.Path, "/")
+	baseURL.RawPath = strings.TrimRight(baseURL.RawPath, "/")
+	return baseURL, nil
 }
 
 type Request struct {
-	Method    string
-	Path      string
-	Query     url.Values
-	JSONBody  any
-	Multipart *MultipartFileBody
-	// Body is retained only until the tracked generated operations migrate to JSONBody in O004.
-	// Deprecated: use JSONBody.
-	Body        any
-	Idempotency string
+	SensitiveOutput  bool
+	ExpectedStatuses []int
+	Method           string
+	Path             string
+	Query            url.Values
+	JSONBody         any
+	Multipart        *MultipartFileBody
+	Idempotency      string
 }
 
 type MultipartFileBody struct {
@@ -110,9 +150,6 @@ type MultipartFileBody struct {
 	Reader      io.Reader
 }
 
-// ValidateJSONBody enforces the normalized request-root contract before any
-// HTTP request is built. Open objects remain open; only the evidenced required
-// properties are checked here.
 func ValidateJSONBody(body any, required bool, requiredProperties ...string) error {
 	if body == nil {
 		if required {
@@ -132,8 +169,6 @@ func ValidateJSONBody(body any, required bool, requiredProperties ...string) err
 	return nil
 }
 
-// ValidateResponseShape checks only the narrow root semantics owned by the
-// operation descriptor. Component-level validation remains outside the CLI.
 func ValidateResponseShape(operationID, kind string, value any, requiredProperties []string, createdID, sensitiveLink bool) error {
 	if kind == "json-array" {
 		if _, ok := value.([]any); !ok {
@@ -163,35 +198,122 @@ func ValidateResponseShape(operationID, kind string, value any, requiredProperti
 			return fmt.Errorf("%s: empty page cannot advertise more results", operationID)
 		}
 	}
-	if createdID {
-		if id, present := record["id"]; !present || id == nil {
-			return fmt.Errorf("%s: response property \"id\" is required", operationID)
-		}
+	if createdID && !canonicalResponseInt(record["id"]) {
+		return fmt.Errorf("%s: response id must be a canonical non-negative int64", operationID)
 	}
 	if sensitiveLink {
-		urlValue, ok := record["url"].(string)
-		if !ok || !strings.HasPrefix(urlValue, "https://") {
-			return fmt.Errorf("%s: response url must use HTTPS", operationID)
+		rawURL, ok := record["url"].(string)
+		link, err := url.Parse(rawURL)
+		if !ok || err != nil || link.Scheme != "https" || link.Hostname() == "" {
+			return fmt.Errorf("%s: response url must be an absolute HTTPS URL", operationID)
 		}
-		if expiry, present := record["expiresInSeconds"]; present {
-			switch value := expiry.(type) {
-			case json.Number:
-				if strings.HasPrefix(value.String(), "-") {
-					return fmt.Errorf("%s: response expiry must be non-negative", operationID)
-				}
-			case float64:
-				if value < 0 {
-					return fmt.Errorf("%s: response expiry must be non-negative", operationID)
-				}
-			default:
-				return fmt.Errorf("%s: response expiry must be numeric", operationID)
-			}
+		if expiry, present := record["expiresInSeconds"]; present && !canonicalResponseInt(expiry) {
+			return fmt.Errorf("%s: response expiry must be a canonical non-negative int64", operationID)
 		}
 	}
 	return nil
 }
 
+func canonicalResponseInt(value any) bool {
+	var raw string
+	switch v := value.(type) {
+	case string:
+		raw = v
+	case json.Number:
+		raw = v.String()
+	case float64:
+		if math.Trunc(v) != v || math.Signbit(v) || v >= 1<<53 {
+			return false
+		}
+		raw = strconv.FormatFloat(v, 'f', -1, 64)
+	default:
+		return false
+	}
+	_, err := CanonicalInt64ID(raw)
+	return err == nil
+}
+
+func (c Client) WithExactJSONNumbers() *Client {
+	c.preserveNumbers = true
+	return &c
+}
+
+func (c Client) WithWriteDispatchObserver(observe func()) *Client {
+	c.onWriteDispatch = observe
+	return &c
+}
+
 func (c *Client) Do(ctx context.Context, req Request, out any) error {
+	err := c.doWithRetries(ctx, req, out)
+	if !req.SensitiveOutput || err == nil || err == context.Canceled || err == context.DeadlineExceeded {
+		return err
+	}
+	var apiErr *APIError
+	if errors.As(err, &apiErr) {
+		return &APIError{Status: apiErr.Status, RequestID: maskedRequestID(apiErr.RequestID), Message: downloadFailed}
+	}
+	var decodeErr *DecodeError
+	if errors.As(err, &decodeErr) {
+		return &DecodeError{Status: decodeErr.Status, RequestID: maskedRequestID(decodeErr.RequestID), Message: downloadFailed}
+	}
+	var unexpected *UnexpectedStatusError
+	if errors.As(err, &unexpected) {
+		return &UnexpectedStatusError{Status: unexpected.Status, RequestID: maskedRequestID(unexpected.RequestID), sensitive: true}
+	}
+	return errors.New(downloadFailed)
+}
+
+func (c *Client) doWithRetries(ctx context.Context, req Request, out any) error {
+	for attempt := 0; ; attempt++ {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		err := c.doOnce(ctx, req, out)
+		if err == nil || req.Method != http.MethodGet || attempt >= c.maxRetries {
+			return err
+		}
+		delay, retry := retryDelay(err, attempt)
+		if !retry {
+			return err
+		}
+		timer := time.NewTimer(delay)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return ctx.Err()
+		case <-timer.C:
+		}
+	}
+}
+
+func retryDelay(err error, attempt int) (time.Duration, bool) {
+	var apiErr *APIError
+	if errors.As(err, &apiErr) {
+		switch apiErr.Status {
+		case 408, 429, 500, 502, 503, 504:
+		default:
+			return 0, false
+		}
+		if apiErr.RetryAfterMs != nil {
+			return time.Duration(min(*apiErr.RetryAfterMs, 60_000)) * time.Millisecond, true
+		}
+	} else {
+		var failure *transportFailure
+		if !errors.As(err, &failure) {
+			return 0, false
+		}
+		var netErr net.Error
+		if !(errors.As(err, &netErr) && (netErr.Timeout() || netErr.Temporary())) &&
+			!errors.Is(err, io.ErrUnexpectedEOF) && !errors.Is(err, io.EOF) &&
+			!errors.Is(err, syscall.ECONNRESET) && !errors.Is(err, syscall.ECONNREFUSED) &&
+			!errors.Is(err, syscall.EPIPE) {
+			return 0, false
+		}
+	}
+	return (100 * time.Millisecond) << min(attempt, 5), true
+}
+
+func (c *Client) doOnce(ctx context.Context, req Request, out any) error {
 	u, err := c.requestURL(req.Path)
 	if err != nil {
 		return operationError(req, "build request URL", err)
@@ -199,12 +321,15 @@ func (c *Client) Do(ctx context.Context, req Request, out any) error {
 	if req.Query != nil {
 		u.RawQuery = req.Query.Encode()
 	}
-	body, contentType, startBody, bodyDone, err := prepareRequestBody(ctx, req)
+	body, contentType, err := prepareRequestBody(ctx, req)
 	if err != nil {
 		return operationError(req, "prepare request body", err)
 	}
 	httpReq, err := http.NewRequestWithContext(ctx, req.Method, u.String(), body)
 	if err != nil {
+		if body != nil {
+			_ = body.Close()
+		}
 		return err
 	}
 	httpReq.Header.Set("X-API-Key", c.opts.APIKey)
@@ -217,35 +342,67 @@ func (c *Client) Do(ctx context.Context, req Request, out any) error {
 	}
 	httpReq.Header.Set("User-Agent", c.opts.UserAgent)
 
-	if startBody != nil {
-		startBody()
+	upload, streaming := body.(*multipartRequestBody)
+	if streaming {
+		stop := context.AfterFunc(ctx, func() { _ = upload.Close() })
+		defer stop()
 	}
-	resp, sendErr := c.http.Do(httpReq)
+	hc := c.http
+	if req.Method != http.MethodGet {
+		hc = c.writeHTTP
+		if err := ctx.Err(); err != nil {
+			if body != nil {
+				_ = body.Close()
+			}
+			return err
+		}
+		if c.onWriteDispatch != nil {
+			c.onWriteDispatch()
+		}
+	}
+	resp, sendErr := hc.Do(httpReq)
+	if resp != nil {
+		defer resp.Body.Close()
+	}
 	if body != nil {
 		_ = body.Close()
 	}
-	var streamErr error
-	if bodyDone != nil {
-		streamErr = <-bodyDone
-	}
-	if streamErr != nil && !(sendErr != nil && errors.Is(streamErr, io.ErrClosedPipe)) {
-		return operationError(req, "write request body", streamErr)
-	}
 	if sendErr != nil {
-		return operationError(req, "send request", sendErr)
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		return operationError(req, "send request", &transportFailure{sendErr})
 	}
-	defer resp.Body.Close()
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		var raw []byte
+		var readErr error
+		if !req.SensitiveOutput {
+			raw, readErr = readResponseBody(resp.Body, resp.ContentLength, c.opts.MaxResponseBytes)
+		}
+		apiErr := decodeError(resp.StatusCode, raw, resp.Header)
+		if readErr != nil {
+			apiErr.Message = "read response body: " + readErr.Error()
+			apiErr.cause = readErr
+		}
+		return apiErr
+	}
+	if len(req.ExpectedStatuses) != 0 && !slices.Contains(req.ExpectedStatuses, resp.StatusCode) {
+		if req.Method == http.MethodGet {
+			return &DecodeError{Status: resp.StatusCode, RequestID: SafeErrorText(resp.Header.Get("X-Request-ID")), Message: "decode response: unexpected HTTP status"}
+		}
+		return &UnexpectedStatusError{Status: resp.StatusCode, RequestID: SafeErrorText(resp.Header.Get("X-Request-ID"))}
+	}
+	if streaming && !upload.complete.Load() {
+		return operationError(req, "write request body", io.ErrUnexpectedEOF)
+	}
 	raw, err := readResponseBody(resp.Body, resp.ContentLength, c.opts.MaxResponseBytes)
 	if err != nil {
-		return operationError(req, "read response body", err)
-	}
-	if resp.StatusCode >= 300 {
-		return decodeError(resp.StatusCode, raw, resp.Header.Get("X-Request-ID"))
+		return operationError(req, "read response body", &transportFailure{err})
 	}
 	if len(raw) == 0 || out == nil {
 		return nil
 	}
-	if err := decodeResponse(raw, out); err != nil {
+	if err := decodeResponse(raw, out, c.preserveNumbers); err != nil {
 		return operationError(req, "decode response body", err)
 	}
 	return nil
@@ -274,95 +431,85 @@ func (c *Client) requestURL(operationPath string) (*url.URL, error) {
 	return &target, nil
 }
 
-func prepareRequestBody(
-	ctx context.Context,
-	req Request,
-) (io.ReadCloser, string, func(), <-chan error, error) {
-	jsonBody := req.JSONBody
-	if req.Body != nil {
-		if jsonBody != nil {
-			return nil, "", nil, nil, fmt.Errorf("Body and JSONBody are mutually exclusive")
-		}
-		jsonBody = req.Body
-	}
-	if jsonBody != nil && req.Multipart != nil {
-		return nil, "", nil, nil, fmt.Errorf("JSONBody and Multipart are mutually exclusive")
-	}
-	if jsonBody != nil {
-		encoded, err := json.Marshal(jsonBody)
-		if err != nil {
-			return nil, "", nil, nil, err
-		}
-		return io.NopCloser(bytes.NewReader(encoded)), "application/json", nil, nil, nil
-	}
-	if req.Multipart == nil {
-		return nil, "", nil, nil, nil
-	}
-	return prepareMultipartBody(ctx, req.Multipart)
-}
+type transportFailure struct{ error }
 
-func prepareMultipartBody(
-	ctx context.Context,
-	body *MultipartFileBody,
-) (io.ReadCloser, string, func(), <-chan error, error) {
-	if body.Reader == nil {
-		return nil, "", nil, nil, fmt.Errorf("multipart reader is required")
+func (e *transportFailure) Unwrap() error { return e.error }
+
+func prepareRequestBody(ctx context.Context, req Request) (io.ReadCloser, string, error) {
+	if req.JSONBody != nil && req.Multipart != nil {
+		return nil, "", fmt.Errorf("JSONBody and Multipart are mutually exclusive")
 	}
-	fieldName := body.FieldName
+	if req.JSONBody != nil {
+		encoded, err := json.Marshal(req.JSONBody)
+		if err != nil {
+			return nil, "", err
+		}
+		return io.NopCloser(bytes.NewReader(encoded)), "application/json", nil
+	}
+	m := req.Multipart
+	if m == nil {
+		return nil, "", nil
+	}
+	if m.Reader == nil {
+		return nil, "", fmt.Errorf("multipart reader is required")
+	}
+	if m.FileName == "" {
+		return nil, "", fmt.Errorf("multipart filename is required")
+	}
+
+	fieldName := m.FieldName
 	if fieldName == "" {
 		fieldName = "file"
 	}
-	if body.FileName == "" {
-		return nil, "", nil, nil, fmt.Errorf("multipart filename is required")
-	}
-	contentType := body.ContentType
+	contentType := m.ContentType
 	if contentType == "" {
 		contentType = "application/octet-stream"
 	}
-
-	pipeReader, pipeWriter := io.Pipe()
-	writer := multipart.NewWriter(pipeWriter)
-	formContentType := writer.FormDataContentType()
-	done := make(chan error, 1)
-	start := func() {
-		go func() {
-			header := make(textproto.MIMEHeader)
-			header.Set("Content-Disposition", mime.FormatMediaType("form-data", map[string]string{
-				"name":     fieldName,
-				"filename": body.FileName,
-			}))
-			header.Set("Content-Type", contentType)
-			part, err := writer.CreatePart(header)
-			if err == nil {
-				_, err = io.Copy(part, &contextReader{ctx: ctx, reader: body.Reader})
-			}
-			if err == nil {
-				err = writer.Close()
-			}
-			if err != nil {
-				_ = pipeWriter.CloseWithError(err)
-			} else {
-				err = pipeWriter.Close()
-			}
-			done <- err
-		}()
+	var framing bytes.Buffer
+	writer := multipart.NewWriter(&framing)
+	header := make(textproto.MIMEHeader)
+	header.Set("Content-Disposition", mime.FormatMediaType("form-data", map[string]string{
+		"name": fieldName, "filename": m.FileName,
+	}))
+	header.Set("Content-Type", contentType)
+	if _, err := writer.CreatePart(header); err != nil {
+		return nil, "", err
 	}
-	return pipeReader, formContentType, start, done, nil
-}
-
-type contextReader struct {
-	ctx    context.Context
-	reader io.Reader
-}
-
-func (reader *contextReader) Read(buffer []byte) (int, error) {
-	select {
-	case <-reader.ctx.Done():
-		return 0, reader.ctx.Err()
-	default:
-		return reader.reader.Read(buffer)
+	headerBytes := framing.Len()
+	if err := writer.Close(); err != nil {
+		return nil, "", err
 	}
+	trailer := bytes.NewReader(framing.Bytes()[headerBytes:])
+	body := &multipartRequestBody{ctx: ctx, trailer: trailer,
+		reader: io.MultiReader(bytes.NewReader(framing.Bytes()[:headerBytes]), m.Reader, trailer)}
+	body.closeSource = sync.OnceFunc(func() {
+		if source, ok := m.Reader.(io.Closer); ok && !body.complete.Load() {
+			_ = source.Close()
+		}
+	})
+	return body, writer.FormDataContentType(), nil
 }
+
+type multipartRequestBody struct {
+	ctx         context.Context
+	reader      io.Reader
+	trailer     *bytes.Reader
+	closeSource func()
+	complete    atomic.Bool
+}
+
+func (b *multipartRequestBody) Read(p []byte) (int, error) {
+	if err := b.ctx.Err(); err != nil {
+		return 0, err
+	}
+	n, err := b.reader.Read(p)
+	if b.trailer.Len() == 0 {
+		b.complete.Store(true)
+	}
+	return n, err
+}
+
+func (b *multipartRequestBody) Close() error { b.closeSource(); return nil }
 
 type ResponseTooLargeError struct {
 	Limit int64
@@ -394,8 +541,8 @@ func isLoopbackHost(host string) bool {
 	return ip != nil && ip.IsLoopback()
 }
 
-func decodeResponse(raw []byte, out any) error {
-	decoder := json.NewDecoder(strings.NewReader(string(raw)))
+func decodeResponse(raw []byte, out any, preserveNumbers bool) error {
+	decoder := json.NewDecoder(bytes.NewReader(raw))
 	decoder.UseNumber()
 	if err := decoder.Decode(out); err != nil {
 		return err
@@ -407,7 +554,9 @@ func decodeResponse(raw []byte, out any) error {
 		}
 		return fmt.Errorf("trailing JSON: %w", err)
 	}
-	normalizeSafeJSONNumbers(out)
+	if !preserveNumbers {
+		normalizeSafeJSONNumbers(out)
+	}
 	return nil
 }
 
@@ -429,10 +578,7 @@ func normalizeSafeJSONNumbers(out any) {
 func normalizeSafeJSONNumberValue(value any) any {
 	switch typed := value.(type) {
 	case json.Number:
-		if strings.ContainsAny(typed.String(), ".eE") {
-			if parsed, err := typed.Float64(); err == nil {
-				return parsed
-			}
+		if typed.String() == "-0" || strings.ContainsAny(typed.String(), ".eE") {
 			return typed
 		}
 		if parsed, err := typed.Int64(); err == nil && parsed > -(1<<53) && parsed < 1<<53 {
@@ -469,6 +615,6 @@ func CanonicalInt64ID(value string) (string, error) {
 	return value, nil
 }
 func (c *Client) Timeout() time.Duration {
-	return c.opts.Timeout
+	return c.http.Timeout
 }
 func (c *Client) UserAgent() string { return c.opts.UserAgent }

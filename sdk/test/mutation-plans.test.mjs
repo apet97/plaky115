@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
+  PlakyClient,
   UploadValidationError,
   normalizeBase64UploadPlan,
   normalizeItemCreatePlan,
@@ -50,4 +51,24 @@ test("plans expose stable typed validation failures", async () => {
     normalizeBase64UploadPlan({ spaceId: 1, boardId: 2, itemId: 3, upload: { fileBase64: "aGVsbG8=", fileName: "bad/name" } }),
     (error) => error instanceof UploadValidationError && error.code === "invalid-filename" && error.path === "fileName",
   );
+});
+
+test("mutation plans snapshot and freeze nested JSON without freezing caller objects", async () => {
+  const field = { children: [{ label: "before" }] };
+  const body = { fields: { custom: field }, subscribedUserIds: [] };
+  const source = { spaceId: 1, boardId: 2, body };
+  const normalized = normalizeItemCreatePlan(source);
+  const client = new PlakyClient({ apiKey: "test-api-key", fetch: () => assert.fail("dry run fetched") });
+  const dry = await client.items.create({ ...source, dryRun: true });
+  field.children[0].label = "after";
+  body.subscribedUserIds.push(7);
+  for (const plan of [normalized.body, dry.payload.body]) {
+    assert.deepEqual(plan.fields.custom.children, [{ label: "before" }]);
+    assert.deepEqual(plan.subscribedUserIds, []);
+    assert.throws(() => plan.fields.custom.children.push({}), TypeError);
+    assert.throws(() => { plan.fields.custom.children[0].label = "change"; }, TypeError);
+  }
+  assert.equal(Object.isFrozen(dry), true);
+  assert.equal(Object.isFrozen(dry.payload), true);
+  assert.equal("subscribedTeamIds" in dry.payload.body, false);
 });

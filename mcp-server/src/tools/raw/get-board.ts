@@ -1,15 +1,15 @@
 // AUTO-GENERATED. Source: openapi/plaky115-operation-metadata.json operationId=getBoard
-import { z } from "zod/v3";
+import { z } from "zod";
 import { request } from "plaky115/runtime/http.js";
 import { int64Id } from "../../runtime/ids.js";
 import type { McpToolDefinition } from "../../runtime/types.js";
 
-const args = z.object({
+const args = z.strictObject({
   spaceId: int64Id.describe("Represents unique space identifier across the system."),
   boardId: int64Id.describe("Represents unique board identifier across the system."),
-}).strict();
-const output = z.object({}).passthrough();
-const rawOutput = z.object({}).passthrough();
+});
+const rawOutput = z.looseObject({ fields: z.array(z.unknown()).optional(), groups: z.array(z.unknown()).optional() });
+const output = rawOutput;
 
 export const getBoardTool: McpToolDefinition = {
   name: "plaky_get_board",
@@ -30,6 +30,7 @@ export const getBoardTool: McpToolDefinition = {
     const result = await request<Record<string, unknown>>({
       method: "GET",
       path: `/v1/public/spaces/${encodeURIComponent(String(parsed.spaceId))}/boards/${encodeURIComponent(String(parsed.boardId))}`,
+      expectedStatuses: [200],
       operationId: "getBoard",
     }, ctx.requestOptions);
     rawOutput.parse(result);

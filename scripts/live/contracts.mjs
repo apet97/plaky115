@@ -32,8 +32,9 @@ export async function preflightLiveSweep({
   return builds;
 }
 
-function isCanonicalInt64Id(value) {
-  return /^(0|[1-9]\d*)$/.test(value) && BigInt(value) <= 9_223_372_036_854_775_807n;
+export function isCanonicalInt64Id(value) {
+  if (typeof value === "number") return Number.isSafeInteger(value) && value >= 0;
+  return typeof value === "string" && value.length <= 19 && /^(0|[1-9]\d*)$/.test(value) && BigInt(value) <= 9_223_372_036_854_775_807n;
 }
 
 export function createTextFixture(marker, surface) {
@@ -68,8 +69,9 @@ export function summarizeDownloadLink(value) {
   }
   const parsedURL = new URL(value.url);
   if (parsedURL.protocol !== "https:") throw new Error("Download link must contain a non-empty HTTPS URL.");
-  if (typeof value.expiresInSeconds !== "number" || !Number.isFinite(value.expiresInSeconds)) {
-    throw new Error("Download link must contain a finite numeric expiry.");
+  if (value.expiresInSeconds === undefined) return { urlPresent: true };
+  if (!isCanonicalInt64Id(value.expiresInSeconds)) {
+    throw new Error("Download expiry must be a canonical non-negative int64.");
   }
   return { urlPresent: true, expiresInSeconds: value.expiresInSeconds };
 }

@@ -115,3 +115,12 @@ async function createArchive(entries) {
   ].join("\n"), archive, description]);
   return { root, archive };
 }
+
+test("deterministic builds must also match both digests of the inspected packages", async () => {
+  const { assertMatchingPacks } = await import("./check-release-determinism.mjs");
+  const pack = { package: "fixture", version: "1", sha256: "a", sha512: "b" };
+  assertMatchingPacks([pack], [{ ...pack }]);
+  for (const key of ["sha256", "sha512", "version", "package"]) {
+    assert.throws(() => assertMatchingPacks([pack], [{ ...pack, [key]: "different" }]), /mismatch/);
+  }
+});

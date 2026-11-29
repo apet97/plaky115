@@ -6,6 +6,7 @@ Run from a clean worktree on the release branch.
 
 ```bash
 npm run verify
+npm run verify:formal
 npm run audit:all
 npm run govulncheck
 npm run workflow:policy:test
@@ -15,11 +16,14 @@ npm run secret:scan
 npm run goreleaser:check
 ```
 
-`npm run verify` is the offline release gate: overlay validation and OpenAPI
-lint, metadata tests, deterministic generation, drift checks, SDK/MCP lint and
-tests, live-sweep source guard, CLI tests/build/help/doctor, surface checks,
-package artifact audit, pack smoke, package-consumer smoke, secret scan, and
-GoReleaser validation.
+`npm run verify` is the offline release gate: workflow policy, compatibility
+inventory, TLA+/TLC 2.19 formal safety verification (`verify:formal:test`),
+overlay validation and OpenAPI lint, metadata tests, deterministic generation,
+drift checks, SDK/MCP lint and tests, live-sweep source guard, CLI
+tests/build/help/doctor, cross-surface parity, strict surface checks, package
+artifact audit, pack smoke, package-consumer smoke, secret scan, and GoReleaser
+validation. Native Windows CI must also execute the PowerShell `7.2+` installer
+runtime test before tagging.
 
 The workflow-policy gate parses every root workflow, rejects mutable or short
 external action references, enforces same-line version comments and least
@@ -35,6 +39,9 @@ npm --prefix sdk run build
 npm run live:read
 ```
 
+Verify all 18 GET operations on each of the API and SDK surfaces. Only the
+paired file metadata/download reads may skip when no file exists.
+
 Run the mutation gate only after separate sacrificial authorization:
 
 ```bash
@@ -48,8 +55,7 @@ npm run secret:scan
 
 Never store the key in `.env`, `~/.zshrc`, or any committed file. Build the SDK
 and MCP packages before running the live gate; enabled SDK, CLI, and MCP
-sections fail if their build artifacts are missing. The cleanup leftover count
-must come from a successful cleanup scan and be `0`. Cleanup is UUID-scoped and
+sections fail if their build artifacts are missing. The final cleanup must report zero discovered, leftover and tracked artifacts. Cleanup is UUID-scoped and
 run-owned; never substitute a broad title-prefix delete.
 
 ## Strict Surface Gate
@@ -82,7 +88,8 @@ publish` step and no long-lived npm token.
    `git tag -a vX.Y.Z -m "Plaky115 vX.Y.Z" && git push origin vX.Y.Z`.
 5. The tag starts two root workflows. Both check out `github.ref` and require
    checkout `HEAD`, the peeled tag commit, and `GITHUB_SHA` to match.
-   `.github/workflows/release-npm.yml` classifies absent/exact/mismatch/ambiguous registry states,
+   `.github/workflows/release-npm.yml` runs isolated build/inspection and
+   OIDC-publish jobs, classifies absent/exact/mismatch/ambiguous registry states,
    publishes the exact inspected SDK tarball before the exact MCP tarball, and
    verifies integrity, signature, and immutable provenance after each publish.
    `.github/workflows/release-cli.yml` runs GoReleaser from `cli/` and attaches CLI archives.

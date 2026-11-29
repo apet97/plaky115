@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bytes"
+	"encoding/csv"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -9,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -191,11 +193,12 @@ func (reader *failOnRead) Read([]byte) (int, error) {
 
 func TestItemsExportCSV(t *testing.T) {
 	fixtureItems := readExportFixture(t, "items.json")
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write(append(append([]byte(`{"data":`), fixtureItems...), []byte(`,"hasMore":false}`)...))
-	}))
-	defer server.Close()
+	useWorkflowTransport(t, func(r *http.Request) (*http.Response, error) {
+		if strings.HasSuffix(r.URL.Path, "/items") {
+			return workflowResponse(200, `{"data":`+string(fixtureItems)+`,"hasMore":false}`), nil
+		}
+		return workflowResponse(200, `{"fields":[]}`), nil
+	})
 
 	for _, tc := range []struct {
 		name string
@@ -207,9 +210,7 @@ func TestItemsExportCSV(t *testing.T) {
 		{name: "raw", mode: "raw", want: "items.raw.csv"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			t.Setenv("PLAKY115_API_KEY", "from-env")
 			args := []string{
-				"--server-url", server.URL,
 				"items-export",
 				"--space-id", "1",
 				"--board-id", "2",
@@ -222,7 +223,7 @@ func TestItemsExportCSV(t *testing.T) {
 			if err != nil {
 				t.Fatalf("items-export csv returned error: %v", err)
 			}
-			want := string(readExportFixture(t, tc.want))
+			want := streamingExportFixture(t, tc.want, fixtureItems)
 			if out != want {
 				t.Fatalf("csv output mismatch.\n got: %q\nwant: %q", out, want)
 			}
@@ -300,6 +301,47 @@ func TestItemsExportCSVFetchesBoardBeforeStreamingRows(t *testing.T) {
 	if !strings.Contains(stdout, "Status") || !strings.Contains(stdout, "Open") {
 		t.Fatalf("CSV output = %q", stdout)
 	}
+}
+
+func streamingExportFixture(t *testing.T, name string, fixtureItems []byte) string {
+	t.Helper()
+	rows, err := csv.NewReader(bytes.NewReader(readExportFixture(t, name))).ReadAll()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var items []map[string]any
+	if err := json.Unmarshal(fixtureItems, &items); err != nil {
+		t.Fatal(err)
+	}
+	header := strings.Split("Status,archived,board,commentCount,createdAt,createdBy,deleted,deletedAt,fields,fileCount,flag,group,id,minus,notes,nothing,parent,ranking,space,subitems,subscribedTeams,subscribedUsers,tabbed,title,unicode", ",")
+	header = append(header, rows[0][slices.Index(rows[0], "Boolean"):]...)
+	var out bytes.Buffer
+	writer := csv.NewWriter(&out)
+	if err := writer.Write(header); err != nil {
+		t.Fatal(err)
+	}
+	for i, fixture := range rows[1:] {
+		row := make([]string, len(header))
+		for j, column := range header {
+			if index := slices.Index(rows[0], column); index >= 0 {
+				row[j] = fixture[index]
+			} else if column == "fields" {
+				data, err := json.Marshal(items[i]["fields"])
+				if err != nil {
+					t.Fatal(err)
+				}
+				row[j] = string(data)
+			}
+		}
+		if err := writer.Write(row); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writer.Flush()
+	if err := writer.Error(); err != nil {
+		t.Fatal(err)
+	}
+	return out.String()
 }
 
 func readExportFixture(t *testing.T, name string) []byte {
@@ -417,6 +459,7 @@ func TestRawCreatePassesIdempotencyKeyAndInlineBody(t *testing.T) {
 			t.Fatalf("decode body: %v", err)
 		}
 		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusCreated)
 		_, _ = w.Write([]byte(`{"id":1}`))
 	}))
 	defer server.Close()
@@ -546,6 +589,7 @@ func TestRawBodyReadsJSONFile(t *testing.T) {
 			t.Fatalf("decode body: %v", err)
 		}
 		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusCreated)
 		_, _ = w.Write([]byte(`{"id":1}`))
 	}))
 	defer server.Close()
@@ -576,6 +620,7 @@ func TestRawBodyReadsStdin(t *testing.T) {
 			t.Fatalf("decode body: %v", err)
 		}
 		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusCreated)
 		_, _ = w.Write([]byte(`{"id":1}`))
 	}))
 	defer server.Close()
@@ -666,8 +711,8 @@ func TestItemsBulkUpdateRedactsEmbeddedErrorDetails(t *testing.T) {
 		"items-bulk-update",
 		"--file", payload,
 	)
-	if err != nil {
-		t.Fatalf("items-bulk-update returned error: %v", err)
+	if _, ok := err.(*PartialBatchError); !ok {
+		t.Fatalf("want partial batch error, got %v", err)
 	}
 	if strings.Contains(out, key) || strings.Contains(out, "SECRET_ABC123") {
 		t.Fatalf("bulk update output leaked key: %s", out)
@@ -918,4 +963,22 @@ func pagedWorkspaceServer(t *testing.T) *httptest.Server {
 			t.Fatalf("unexpected path: %s", r.URL.Path)
 		}
 	}))
+}
+
+func TestZeroTimeoutUsesDocumentedDefault(t *testing.T) {
+	t.Setenv("PLAKY115_API_KEY", "fixture")
+	root, err := NewRootCommand()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := root.ParseFlags([]string{"--timeout", "0s"}); err != nil {
+		t.Fatal(err)
+	}
+	client, err := buildClient(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if client.Timeout() != 30*time.Second {
+		t.Fatalf("timeout = %v", client.Timeout())
+	}
 }

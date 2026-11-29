@@ -25,6 +25,8 @@ Key paths:
 - `scripts/lib/codegen-common.mjs` — normalized operation facts shared by the
   CLI and MCP generators.
 - `openapi/plaky115-operation-metadata.json` — generated operation semantics.
+- `verification/tla/` & `.agents/skills/verify-plaky-safety/SKILL.md` — TLA+
+  safety models (`MutationReceipts`, `InstallerReplacement`) and TLC verifier.
 
 ## Choose the smallest gate
 
@@ -43,6 +45,9 @@ npm --prefix mcp-server run lint && npm --prefix mcp-server test
 
 # Generated/contract surfaces
 npm run generate:all && npm run generated:drift && npm run codegen:test
+
+# Formal safety models
+npm run verify:formal && npm run verify:formal:test
 
 # Release candidate
 npm run audit:all && npm run govulncheck && npm run verify
@@ -67,7 +72,7 @@ change it, regenerate, and review the complete drift.
 
 ## Current behavior worth preserving
 
-- The accepted contract contains exactly 32 operations.
+- The accepted contract contains exactly 35 operations (18 GETs and 17 writes).
 - SDK generated API material is schema-types-only; resources are hand-written.
 - Only `GET` requests retry. Writes are single-attempt even with an explicit
   idempotency key, and the SDK never generates one.
@@ -77,13 +82,15 @@ change it, regenerate, and review the complete drift.
   `iterate` and `listAll` remain useful.
 - Item-file listing stays a bare array in SDK/CLI and a documented `data`
   envelope at the MCP boundary.
+- MCP v2 separates read and mutation workflow tools and exposes bundled
+  read-only `plaky://docs/*` resources.
 - MCP defaults are `--mode curated --scope read`; invalid flags fail closed.
 - MCP uploads take `fileBase64`/filename/media type, with a 25 MiB default and
   25 MiB hard limit. They reject path traversal/separators and never accept
   arbitrary filesystem paths.
 - `searchItemsDetailed` exposes scan/truncation metadata; deprecated
   `searchItems` remains the array-returning compatibility wrapper.
-- SDK and Go CSV exports are deterministic and spreadsheet-safe by default.
+- SDK and Go CSV exports are deterministic and spreadsheet-safe for headers and string cells by default.
 - `CommentShape` intentionally includes both `content` and `text`.
 - Dynamic user/item filters are threaded across SDK, CLI raw, and MCP raw and
   are guarded by cross-surface parity tests.
@@ -109,7 +116,7 @@ change it, regenerate, and review the complete drift.
 sacrificial mutation authorization, `PLAKY115_SMOKE_ALLOW_ARCHIVE=1`, all four
 surfaces passing, and zero discovered/leftover/tracked artifacts. Credentials
 belong only in secure environment injection, never command text or files.
-GET-only acceptance requires all 17 reads on both surfaces; only the paired
+GET-only acceptance requires all 18 reads on both surfaces; only the paired
 item-file prerequisite skips are valid. Direct live adapters use the shared
 bounded/exact JSON reader, and cleanup pagination must remain capped.
 

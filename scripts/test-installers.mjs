@@ -1,11 +1,13 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { chmod, mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdtemp, mkdir, readFile, readdir, rm, symlink, truncate, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { createHash } from "node:crypto";
 
-const root = new URL("..", import.meta.url).pathname;
+const root = fileURLToPath(new URL("..", import.meta.url));
 const installer = join(root, "cli/scripts/install.sh");
 const installerLimits = JSON.parse(await readFile(join(root, "scripts/installer-limits.json"), "utf8"));
 
@@ -15,6 +17,7 @@ test("Unix installer verifies the exact checksum before atomically replacing the
     const result = runInstaller(fixture);
     assert.equal(result.status, 0, result.stderr);
     assert.equal(await readFile(join(fixture.install, "plaky115"), "utf8"), "new binary\n");
+    assert.deepEqual(await readdir(fixture.install), ["plaky115"]);
   } finally { await rm(fixture.root, { recursive: true, force: true }); }
 });
 
@@ -39,16 +42,142 @@ test("Unix installer rejects missing binaries, duplicate checksums, and archive 
   }
 });
 
-test("Unix installer preserves a recovery backup when restore is deliberately unavailable", async () => {
+test("Unix installer preserves the active binary and verified backup on replacement failure", async () => {
   const fixture = await createFixture();
   try {
-    const result = runInstaller(fixture, { PLAKY115_INSTALL_TEST_FAIL_REPLACE: "1", PLAKY115_INSTALL_TEST_FAIL_RESTORE: "1" });
+    const result = runInstaller(fixture, { PLAKY115_INSTALL_TEST_FAIL_REPLACE: "1" });
     assert.notEqual(result.status, 0);
     assert.match(result.stderr, /recovery backup preserved/);
-    const backups = execFileSync("find", [fixture.install, "-maxdepth", "1", "-name", ".plaky115.backup.*", "-print"], { encoding: "utf8" }).trim().split("\n").filter(Boolean);
+    const backups = (await readdir(fixture.install)).filter(name => name.startsWith(".plaky115.backup.")).map(name => join(fixture.install, name));
+    assert.equal(await readFile(join(fixture.install, "plaky115"), "utf8"), "old binary\n");
     assert.equal(backups.length, 1);
     assert.equal(await readFile(backups[0], "utf8"), "old binary\n");
   } finally { await rm(fixture.root, { recursive: true, force: true }); }
+});
+
+test("Unix replacement stays executable across interruption on either side of the rename", async () => {
+  for (const when of ["before", "after"]) {
+    const fixture = await createFixture();
+    try {
+      const shims = join(fixture.root, "shims");
+      await mkdir(shims);
+      const oldBackup = ".plaky115.backup.unrelated";
+      await writeFile(join(fixture.install, oldBackup), "unrelated");
+      await writeFile(join(shims, "mv"), `#!/bin/bash
+set -eu
+[[ "$1" == -f && "$2" == "$PLAKY115_INSTALL_DIR"/.plaky115.stage.* && "$3" == "$PLAKY115_INSTALL_DIR/plaky115" ]]
+[[ -x "$2" && -x "$3" && "$(cat "$2")" == "new binary" && "$(cat "$3")" == "old binary" ]]
+if [[ "$INTERRUPT_AT" == after ]]; then /bin/mv "$@"; fi
+kill -TERM "$PPID"
+`, { mode: 0o755 });
+      const result = runInstaller(fixture, { PATH: shims + ":" + process.env.PATH, INTERRUPT_AT: when });
+      assert.equal(result.status, 143, result.stderr);
+      assert.equal(await readFile(join(fixture.install, "plaky115"), "utf8"), when === "before" ? "old binary\n" : "new binary\n");
+      const files = await readdir(fixture.install);
+      assert(!files.some(name => name.startsWith(".plaky115.stage.")));
+      assert.equal(await readFile(join(fixture.install, oldBackup), "utf8"), "unrelated");
+      const backups = files.filter(name => name.startsWith(".plaky115.backup.") && name !== oldBackup);
+      assert.equal(backups.length, 1);
+      assert.equal(await readFile(join(fixture.install, backups[0]), "utf8"), "old binary\n");
+    } finally { await rm(fixture.root, { recursive: true, force: true }); }
+  }
+});
+
+test("Unix wget fallback stops a size-unknown metadata stream at the byte limit", async () => {
+  const fixture = await createFixture();
+  try {
+    const bin = join(fixture.root, "path-with-only-wget");
+    await mkdir(bin);
+    for (const tool of ["uname", "head", "mktemp", "rm", "wc", "tr"]) {
+      const path = execFileSync("/bin/sh", ["-c", `command -v ${tool}`], { encoding: "utf8" }).trim();
+      await symlink(path, join(bin, tool));
+    }
+    const finished = join(fixture.root, "finished");
+    await writeFile(join(bin, "wget"), `#!/bin/bash
+set -eu
+[[ " $* " == *" --output-document=- "* ]]
+/usr/bin/head -c 8388608 /dev/zero
+echo done > "$FINISHED"
+`, { mode: 0o755 });
+    const result = runInstaller(fixture, { PATH: bin, PLAKY115_VERSION: "latest", FINISHED: finished });
+    assert.notEqual(result.status, 0);
+    assert.match(result.stderr, /exceeds the size limit/);
+    await assert.rejects(readFile(finished), { code: "ENOENT" });
+    assert.equal(await readFile(join(fixture.install, "plaky115"), "utf8"), "old binary\n");
+  } finally { await rm(fixture.root, { recursive: true, force: true }); }
+});
+
+test("Unix installer rejects a compressed oversized member before extraction", async () => {
+  const fixture = await createFixture({ mode: "oversized-entry" });
+  try {
+    const result = runInstaller(fixture);
+    assert.notEqual(result.status, 0);
+    assert.match(result.stderr, /oversized/);
+    assert.deepEqual(await readdir(fixture.install), ["plaky115"]);
+    assert.equal(await readFile(join(fixture.install, "plaky115"), "utf8"), "old binary\n");
+  } finally { await rm(fixture.root, { recursive: true, force: true }); }
+});
+
+test("PowerShell replacement preserves a recoverable executable and reports only existing backups", async t => {
+  const probe = spawnSync("pwsh", ["-NoProfile", "-Command", "exit 0"]);
+  if (probe.error?.code === "ENOENT") return t.skip("pwsh unavailable");
+  assert.equal(probe.status, 0);
+  const dir = await mkdtemp(join(tmpdir(), "plaky115-ps-installer-test-"));
+  try {
+    const version = "v0.2.1";
+    const release = join(dir, version);
+    const install = join(dir, "install");
+    const target = join(install, "plaky115.exe");
+    await mkdir(release);
+    await mkdir(install);
+    const name = "plaky115_Windows_x86_64.zip";
+    const archive = join(release, name);
+    execFileSync("python3", ["-c", "import sys, zipfile; z=zipfile.ZipFile(sys.argv[1],'w'); z.writestr('plaky115.exe', b'new'); z.close()", archive]);
+    const digest = createHash("sha256").update(await readFile(archive)).digest("hex");
+    await writeFile(join(release, "checksums.txt"), digest + "  " + name + "\n");
+    const run = (extra = {}, setup = "") => spawnSync("pwsh", ["-NoProfile", "-Command", [
+      setup,
+      "try { & $env:INSTALLER_SCRIPT } catch { [Console]::Error.WriteLine($_.Exception.Message); exit 1 }",
+    ].join("\n")], {
+      encoding: "utf8",
+      env: { ...process.env, INSTALLER_SCRIPT: join(root, "cli/scripts/install.ps1"), PROCESSOR_ARCHITECTURE: "AMD64", PLAKY115_INSTALL_TESTING: "1", PLAKY115_VERSION: version,
+        PLAKY115_INSTALL_DIR: install, PLAKY115_INSTALL_TEST_BASE_URL: pathToFileURL(dir).href, ...extra },
+    });
+    const fail = { PLAKY115_INSTALL_TEST_FAIL_REPLACE: "1" };
+    const fresh = run(fail);
+    assert.notEqual(fresh.status, 0);
+    assert.doesNotMatch(fresh.stderr, /backup preserved/);
+    assert.deepEqual(await readdir(install), []);
+    await writeFile(target, "old");
+    const rollback = run(fail);
+    assert.notEqual(rollback.status, 0);
+    assert.match(rollback.stderr, /simulated atomic replacement failure/);
+    assert.doesNotMatch(rollback.stderr, /backup preserved/);
+    assert.deepEqual(await readdir(install), ["plaky115.exe"]);
+    assert.equal(await readFile(target, "utf8"), "old");
+    const corrupt = run({}, String.raw`
+      function Get-FileHash([string] $Algorithm, [string] $LiteralPath) {
+        if ([IO.Path]::GetFileName($LiteralPath) -like ".plaky115.backup.*") { [IO.File]::WriteAllText($LiteralPath, "damaged") }
+        Microsoft.PowerShell.Utility\Get-FileHash -Algorithm $Algorithm -LiteralPath $LiteralPath
+      }`);
+    assert.notEqual(corrupt.status, 0);
+    assert.match(corrupt.stderr, /could not create a verified backup/);
+    assert.doesNotMatch(corrupt.stderr, /backup preserved/);
+    assert.deepEqual(await readdir(install), ["plaky115.exe"]);
+    assert.equal(await readFile(target, "utf8"), "old");
+    const interrupted = run({ ...fail, PLAKY115_INSTALL_TEST_FAIL_RESTORE: "1" });
+    assert.notEqual(interrupted.status, 0);
+    assert.match(interrupted.stderr, /recovery backup preserved/);
+    const backups = (await readdir(install)).filter(name => name.startsWith(".plaky115.backup."));
+    assert.equal(backups.length, 1);
+    assert.equal(interrupted.stderr.trim(), `replacement failed; recovery backup preserved at ${join(install, backups[0])}`);
+    assert.equal(await readFile(join(install, backups[0]), "utf8"), "old");
+    assert.equal(await readFile(target, "utf8"), "old");
+    const success = run();
+    assert.equal(success.status, 0, success.stderr);
+    assert.equal(await readFile(target, "utf8"), "new");
+    assert.deepEqual((await readdir(install)).sort(), [backups[0], "plaky115.exe"].sort());
+  } finally { await rm(dir, { recursive: true, force: true }); }
 });
 
 test("both installers fail closed on checksum, archive path, and test-URL boundaries", async () => {
@@ -71,7 +200,28 @@ test("both installers fail closed on checksum, archive path, and test-URL bounda
   assert.match(powershell, /PLAKY115_INSTALL_TESTING/);
   assert.match(powershell, /PLAKY115_INSTALL_TEST_FAIL_REPLACE/);
   assert.match(powershell, /PLAKY115_INSTALL_TEST_FAIL_RESTORE/);
-  assert.match(powershell, /Move-Item -LiteralPath \$backup -Destination \$target/);
+  assert.match(powershell, /^#Requires -Version 7\.2$/m);
+  assert.ok(powershell.includes("$PSVersionTable.PSVersion -lt [version]'7.2'"));
+  assert.doesNotMatch(powershell, /::Replace\s*\(/i);
+  const replacement = [
+    '$originalHash = (Get-FileHash -Algorithm SHA256 -LiteralPath $target).Hash',
+    '[System.IO.File]::Copy($target, $backup)',
+    'if ((Get-FileHash -Algorithm SHA256 -LiteralPath $backup).Hash -ne $originalHash) { throw',
+    '[System.IO.File]::Move($staged, $target, $true)',
+    'if ([System.IO.File]::Exists($backup) -and (Get-FileHash -Algorithm SHA256 -LiteralPath $backup).Hash -eq $originalHash)',
+    'throw "replacement failed; recovery backup preserved at $backup"',
+    '[System.IO.File]::Delete($backup)',
+  ];
+  let previous = -1;
+  for (const step of replacement) {
+    const position = powershell.indexOf(step);
+    assert.ok(position > previous, `Missing or out-of-order PowerShell replacement step: ${step}`);
+    previous = position;
+  }
+  assert.doesNotMatch(powershell, /::(?:Delete|Move)\(\$target\b/i);
+  assert.match(powershell, /SendAsync\(.*ResponseHeadersRead, \$deadline.Token\)/);
+  assert.match(powershell, /ReadAsync\(\$buffer, 0, \$count, \$Token\)/);
+  assert.doesNotMatch(powershell, /(?:Move|Remove)-Item -LiteralPath \$target/);
   assert.doesNotMatch(powershell, /Invoke-(?:WebRequest|RestMethod)/);
   for (const failure of ["checksum mismatch was not rejected", "archive traversal was not rejected", "replacement failure did not restore existing binary"]) {
     assert.match(ci, new RegExp(failure));
@@ -116,7 +266,7 @@ async function createFixture({ checksum, mode } = {}) {
   const payload = join(rootDir, "payload");
   const install = join(rootDir, "install with spaces");
   await Promise.all([mkdir(release, { recursive: true }), mkdir(payload), mkdir(install)]);
-  await writeFile(join(install, "plaky115"), "old binary\n");
+  await writeFile(join(install, "plaky115"), "old binary\n", { mode: 0o755 });
   const archive = join(release, archiveName());
   if (mode === "traversal") {
     execFileSync("python3", ["-c", [
@@ -136,6 +286,7 @@ async function createFixture({ checksum, mode } = {}) {
   } else {
     await writeFile(join(payload, "plaky115"), "new binary\n");
     await chmod(join(payload, "plaky115"), 0o755);
+    if (mode === "oversized-entry") await truncate(join(payload, "plaky115"), installerLimits.entryBytes + 1);
     execFileSync("tar", ["-czf", archive, "plaky115"], { cwd: payload });
   }
   const actual = execFileSync("shasum", ["-a", "256", archive], { encoding: "utf8" }).split(/\s+/)[0];
@@ -145,7 +296,7 @@ async function createFixture({ checksum, mode } = {}) {
 }
 
 function runInstaller(fixture, extraEnv = {}) {
-  return spawnSync("bash", [installer], { encoding: "utf8", env: {
+  return spawnSync("/bin/bash", [installer], { encoding: "utf8", env: {
     ...process.env, PLAKY115_VERSION: "v0.2.1", PLAKY115_INSTALL_DIR: fixture.install,
     PLAKY115_INSTALL_TESTING: "1", PLAKY115_INSTALL_TEST_BASE_URL: `file://${fixture.releaseRoot}`, ...extraEnv,
   } });

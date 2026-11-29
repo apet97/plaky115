@@ -31,37 +31,6 @@ const BOUND_KEYS = [
   "maxItems",
   "multipleOf",
 ];
-const SCHEMA_KEYS = new Set([
-  "$ref",
-  "additionalProperties",
-  "allOf",
-  "anyOf",
-  "const",
-  "default",
-  "deprecated",
-  "discriminator",
-  "enum",
-  "exclusiveMaximum",
-  "exclusiveMinimum",
-  "format",
-  "items",
-  "maxItems",
-  "maxLength",
-  "maximum",
-  "minItems",
-  "minLength",
-  "minimum",
-  "multipleOf",
-  "nullable",
-  "oneOf",
-  "pattern",
-  "properties",
-  "readOnly",
-  "required",
-  "type",
-  "uniqueItems",
-  "writeOnly",
-]);
 const SEVERITY_ORDER = ["breaking", "review-required", "transport", "additive"];
 
 export function diffOpenApiContracts(before, after) {
@@ -71,8 +40,14 @@ export function diffOpenApiContracts(before, after) {
     return { classification: "none", changes: [] };
   }
 
-  const beforeSemantic = stripDocumentation(normalizeSemanticArrays(beforeCanonical));
-  const afterSemantic = stripDocumentation(normalizeSemanticArrays(afterCanonical));
+  const oldNormalized = normalizeSemanticArrays(beforeCanonical);
+  const newNormalized = normalizeSemanticArrays(afterCanonical);
+  if (arraysEqual(oldNormalized, newNormalized)) {
+    return { classification: "none", changes: [] };
+  }
+
+  const beforeSemantic = stripDocumentation(oldNormalized);
+  const afterSemantic = stripDocumentation(newNormalized);
   if (JSON.stringify(beforeSemantic) === JSON.stringify(afterSemantic)) {
     return { classification: "documentation", changes: [] };
   }
@@ -80,14 +55,14 @@ export function diffOpenApiContracts(before, after) {
   const changes = [];
   const knownPointers = new Set();
   const rootSchemaPointers = new Set([
-    ...payloadRootPointers(beforeCanonical),
-    ...payloadRootPointers(afterCanonical),
+    ...payloadRootPointers(oldNormalized),
+    ...payloadRootPointers(newNormalized),
   ]);
 
-  compareOperations(beforeCanonical, afterCanonical, changes, knownPointers);
-  compareDocumentField(beforeCanonical, afterCanonical, "security", "security", "breaking", changes, knownPointers);
-  compareDocumentField(beforeCanonical, afterCanonical, "servers", "servers", "review-required", changes, knownPointers);
-  compareSchemaSets(beforeCanonical, afterCanonical, rootSchemaPointers, changes, knownPointers);
+  compareOperations(oldNormalized, newNormalized, changes, knownPointers);
+  compareDocumentField(oldNormalized, newNormalized, "security", "security", "breaking", changes, knownPointers);
+  compareDocumentField(oldNormalized, newNormalized, "servers", "servers", "review-required", changes, knownPointers);
+  compareSchemaSets(oldNormalized, newNormalized, rootSchemaPointers, changes, knownPointers);
   compareUnknownSemanticChanges(beforeSemantic, afterSemantic, changes, knownPointers);
 
   const uniqueChanges = deduplicateChanges(changes);
@@ -282,7 +257,6 @@ function compareParameterSchema(oldParameter, newParameter, changes, knownPointe
   const oldSchema = oldParameter.value.schema;
   const newSchema = newParameter.value.schema;
   const pointer = `${newParameter.pointer}/schema`;
-  markSchemaFields(knownPointers, oldParameter.pointer, newParameter.pointer);
   const from = schemaConstraintSummary(oldSchema);
   const to = schemaConstraintSummary(newSchema);
   if (JSON.stringify(from) === JSON.stringify(to)) return;
@@ -467,7 +441,6 @@ function compareResponses(oldOperation, newOperation, changes, knownPointers) {
 function comparePayloadRoot(oldSchema, newSchema, pointer, kind, operationId, changes, knownPointers, status) {
   const from = rootSchemaSummary(oldSchema);
   const to = rootSchemaSummary(newSchema);
-  markSchemaFields(knownPointers, pointer.slice(0, pointer.lastIndexOf("/schema")), pointer.slice(0, pointer.lastIndexOf("/schema")));
   if (JSON.stringify(from) === JSON.stringify(to)) return;
   addChange(changes, {
     kind,
@@ -517,8 +490,40 @@ function compareSchemaSets(before, after, rootSchemaPointers, changes, knownPoin
   }
 }
 
+function unionMemberEntries(members) {
+  if (!Array.isArray(members)) return [];
+  return members.map((schema, index) => {
+    const value = normalizeSemanticArrays(stripDocumentation(schema));
+    return { index, value, identity: schema?.$ref ?? JSON.stringify(value) };
+  });
+}
+
+function compareUnion(oldSchema, newSchema, keyword, pointer, changes) {
+  const remaining = unionMemberEntries(oldSchema[keyword]);
+  const current = unionMemberEntries(newSchema[keyword]);
+  for (const member of current) {
+    const index = remaining.findIndex((entry) => entry.identity === member.identity && arraysEqual(entry.value, member.value));
+    if (index >= 0) {
+      remaining.splice(index, 1);
+      continue;
+    }
+    const priorIndex = remaining.findIndex((entry) => entry.identity === member.identity);
+    const prior = priorIndex < 0 ? undefined : remaining.splice(priorIndex, 1)[0];
+    addChange(changes, {
+      kind: prior ? "union-member-changed" : "union-member-added", severity: "review-required",
+      pointer: `${pointer}/${keyword}/${member.index}`, from: prior?.value, to: member.value,
+    });
+  }
+  for (const member of remaining) {
+    addChange(changes, { kind: "union-member-removed", severity: "breaking",
+      pointer: `${pointer}/${keyword}/${member.index}`, from: member.value });
+  }
+}
+
 function compareSchemaNode(oldSchema, newSchema, pointer, root, changes, knownPointers) {
-  markSchemaFields(knownPointers, pointer, pointer);
+  for (const key of ["type", "format", "$ref", "nullable", "required", "enum", "oneOf", "anyOf", "discriminator", ...BOUND_KEYS]) {
+    mark(knownPointers, `${pointer}/${key}`);
+  }
   if (!root) {
     const fromType = typeSummary(oldSchema);
     const toType = typeSummary(newSchema);
@@ -526,6 +531,8 @@ function compareSchemaNode(oldSchema, newSchema, pointer, root, changes, knownPo
       addChange(changes, { kind: "property-type", severity: "breaking", pointer, from: fromType, to: toType });
     }
   }
+
+  for (const keyword of ["oneOf", "anyOf"]) compareUnion(oldSchema, newSchema, keyword, pointer, changes);
 
   const oldNullable = nullableValue(oldSchema);
   const newNullable = nullableValue(newSchema);
@@ -572,7 +579,7 @@ function compareSchemaNode(oldSchema, newSchema, pointer, root, changes, knownPo
   if (JSON.stringify(oldEnum) !== JSON.stringify(newEnum)) {
     const oldSet = new Set((oldEnum ?? []).map(JSON.stringify));
     const newSet = new Set((newEnum ?? []).map(JSON.stringify));
-    const widened = [...oldSet].every((entry) => newSet.has(entry));
+    const widened = newEnum === null || oldEnum !== null && [...oldSet].every((entry) => newSet.has(entry));
     addChange(changes, {
       kind: widened ? "enum-widened" : "enum-narrowed",
       severity: widened ? "additive" : "breaking",
@@ -698,8 +705,21 @@ function parameterEntries(operation) {
 
 function collectSchemas(document) {
   const result = new Map();
+  function add(schema, pointer) {
+    if (!isObject(schema) || result.has(pointer)) return;
+    result.set(pointer, schema);
+    for (const [key, child] of Object.entries(schema.properties ?? {})) {
+      add(child, `${pointer}/properties/${escapePointer(key)}`);
+    }
+    for (const key of ["items", "additionalProperties"]) add(schema[key], `${pointer}/${key}`);
+    if (Array.isArray(schema.allOf)) {
+      schema.allOf.forEach((child, index) => add(child, `${pointer}/allOf/${index}`));
+    }
+  }
   walk(document, "#", (value, pointer) => {
-    if (isSchema(value)) result.set(pointer, value);
+    if (/^#\/components\/schemas\/[^/]+$/.test(pointer) || /\/(?:parameters|headers|content)\/[^/]+\/schema$/.test(pointer)) {
+      add(value, pointer);
+    }
   });
   return result;
 }
@@ -740,7 +760,7 @@ function primaryResponseKind(responses) {
 function normalizeSemanticArrays(value, key = "") {
   if (Array.isArray(value)) {
     const entries = value.map((entry) => normalizeSemanticArrays(entry, key));
-    if (["enum", "required", "security", "servers", "tags"].includes(key)) return entries.sort(compareJson);
+    if (["enum", "required", "security", "servers", "tags", "oneOf", "anyOf"].includes(key)) return entries.sort(compareJson);
     if (key === "parameters") return entries.sort((left, right) => `${left.in ?? ""}:${left.name ?? ""}`.localeCompare(`${right.in ?? ""}:${right.name ?? ""}`));
     return entries;
   }
@@ -752,26 +772,19 @@ function normalizeSemanticValue(value, key) {
   return normalizeSemanticArrays(value, key);
 }
 
-function stripDocumentation(value) {
-  if (Array.isArray(value)) return value.map(stripDocumentation);
+function stripDocumentation(value, parent = "") {
+  if (Array.isArray(value)) return value.map((entry) => stripDocumentation(entry));
   if (!isObject(value)) return value;
   return Object.fromEntries(
     Object.entries(value)
-      .filter(([key]) => !DOCUMENTATION_KEYS.has(key))
-      .map(([key, child]) => [key, stripDocumentation(child)]),
+      .filter(([key]) => ["properties", "schemas"].includes(parent) || !DOCUMENTATION_KEYS.has(key))
+      .map(([key, child]) => [key, stripDocumentation(child, key)]),
   );
 }
 
 function markParameterKnown(knownPointers, oldParameter, newParameter) {
   markSubtree(knownPointers, oldParameter.pointer);
   markSubtree(knownPointers, newParameter.pointer);
-}
-
-function markSchemaFields(knownPointers, oldPointer, newPointer) {
-  for (const field of SCHEMA_KEYS) {
-    mark(knownPointers, `${oldPointer}/${escapePointer(field)}`);
-    mark(knownPointers, `${newPointer}/${escapePointer(field)}`);
-  }
 }
 
 function mark(knownPointers, pointer) {
@@ -884,14 +897,18 @@ function schemaConstraintSeverity(from, to) {
 }
 
 function boundsSeverity(from, to) {
+  let severity = "additive";
   for (const key of BOUND_KEYS) {
-    if (from?.[key] === undefined || to?.[key] === undefined) return "review-required";
-    if (from[key] === to[key]) continue;
-    if (["minimum", "minLength", "minItems"].includes(key)) return to[key] > from[key] ? "breaking" : "additive";
-    if (["maximum", "maxLength", "maxItems"].includes(key)) return to[key] < from[key] ? "breaking" : "additive";
-    return "review-required";
+    if (from[key] === to[key] || to[key] === undefined) continue;
+    if (from[key] === undefined) return "breaking";
+    if (key === "multipleOf" || typeof to[key] !== "number" || typeof from[key] !== "number") {
+      severity = "review-required";
+      continue;
+    }
+    const lower = ["minimum", "exclusiveMinimum", "minLength", "minItems"].includes(key);
+    if (lower ? to[key] > from[key] : to[key] < from[key]) return "breaking";
   }
-  return "review-required";
+  return severity;
 }
 
 function boundedValue(value) {
@@ -944,10 +961,6 @@ function walk(value, pointer, visit, key = "") {
       walk(value[childKey], `${pointer}/${escapePointer(childKey)}`, visit, childKey);
     }
   }
-}
-
-function isSchema(value) {
-  return isObject(value) && Object.keys(value).some((key) => SCHEMA_KEYS.has(key));
 }
 
 function isObject(value) {

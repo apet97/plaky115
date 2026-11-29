@@ -2,6 +2,7 @@ package plakydx
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -10,6 +11,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/apet97/plaky115-cli/internal/plakysdk"
@@ -84,12 +86,15 @@ func optionalIntFlag(cmd *cobra.Command, name string, bounds ...int) (int, error
 	return value, nil
 }
 
-func optionalInt64Flag(cmd *cobra.Command, name string) (int64, error) {
+func optionalInt64Flag(cmd *cobra.Command, name string) (*int64, error) {
+	if !cmd.Flags().Changed(name) {
+		return nil, nil
+	}
 	value, err := cmd.Flags().GetInt64(name)
 	if err == nil && value < 0 {
-		return 0, fmt.Errorf("--%s must be non-negative", name)
+		return nil, fmt.Errorf("--%s must be non-negative", name)
 	}
-	return value, err
+	return &value, err
 }
 
 func optionalFloat64Flag(cmd *cobra.Command, name string) (*float64, error) {
@@ -122,8 +127,6 @@ func jsonBodyFlag(cmd *cobra.Command, required bool, requiredProperties ...strin
 	return ParseJSONBody(cmd, raw, required, requiredProperties...)
 }
 
-// ParseBody resolves a raw --body value into JSON: "@-" reads stdin, "@file"
-// reads a file, and anything else is parsed as inline JSON.
 func ParseBody(cmd *cobra.Command, raw string) (any, error) {
 	var (
 		body   []byte
@@ -131,7 +134,7 @@ func ParseBody(cmd *cobra.Command, raw string) (any, error) {
 	)
 	if raw == "@-" {
 		var err error
-		body, err = readBoundedJSON(cmd.InOrStdin(), MaxJSONBytes, "read --body @-")
+		body, err = ReadBoundedStdin(cmd, MaxJSONBytes, "read --body @-")
 		if err != nil {
 			return nil, err
 		}
@@ -142,7 +145,7 @@ func ParseBody(cmd *cobra.Command, raw string) (any, error) {
 			return nil, fmt.Errorf("read --body file: %w", err)
 		}
 		defer handle.Close()
-		body, err = readBoundedJSON(handle, MaxJSONBytes, "read --body file")
+		body, err = readBounded(handle, MaxJSONBytes, "read --body file")
 		if err != nil {
 			return nil, err
 		}
@@ -170,7 +173,93 @@ func ParseJSONBody(cmd *cobra.Command, raw string, required bool, requiredProper
 	return value, nil
 }
 
-func readBoundedJSON(input io.Reader, max int, source string) ([]byte, error) {
+func ReadBoundedStdin(cmd *cobra.Command, limit int, source string) ([]byte, error) {
+	input := cmd.InOrStdin()
+	ctx := cmd.Context()
+	if ctx == nil || ctx.Done() == nil {
+		return readBounded(input, limit, source)
+	}
+	var interrupt func() error
+	var clearDeadline func()
+	var closeOnCancel func(error) error
+	switch reader := input.(type) {
+	case interface{ SetReadDeadline(time.Time) error }:
+		interrupt = func() error { return reader.SetReadDeadline(time.Now()) }
+		clearDeadline = func() { _ = reader.SetReadDeadline(time.Time{}) }
+	case interface{ CloseWithError(error) error }:
+		closeOnCancel = reader.CloseWithError
+		interrupt = func() error { return reader.CloseWithError(ctx.Err()) }
+	}
+	if err := ctx.Err(); err != nil {
+		if closeOnCancel != nil {
+			_ = closeOnCancel(err)
+		}
+		return nil, err
+	}
+	type readResult struct {
+		data []byte
+		err  error
+	}
+	done := make(chan readResult, 1)
+	go func() {
+		data, err := readBoundedContext(ctx, input, limit, source)
+		done <- readResult{data, err}
+	}()
+	select {
+	case res := <-done:
+		if canceled := ctx.Err(); canceled != nil {
+			if closeOnCancel != nil {
+				_ = closeOnCancel(canceled)
+			}
+			return nil, canceled
+		}
+		return res.data, res.err
+	case <-ctx.Done():
+		if interrupt != nil && interrupt() == nil {
+			<-done
+			if clearDeadline != nil {
+				clearDeadline()
+			}
+		}
+		return nil, ctx.Err()
+	}
+}
+
+func readBoundedContext(ctx context.Context, input io.Reader, max int, source string) ([]byte, error) {
+	var buf bytes.Buffer
+	chunk := make([]byte, 4096)
+	for {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		remaining := max + 1 - buf.Len()
+		if remaining <= 0 {
+			return nil, fmt.Errorf("%s exceeds the %d-byte limit", source, max)
+		}
+		target := chunk
+		if remaining < len(target) {
+			target = target[:remaining]
+		}
+		n, err := input.Read(target)
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return nil, ctxErr
+		}
+		if n > 0 {
+			buf.Write(target[:n])
+			if buf.Len() > max {
+				return nil, fmt.Errorf("%s exceeds the %d-byte limit", source, max)
+			}
+		}
+		if err == io.EOF {
+			return buf.Bytes(), nil
+		}
+		if err != nil {
+			return nil, fmt.Errorf("%s: %w", source, err)
+		}
+	}
+}
+
+func readBounded(input io.Reader, max int, source string) ([]byte, error) {
 	body, err := io.ReadAll(io.LimitReader(input, int64(max)+1))
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", source, err)
@@ -277,6 +366,10 @@ func strictJSONError(source, pointer string, detail any) error {
 }
 
 func openUploadFlag(cmd *cobra.Command) (*openedUpload, error) {
+	return OpenUpload(cmd)
+}
+
+func OpenUpload(cmd *cobra.Command) (*openedUpload, error) {
 	source, err := requiredStringFlag(cmd, "file")
 	if err != nil {
 		return nil, err
@@ -311,16 +404,6 @@ func openUploadFlag(cmd *cobra.Command) (*openedUpload, error) {
 		return &openedUpload{Reader: bytes.NewReader(data), FileName: fileName, ContentType: contentType}, nil
 	}
 
-	info, err := os.Stat(source)
-	if err != nil {
-		return nil, fmt.Errorf("open --file: %w", err)
-	}
-	if info.Size() > MaxUploadBytes {
-		return nil, fmt.Errorf("upload exceeds the %d-byte limit", MaxUploadBytes)
-	}
-	if !info.Mode().IsRegular() {
-		return nil, fmt.Errorf("--file must name a regular file")
-	}
 	if fileName == "" {
 		fileName = filepath.Base(source)
 	}
@@ -332,16 +415,27 @@ func openUploadFlag(cmd *cobra.Command) (*openedUpload, error) {
 	if err != nil {
 		return nil, fmt.Errorf("open --file: %w", err)
 	}
+	info, err := file.Stat()
+	if err != nil {
+		file.Close()
+		return nil, fmt.Errorf("stat --file: %w", err)
+	}
+	if !info.Mode().IsRegular() {
+		file.Close()
+		return nil, fmt.Errorf("--file must name a regular file")
+	}
+	if info.Size() > MaxUploadBytes {
+		file.Close()
+		return nil, fmt.Errorf("upload exceeds the %d-byte limit", MaxUploadBytes)
+	}
 	return &openedUpload{
-		Reader:      file,
+		Reader:      &uploadReader{file: file, remaining: MaxUploadBytes},
 		FileName:    fileName,
 		ContentType: contentType,
 		close:       file.Close,
 	}, nil
 }
 
-// ValidateUploadMetadata applies the same local filename/media-type policy to
-// raw and curated CLI uploads before a request body is constructed.
 func ValidateUploadMetadata(fileName, contentType string) (string, error) {
 	if fileName == "" {
 		return "", fmt.Errorf("upload filename must be non-empty")
@@ -384,4 +478,21 @@ func emitVoid(cmd *cobra.Command) error {
 	}
 	_, err = fmt.Fprintln(cmd.OutOrStdout(), "ok")
 	return err
+}
+
+type uploadReader struct {
+	file      *os.File
+	remaining int64
+}
+
+func (r *uploadReader) Close() error { return r.file.Close() }
+
+func (r *uploadReader) Read(p []byte) (int, error) {
+	n, err := r.file.Read(p[:min(int64(len(p)), r.remaining+1)])
+	if int64(n) > r.remaining {
+		n = int(r.remaining)
+		err = fmt.Errorf("upload exceeds the %d-byte limit", MaxUploadBytes)
+	}
+	r.remaining -= int64(n)
+	return n, err
 }

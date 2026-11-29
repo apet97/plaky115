@@ -1,5 +1,4 @@
 // AUTO-GENERATED. Source: openapi/plaky115-operation-metadata.json
-// Regenerate: npm run generate:cli
 package plakysdk
 
 import (
@@ -9,13 +8,16 @@ import (
 	"strings"
 )
 
-var _ = context.Background
-var _ = fmt.Sprintf
-var _ = url.Values{}
-var _ = strings.NewReader
-
-// GetWidget executes the getWidget operation: GET /v1/widgets/{widgetId}
 func (c *Client) GetWidget(ctx context.Context, opts GetWidgetOptions) (any, error) {
+	switch opts.WidgetId {
+	case "", ".", "..":
+		return nil, fmt.Errorf("invalid widgetId path segment")
+	}
+	switch opts.Status {
+	case "OPEN", "DONE", "":
+	default:
+		return nil, fmt.Errorf("invalid status")
+	}
 	path := strings.ReplaceAll("/v1/widgets/{widgetId}", "{widgetId}", url.PathEscape(opts.WidgetId))
 	query := url.Values{}
 	if opts.Status != "" {
@@ -24,13 +26,13 @@ func (c *Client) GetWidget(ctx context.Context, opts GetWidgetOptions) (any, err
 	if opts.Limit != 0 {
 		query.Set("limit", fmt.Sprintf("%d", opts.Limit))
 	}
-	if opts.Cursor != 0 {
-		query.Set("cursor", fmt.Sprintf("%d", opts.Cursor))
+	if opts.Cursor != nil {
+		query.Set("cursor", fmt.Sprintf("%d", *opts.Cursor))
 	}
 	for _, value := range opts.Labels {
 		query.Add("labels", value)
 	}
-	req := Request{Method: "GET", Path: path}
+	req := Request{Method: "GET", Path: path, ExpectedStatuses: []int{200}}
 	req.Query = query
 	var out any
 	if err := c.Do(ctx, req, &out); err != nil {
@@ -46,18 +48,14 @@ type GetWidgetOptions struct {
 	WidgetId string
 	Status   string
 	Limit    int
-	Cursor   int64
+	Cursor   *int64
 	Labels   []string
 }
 
-// CreateWidget executes the createWidget operation: POST /v1/widgets
 func (c *Client) CreateWidget(ctx context.Context, opts CreateWidgetOptions) (any, error) {
 	path := "/v1/widgets"
-	req := Request{Method: "POST", Path: path}
+	req := Request{Method: "POST", Path: path, ExpectedStatuses: []int{201}}
 	jsonBody := opts.JSONBody
-	if jsonBody == nil {
-		jsonBody = opts.Body
-	}
 	if err := ValidateJSONBody(jsonBody, true); err != nil {
 		return nil, err
 	}
@@ -74,17 +72,17 @@ func (c *Client) CreateWidget(ctx context.Context, opts CreateWidgetOptions) (an
 }
 
 type CreateWidgetOptions struct {
-	JSONBody any
-	// Body is retained for compatibility with curated CLI workflows.
-	// Deprecated: use JSONBody.
-	Body           any
+	JSONBody       any
 	IdempotencyKey string
 }
 
-// ArchiveWidget executes the archiveWidget operation: PUT /v1/widgets/{widgetId}/archive
 func (c *Client) ArchiveWidget(ctx context.Context, opts ArchiveWidgetOptions) error {
+	switch opts.WidgetId {
+	case "", ".", "..":
+		return fmt.Errorf("invalid widgetId path segment")
+	}
 	path := strings.ReplaceAll("/v1/widgets/{widgetId}/archive", "{widgetId}", url.PathEscape(opts.WidgetId))
-	req := Request{Method: "PUT", Path: path}
+	req := Request{Method: "PUT", Path: path, ExpectedStatuses: []int{200}}
 	return c.Do(ctx, req, nil)
 }
 
@@ -92,10 +90,13 @@ type ArchiveWidgetOptions struct {
 	WidgetId string
 }
 
-// UploadWidgetFile executes the uploadWidgetFile operation: POST /v1/widgets/{widgetId}/files
 func (c *Client) UploadWidgetFile(ctx context.Context, opts UploadWidgetFileOptions) (any, error) {
+	switch opts.WidgetId {
+	case "", ".", "..":
+		return nil, fmt.Errorf("invalid widgetId path segment")
+	}
 	path := strings.ReplaceAll("/v1/widgets/{widgetId}/files", "{widgetId}", url.PathEscape(opts.WidgetId))
-	req := Request{Method: "POST", Path: path}
+	req := Request{Method: "POST", Path: path, ExpectedStatuses: []int{201}}
 	req.Multipart = opts.Multipart
 	req.Idempotency = opts.IdempotencyKey
 	var out any
@@ -114,10 +115,13 @@ type UploadWidgetFileOptions struct {
 	IdempotencyKey string
 }
 
-// DeleteWidget executes the deleteWidget operation: DELETE /v1/widgets/{widgetId}
 func (c *Client) DeleteWidget(ctx context.Context, opts DeleteWidgetOptions) error {
+	switch opts.WidgetId {
+	case "", ".", "..":
+		return fmt.Errorf("invalid widgetId path segment")
+	}
 	path := strings.ReplaceAll("/v1/widgets/{widgetId}", "{widgetId}", url.PathEscape(opts.WidgetId))
-	req := Request{Method: "DELETE", Path: path}
+	req := Request{Method: "DELETE", Path: path, ExpectedStatuses: []int{204}}
 	return c.Do(ctx, req, nil)
 }
 

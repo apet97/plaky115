@@ -2,14 +2,16 @@ package cli
 
 import (
 	"bytes"
+	"context"
+	"errors"
+	"io"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
-// F15: the global --json flag turns a command failure into a JSON envelope on
-// stderr. Exercised through the real Run() entrypoint (main() is a thin wrapper),
-// not just PrintError directly. A raw write without --body fails offline after
-// flags (including --json) are parsed, so no network or live key is needed.
 func TestRunJSONErrorEnvelopeOnStderr(t *testing.T) {
 	var stdout, stderr bytes.Buffer
 	code := Run([]string{"--json", "--api-key", "ci-stub", "raw", "create-item", "--space-id", "1", "--board-id", "2"}, &stdout, &stderr)
@@ -21,7 +23,6 @@ func TestRunJSONErrorEnvelopeOnStderr(t *testing.T) {
 	}
 }
 
-// Default (no --json) error stays plain text, with no JSON envelope.
 func TestRunTextErrorOnStderr(t *testing.T) {
 	var stdout, stderr bytes.Buffer
 	code := Run([]string{"--api-key", "ci-stub", "raw", "create-item", "--space-id", "1", "--board-id", "2"}, &stdout, &stderr)
@@ -30,5 +31,59 @@ func TestRunTextErrorOnStderr(t *testing.T) {
 	}
 	if strings.Contains(stderr.String(), `"error"`) {
 		t.Fatalf("expected plain text error (no JSON envelope), got: %q", stderr.String())
+	}
+}
+
+func TestRunPartialBatchReportsInvalidEntries(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "batch.json")
+	if err := os.WriteFile(path, []byte(`[{"spaceId":1,"boardId":1,"itemId":2,"body":{}},{"spaceId":1,"boardId":1,"itemId":"01","body":{}}]`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	var out, stderr bytes.Buffer
+	code := Run([]string{"items-bulk-update", "--file", path}, &out, &stderr)
+	if code == 0 || !strings.Contains(out.String(), "\"unattempted\"") || !strings.Contains(out.String(), "\"failed\"") {
+		t.Fatalf("exit %d, report %s, stderr %s", code, &out, &stderr)
+	}
+}
+
+func TestCanceledStdinConsumers(t *testing.T) {
+	for _, args := range [][]string{
+		{"doctor", "--api-key-stdin"},
+		{"raw", "create-item", "--space-id", "1", "--board-id", "2", "--body", "@-"},
+	} {
+		t.Run(args[len(args)-1], func(t *testing.T) {
+			cmd, err := NewRootCommand()
+			if err != nil {
+				t.Fatal(err)
+			}
+			reader, writer := io.Pipe()
+			defer reader.Close()
+			defer writer.Close()
+			cmd.SetIn(reader)
+			cmd.SetArgs(args)
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			result := make(chan error, 1)
+			go func() { result <- cmd.ExecuteContext(ctx) }()
+			started := make(chan error, 1)
+			go func() { _, err := writer.Write([]byte("x")); started <- err }()
+			select {
+			case err := <-started:
+				if err != nil {
+					t.Fatal(err)
+				}
+			case <-time.After(time.Second):
+				t.Fatal("command did not start reading stdin")
+			}
+			cancel()
+			select {
+			case err := <-result:
+				if !errors.Is(err, context.Canceled) {
+					t.Fatalf("err = %v", err)
+				}
+			case <-time.After(time.Second):
+				t.Fatal("command did not return while stdin was still open")
+			}
+		})
 	}
 }

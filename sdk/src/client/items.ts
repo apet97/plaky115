@@ -1,24 +1,24 @@
-import type { PlakyClient } from "./client.js";
+import { PlakyResponseContractError } from "../runtime/errors.js";
+import { requestObject, type PlakyClient } from "./client.js";
 import { idPathSegment, pathSegment } from "./path.js";
 import { assertPagedResult, paginate, type PaginatedIterator } from "../runtime/pagination.js";
 import { resolveExplicitIdempotencyKey } from "../runtime/idempotency.js";
 import type { ResourceRequestOverrides } from "../runtime/types.js";
 import type { SpaceId, BoardId, ItemId, FieldKey } from "../runtime/ids.js";
-import type { StrictPagedResult, ItemShape } from "./shapes.js";
+import type { StrictPagedResult, ItemShape, ExactId, ItemSubscriptionShape } from "./shapes.js";
 import type { components } from "../generated/types.js";
-import { normalizeItemCreatePlan, normalizeItemUpdateFieldsPlan } from "../workflows/mutation-plans.js";
+import { normalizeItemCreatePlan, normalizeItemUpdateFieldsPlan, normalizeMoveToGroupPlan, normalizeOverrideSubscriptionsPlan } from "../workflows/mutation-plans.js";
 
-/** Request body for creating an item, derived from the generated `ItemCreateRequest`. */
-export type ItemCreateBody = components["schemas"]["ItemCreateRequest"];
+export type ItemCreateBody = Omit<components["schemas"]["ItemCreateRequest"],
+  "parentId" | "groupId" | "subscribedUserIds" | "subscribedTeamIds"> & {
+  readonly parentId?: ExactId;
+  readonly groupId?: ExactId;
+  readonly subscribedUserIds?: readonly ExactId[];
+  readonly subscribedTeamIds?: readonly ExactId[];
+};
 
-/** Request body for updating a single field, derived from the generated `FieldValueChangeRequest`. */
 export type ItemFieldValueBody = components["schemas"]["FieldValueChangeRequest"];
 
-// The Plaky API accepts exactly these seven expand values for item operations.
-// `subitems`/`subscribedUsers`/`subscribedTeams` are item *response* fields, not
-// expand flags — passing them returns HTTP 400 UNKNOWN_EXPAND_FIELD (live-confirmed).
-// `subscriptions` expands both subscribedUsers and subscribedTeams; subitem
-// objects are reachable via `items.listSubitems`. Mirrors the generated enum.
 export type ItemExpand =
   | "space"
   | "board"
@@ -32,7 +32,7 @@ export type SubitemsBehaviour = "INCLUDE" | "EXCLUDE" | "EMBED";
 export type ItemListParams = {
   spaceId: SpaceId | string | number;
   boardId: BoardId | string | number;
-  boardViewId?: number | undefined;
+  boardViewId?: ExactId | undefined;
   parentId?: ItemId | string | number | undefined;
   subitemsBehaviour?: SubitemsBehaviour | undefined;
   expand?: readonly ItemExpand[] | undefined;
@@ -93,6 +93,12 @@ export type ItemDeleteParams = {
   idempotencyKey?: string;
 };
 
+export type ItemSubscriptionsParams = Pick<ItemGetParams, "spaceId" | "boardId" | "itemId">;
+export type ItemMoveToGroupParams = Omit<ItemUpdateFieldsParams, "body"> & { body: { itemGroupId: ExactId } };
+export type ItemOverrideSubscriptionsParams = Omit<ItemUpdateFieldsParams, "body"> & {
+  body: { userIds?: readonly ExactId[]; teamIds?: readonly ExactId[] };
+};
+
 export type DryRunPlan = {
   dryRun: true;
   operation: string;
@@ -102,63 +108,46 @@ export type DryRunPlan = {
   requiresLiveResolution?: boolean;
 };
 
-/** Items resource. Access via `client.items`. */
 export class ItemsResource {
   constructor(private readonly client: PlakyClient) {}
 
-  /**
-   * List a page of items on a board.
-   *
-   * @param params - `spaceId`/`boardId` plus optional `expand`, `parentId`,
-   *   `subitemsBehaviour`, `boardViewId`, `page`, and `pageSize`.
-   * @param options - Per-request overrides.
-   * @returns A page of items with `data` and `hasMore`.
-   * @throws {import("../runtime/errors.js").PlakyApiError} On API errors.
-   */
   async list(params: ItemListParams, options?: ResourceRequestOverrides): Promise<StrictPagedResult<ItemShape>> {
-    const { spaceId, boardId, ...query } = params;
+    const { spaceId, boardId, parentId, boardViewId, ...filters } = params;
+    const query = {
+      ...filters,
+      parentId: parentId === undefined ? undefined : idPathSegment(parentId),
+      boardViewId: boardViewId === undefined ? undefined : idPathSegment(boardViewId),
+    };
     const response = await this.client.request<unknown>(
       {
         method: "GET",
         path: `/v1/public/spaces/${idPathSegment(spaceId)}/boards/${idPathSegment(boardId)}/items`,
         query,
+        queryArrayFormat: { expand: "comma" },
         operationId: "listItems",
+        expectedStatuses: [200],
       },
       options,
     );
     return assertPagedResult<ItemShape>(response, "listItems");
   }
 
-  /**
-   * Fetch one item by id, optionally expanding relationships. Without `expand`,
-   * relationship fields such as `createdBy` are numeric ids; with `expand` they
-   * become full objects. See `docs/api-behavior.md`.
-   *
-   * @param params - `spaceId`, `boardId`, `itemId`, and optional `expand`.
-   * @param options - Per-request overrides.
-   * @returns The item.
-   * @throws {import("../runtime/errors.js").PlakyNotFoundError} If the item does not exist.
-   */
   get(params: ItemGetParams, options?: ResourceRequestOverrides): Promise<ItemShape> {
     const { spaceId, boardId, itemId, ...query } = params;
-    return this.client.request<ItemShape>(
+    return requestObject<ItemShape>(
+      this.client,
       {
         method: "GET",
         path: `/v1/public/spaces/${idPathSegment(spaceId)}/boards/${idPathSegment(boardId)}/items/${idPathSegment(itemId)}`,
         query,
+        queryArrayFormat: { expand: "comma" },
         operationId: "getItem",
+        expectedStatuses: [200],
       },
       options,
     );
   }
 
-  /**
-   * List a page of subitems for an item.
-   *
-   * @param params - `spaceId`, `boardId`, `itemId`, optional `expand`/`page`/`pageSize`.
-   * @param options - Per-request overrides.
-   * @returns A page of subitems with `data` and `hasMore`.
-   */
   listSubitems(
     params: ItemListSubitemsParams,
     options?: ResourceRequestOverrides,
@@ -169,125 +158,139 @@ export class ItemsResource {
         method: "GET",
         path: `/v1/public/spaces/${idPathSegment(spaceId)}/boards/${idPathSegment(boardId)}/items/${idPathSegment(itemId)}/sub-items`,
         query,
+        queryArrayFormat: { expand: "comma" },
         operationId: "listSubitems",
+        expectedStatuses: [200],
       },
       options,
     ).then((response) => assertPagedResult<ItemShape>(response, "listSubitems"));
   }
 
-  /**
-   * Create an item on a board. An idempotency header is sent only when supplied
-   * explicitly. Returns the created item (HTTP 201).
-   *
-   * @param params - `spaceId`, `boardId`, `body` ({@link ItemCreateBody}),
-   *   optional `idempotencyKey`, and `dryRun`.
-   * @param options - Per-request overrides.
-   * @returns The created {@link ItemShape}, or a {@link DryRunPlan} when `dryRun` is true.
-   * @throws {import("../runtime/errors.js").PlakyValidationError} On invalid body.
-   * @example
-   * ```ts
-   * await client.items.create({
-   *   spaceId: 123,
-   *   boardId: 456,
-   *   body: { title: "Ship API wrapper", fields: fieldValues({ Status: statusField("Done") }) },
-   * });
-   * ```
-   */
+  create(params: ItemCreateParams & { dryRun: true }, options?: ResourceRequestOverrides): Promise<DryRunPlan>;
+  create(params: ItemCreateParams & { dryRun?: false }, options?: ResourceRequestOverrides): Promise<ItemShape>;
+  create(params: ItemCreateParams, options?: ResourceRequestOverrides): Promise<ItemShape | DryRunPlan>;
   async create(params: ItemCreateParams, options?: ResourceRequestOverrides): Promise<ItemShape | DryRunPlan> {
     const normalized = normalizeItemCreatePlan(params);
     if (params.dryRun === true) {
       return planMutation(normalized);
     }
     const idempotencyKey = resolveExplicitIdempotencyKey(params, options);
-    return this.client.request<ItemShape>(
+    return requestObject<ItemShape>(
+      this.client,
       {
         method: "POST",
         path: `/v1/public/spaces/${idPathSegment(params.spaceId)}/boards/${idPathSegment(params.boardId)}/items`,
         body: normalized.body,
         operationId: "createItem",
+        requireCreatedId: true,
+        expectedStatuses: [201],
       },
       { ...options, idempotencyKey },
     );
   }
 
-  /**
-   * Delete an item. Destructive. Sends no implicit idempotency key.
-   *
-   * @param params - `spaceId`, `boardId`, `itemId`, optional `idempotencyKey`.
-   * @param options - Per-request overrides.
-   * @returns Nothing; resolves once the API confirms deletion.
-   * @throws {import("../runtime/errors.js").PlakyNotFoundError} If the item does not exist.
-   */
+  moveToGroup(params: ItemMoveToGroupParams & { dryRun: true }, options?: ResourceRequestOverrides): Promise<DryRunPlan>;
+  moveToGroup(params: ItemMoveToGroupParams & { dryRun?: false }, options?: ResourceRequestOverrides): Promise<ItemShape>;
+  moveToGroup(params: ItemMoveToGroupParams, options?: ResourceRequestOverrides): Promise<ItemShape | DryRunPlan>;
+  async moveToGroup(params: ItemMoveToGroupParams, options?: ResourceRequestOverrides): Promise<ItemShape | DryRunPlan> {
+    const plan = normalizeMoveToGroupPlan(params);
+    if (params.dryRun === true) return planMutation(plan);
+    return requestObject<ItemShape>(this.client, {
+      method: "PATCH",
+      path: `${itemPath(params)}/group`,
+      operationId: "moveItemToGroup",
+      expectedStatuses: [200],
+      body: plan.body,
+    }, { ...options, idempotencyKey: resolveExplicitIdempotencyKey(params, options) });
+  }
+
+  async getSubscriptions(params: ItemSubscriptionsParams, options?: ResourceRequestOverrides): Promise<ItemSubscriptionShape> {
+    const result = await requestObject<ItemSubscriptionShape>(this.client, {
+      method: "GET",
+      path: `${itemPath(params)}/subscriptions`,
+      operationId: "getSubscriptions",
+      expectedStatuses: [200],
+    }, options);
+    for (const key of ["users", "teams"] as const) {
+      if (!(key in result)) continue;
+      const entries = result[key];
+      if (!Array.isArray(entries)) throw new PlakyResponseContractError("getSubscriptions", `/${key}`);
+      for (const [index, entry] of entries.entries()) {
+        if (entry === null || typeof entry !== "object" || Array.isArray(entry)) {
+          throw new PlakyResponseContractError("getSubscriptions", `/${key}/${index}`);
+        }
+      }
+    }
+    return result;
+  }
+
+  overrideSubscriptions(params: ItemOverrideSubscriptionsParams & { dryRun: true }, options?: ResourceRequestOverrides): Promise<DryRunPlan>;
+  overrideSubscriptions(params: ItemOverrideSubscriptionsParams & { dryRun?: false }, options?: ResourceRequestOverrides): Promise<void>;
+  overrideSubscriptions(params: ItemOverrideSubscriptionsParams, options?: ResourceRequestOverrides): Promise<void | DryRunPlan>;
+  async overrideSubscriptions(params: ItemOverrideSubscriptionsParams, options?: ResourceRequestOverrides): Promise<void | DryRunPlan> {
+    const plan = normalizeOverrideSubscriptionsPlan(params);
+    if (params.dryRun === true) return planMutation(plan);
+    await this.client.request<void>({
+      method: "PUT",
+      path: `${itemPath(params)}/subscriptions`,
+      operationId: "overrideSubscriptions",
+      expectedStatuses: [200],
+      body: plan.body,
+      responseType: "void",
+    }, { ...options, idempotencyKey: resolveExplicitIdempotencyKey(params, options) });
+  }
+
   async delete(params: ItemDeleteParams, options?: ResourceRequestOverrides): Promise<void> {
     const idempotencyKey = resolveExplicitIdempotencyKey(params, options);
     await this.client.request<void>(
       {
         method: "DELETE",
-        path: `/v1/public/spaces/${idPathSegment(params.spaceId)}/boards/${idPathSegment(params.boardId)}/items/${idPathSegment(params.itemId)}`,
+        path: itemPath(params),
         operationId: "deleteItem",
+        expectedStatuses: [200],
         responseType: "void",
       },
       { ...options, idempotencyKey },
     );
   }
 
-  /**
-   * Update a single field on an item by field key (for example `string-2`).
-   * Sends a `FieldValueChangeRequest` (`{ value }`) and returns the full item.
-   *
-   * @param params - `spaceId`, `boardId`, `itemId`, `itemFieldKey`, and `body`
-   *   ({@link ItemFieldValueBody}: `{ value }`, where `value` stays field-type-specific).
-   * @param options - Per-request overrides.
-   * @returns The updated {@link ItemShape}.
-   */
   async updateField(params: ItemUpdateFieldParams, options?: ResourceRequestOverrides): Promise<ItemShape> {
     const idempotencyKey = resolveExplicitIdempotencyKey(params, options);
-    return this.client.request<ItemShape>(
+    return requestObject<ItemShape>(
+      this.client,
       {
         method: "PATCH",
-        path: `/v1/public/spaces/${idPathSegment(params.spaceId)}/boards/${idPathSegment(params.boardId)}/items/${idPathSegment(params.itemId)}/fields/${pathSegment(params.itemFieldKey)}`,
+        path: `${itemPath(params)}/fields/${pathSegment(params.itemFieldKey)}`,
         body: params.body,
         operationId: "updateItemField",
+        expectedStatuses: [200],
       },
       { ...options, idempotencyKey },
     );
   }
 
-  /**
-   * Update multiple fields on an item in one call. The body is a map of field
-   * key (or title) to value; the value envelope is field-type-specific, so it is
-   * intentionally typed open as `Record<string, unknown>`.
-   *
-   * @param params - `spaceId`, `boardId`, `itemId`, `body`, optional
-   *   `idempotencyKey` and `dryRun`.
-   * @param options - Per-request overrides.
-   * @returns The updated {@link ItemShape}, or a {@link DryRunPlan} when `dryRun` is true.
-   */
+  updateFields(params: ItemUpdateFieldsParams & { dryRun: true }, options?: ResourceRequestOverrides): Promise<DryRunPlan>;
+  updateFields(params: ItemUpdateFieldsParams & { dryRun?: false }, options?: ResourceRequestOverrides): Promise<ItemShape>;
+  updateFields(params: ItemUpdateFieldsParams, options?: ResourceRequestOverrides): Promise<ItemShape | DryRunPlan>;
   async updateFields(params: ItemUpdateFieldsParams, options?: ResourceRequestOverrides): Promise<ItemShape | DryRunPlan> {
     const normalized = normalizeItemUpdateFieldsPlan(params);
     if (params.dryRun === true) {
       return planMutation(normalized);
     }
     const idempotencyKey = resolveExplicitIdempotencyKey(params, options);
-    return this.client.request<ItemShape>(
+    return requestObject<ItemShape>(
+      this.client,
       {
         method: "PATCH",
-        path: `/v1/public/spaces/${idPathSegment(params.spaceId)}/boards/${idPathSegment(params.boardId)}/items/${idPathSegment(params.itemId)}/fields`,
+        path: `${itemPath(params)}/fields`,
         body: normalized.body,
         operationId: "updateItemFields",
+        expectedStatuses: [200],
       },
       { ...options, idempotencyKey },
     );
   }
 
-  /**
-   * Lazily iterate items across pages. `limit` is a client-side cap on items
-   * yielded (the API has no server-side `limit`/`offset`). See `docs/api-behavior.md`.
-   *
-   * @param params - List filters plus `pageSize` and optional client-side `limit`.
-   * @param options - Per-request overrides applied to every page request.
-   * @returns An async iterator with `firstPage()` and `toArray()` helpers.
-   */
   iterate(params: ItemIteratorParams, options?: ResourceRequestOverrides): PaginatedIterator<ItemShape> {
     const { limit, pageSize, ...query } = params;
     return paginate<ItemShape>(
@@ -299,13 +302,6 @@ export class ItemsResource {
     );
   }
 
-  /**
-   * Collect all matching items into an array, walking every page.
-   *
-   * @param params - List filters plus `pageSize` and optional client-side `limit`.
-   * @param options - Per-request overrides applied to every page request.
-   * @returns Every matching item.
-   */
   async listAll(params: ItemIteratorParams, options?: ResourceRequestOverrides): Promise<ItemShape[]> {
     const out: ItemShape[] = [];
     for await (const i of this.iterate(params, options)) out.push(i);
@@ -320,15 +316,19 @@ function planMutation(normalized: {
   writeCount: number;
   requiresLiveResolution: boolean;
 }): DryRunPlan {
-  return {
-    dryRun: true,
+  return Object.freeze({
+    dryRun: true as const,
     operation: normalized.operationId,
-    payload: {
+    payload: Object.freeze({
       ...normalized.targetIds,
       body: normalized.body,
-    },
+    }),
     targetIds: normalized.targetIds,
     writeCount: normalized.writeCount,
     requiresLiveResolution: normalized.requiresLiveResolution,
-  };
+  });
+}
+
+function itemPath(params: ItemSubscriptionsParams): string {
+  return `/v1/public/spaces/${idPathSegment(params.spaceId)}/boards/${idPathSegment(params.boardId)}/items/${idPathSegment(params.itemId)}`;
 }

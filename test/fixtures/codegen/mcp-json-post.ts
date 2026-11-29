@@ -1,13 +1,13 @@
 // AUTO-GENERATED. Source: openapi/plaky115-operation-metadata.json operationId=createWidget
-import { z } from "zod/v3";
+import { z } from "zod";
 import { request } from "plaky115/runtime/http.js";
 import type { McpToolDefinition } from "../../runtime/types.js";
 
-const args = z.object({
-  body: z.record(z.unknown()).describe("JSON request body for createWidget fixture."),
-}).strict();
-const output = z.object({}).passthrough();
-const rawOutput = z.object({}).passthrough();
+const args = z.strictObject({
+  body: z.looseObject({ text: z.string().min(1) }).describe("JSON request body for createWidget fixture."),
+});
+const rawOutput = z.looseObject({});
+const output = rawOutput.extend({ receipts: z.array(z.unknown()) });
 
 export const createWidgetTool: McpToolDefinition = {
   name: "plaky_create_widget",
@@ -32,6 +32,7 @@ export const createWidgetTool: McpToolDefinition = {
         const result = await request<Record<string, unknown>>({
           method: "POST",
           path: "/v1/widgets",
+          expectedStatuses: [201],
           body: parsed.body,
           operationId: "createWidget",
         }, ctx.requestOptions);
@@ -39,6 +40,6 @@ export const createWidgetTool: McpToolDefinition = {
         return result;
       },
     });
-    return ctx.respond(result, { compactKind: "raw" });
+    return ctx.respond(result, { compactKind: "raw", includeReceipts: true });
   },
 };

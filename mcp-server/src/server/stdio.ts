@@ -1,4 +1,4 @@
-import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
+import { serveStdio, StdioServerTransport } from "@modelcontextprotocol/server/stdio";
 import { parseArgs } from "node:util";
 import { buildServer } from "./index.js";
 import { parseMode, UsageError } from "./modes.js";
@@ -41,19 +41,21 @@ async function main(): Promise<void> {
     process.exit(1);
   }
 
-  const { server } = buildServer({
+  const options = {
     apiKey,
     mode,
     scopes,
     ...(serverURL === undefined ? {} : { serverURL }),
-  });
-
-  await server.connect(new StdioServerTransport());
+  };
+  const { server } = buildServer(options);
+  serveStdio(() => server, { transport: new StdioServerTransport(), legacy: "reject" });
 }
 
 function helpText(): string {
   return [
     "plaky115-mcp — Unofficial Plaky MCP server",
+    "",
+    "MCP protocol revision 2026-07-28 (stdio).",
     "",
     "Usage: mcp [--mode curated|generated|all] [--scope read|write|destructive ...]",
     "           [--server-url https://api.plaky.com]",

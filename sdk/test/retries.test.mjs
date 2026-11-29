@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { withRetries, PlakyRateLimitError, PlakyServerError } from "../esm/index.js";
+import { PlakyClient, withRetries, PlakyRateLimitError, PlakyServerError } from "../esm/index.js";
 
 test("withRetries rejects invalid retry settings", async () => {
   for (const opts of [
@@ -35,8 +35,6 @@ function rateLimitError(retryAfterMs) {
   });
 }
 
-// Capture the delay handed to setTimeout while firing the callback immediately,
-// so timing assertions don't actually wait.
 async function withCapturedDelays(fn) {
   const realSetTimeout = globalThis.setTimeout;
   const delays = [];
@@ -101,4 +99,48 @@ test("withRetries rethrows a non-retryable error without waiting", async () => {
     }, { kind: "read", maxRetries: 3 }),
     (err) => err.message === "not retryable",
   );
+});
+
+test("withRetries never replays a create even with read intent and a permissive predicate", async () => {
+  for (const failure of ["status", "connection"]) {
+    const methods = [];
+    const c = new PlakyClient({ apiKey: "fixture", fetch: async (_url, init) => {
+      methods.push(init.method);
+      if (methods.length > 1) return Response.json({ id: 2 }, { status: 201 });
+      if (failure === "connection") throw new TypeError("connection lost");
+      return Response.json({}, { status: 503 });
+    } });
+    await assert.rejects(withRetries(() => c.items.create({ spaceId: 1, boardId: 2, body: {} }),
+      { kind: "read", maxRetries: 1, isRetryable: () => true }));
+    assert.deepEqual(methods, ["POST"]);
+  }
+});
+
+test("a callback with an unknown method requires explicit read intent to retry", async () => {
+  for (const kind of [undefined, "read"]) {
+    let calls = 0;
+    const result = withRetries(async () => {
+      if (++calls === 1) throw new Error("unknown method");
+      return calls;
+    }, { ...(kind && { kind }), maxRetries: 1, baseDelayMs: 0, isRetryable: () => true });
+    if (kind) assert.equal(await result, 2);
+    else { await assert.rejects(result, /unknown method/); assert.equal(calls, 1); }
+  }
+});
+
+test("concurrent requests throwing one interceptor error retain their own retry decisions", async () => {
+  const error = new Error("shared response interceptor");
+  const c = new PlakyClient({ apiKey: "fixture", maxRetries: 0, fetch: async () => Response.json({}, { status: 503 }),
+    interceptors: { response() { throw error; } } });
+  const [write, read] = await Promise.all([
+    c.items.create({ spaceId: 1, boardId: 2, body: {} }).catch(err => err),
+    c.users.me().catch(err => err),
+  ]);
+  let writes = 0;
+  let reads = 0;
+  const options = { kind: "read", maxRetries: 1, baseDelayMs: 0, isRetryable: () => true };
+  await assert.rejects(withRetries(async () => { writes++; throw write; }, options));
+  await assert.rejects(withRetries(async () => { reads++; throw read; }, options));
+  assert.equal(writes, 1);
+  assert.equal(reads, 2);
 });

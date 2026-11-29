@@ -1,10 +1,10 @@
-import { z } from "zod/v3";
+import { z } from "zod";
 import { int64Id } from "../../runtime/ids.js";
-import { workflowDefinition, workflowRegistry, type WorkflowId as RegistryWorkflowId } from "./workflow-registry.js";
+import { workflowRegistry, type WorkflowId as RegistryWorkflowId } from "./workflow-registry.js";
 
-function nonEmptyWorkflowIds(ids: readonly RegistryWorkflowId[]): [RegistryWorkflowId, ...RegistryWorkflowId[]] {
+function nonEmptyWorkflowIds<T extends RegistryWorkflowId>(ids: T[]): [T, ...T[]] {
   if (ids.length === 0) throw new Error("curated workflow registry must not be empty");
-  return ids as [RegistryWorkflowId, ...RegistryWorkflowId[]];
+  return ids as [T, ...T[]];
 }
 
 export const READ_WORKFLOW_IDS = nonEmptyWorkflowIds(workflowRegistry.filter((workflow) => !workflow.mutation).map((workflow) => workflow.id));
@@ -17,75 +17,78 @@ export type ReadWorkflowId = ReadWorkflowDefinition["id"];
 export type MutationWorkflowId = MutationWorkflowDefinition["id"];
 export type WorkflowId = RegistryWorkflowId;
 
-function workflowLiteral<const T extends RegistryWorkflowId>(id: T) {
-  return z.literal(id).describe(workflowDefinition(id).description);
-}
-
-const titleRef = z.string().min(1).refine((value) => !/^\d+$/.test(value), "numeric identifiers must be canonical signed int64 values");
-const selectorObject = z.object({
+const titleRef = z.string().min(1).regex(/^(?!\d+$)/, "numeric identifiers must be canonical signed int64 values");
+const selectorObject = z.strictObject({
   id: int64Id.optional(),
   title: z.string().min(1).optional(),
   name: z.string().min(1).optional(),
   email: z.string().min(1).optional(),
-}).strict().superRefine((value, ctx) => {
+}).superRefine((value, ctx) => {
   if (value.id === undefined && value.title === undefined && value.name === undefined && value.email === undefined) {
-    ctx.addIssue({ code: z.ZodIssueCode.custom, message: "selector must include id, title, name, or email" });
+    ctx.addIssue({ code: "custom", message: "selector must include id, title, name, or email" });
   }
   const labels = [value.title === undefined ? undefined : "title", value.name === undefined ? undefined : "name", value.email === undefined ? undefined : "email"];
   const present = labels.filter((label): label is string => label !== undefined);
-  if (present.length > 1) ctx.addIssue({ code: z.ZodIssueCode.custom, message: `selector fields conflict: ${present.join(", ")}` });
+  if (present.length > 1) ctx.addIssue({ code: "custom", message: `selector fields conflict: ${present.join(", ")}` });
 });
 const entityRefSchema = z.union([int64Id, titleRef, selectorObject]).describe("Exact numeric ID, text reference, or field-specific selector.");
 
 export type EntityName = "space" | "board" | "item" | "itemGroup" | "itemFile";
 
 function entityInput<T extends z.ZodRawShape>(required: readonly EntityName[], shape: T) {
-  const refs: z.ZodRawShape = {};
+  const refs: Record<string, z.ZodType> = {};
   for (const name of required) {
     const label = name === "itemGroup" ? "Item Group" : name === "itemFile" ? "Item file" : name[0]!.toUpperCase() + name.slice(1);
     refs[name] = entityRefSchema.describe(`${label} ID or title (compatibility spelling).`).optional();
     refs[`${name}Id`] = entityRefSchema.describe(`${label} ID or title.`).optional();
   }
-  return z.object({
+  return z.strictObject({
     ...refs,
     ...shape,
-  }).strict().superRefine((value, ctx) => {
+  }).superRefine((value, ctx) => {
+    const selectors = value as Record<string, unknown>;
     for (const name of required) {
-      if (value[name] === undefined && value[`${name}Id`] === undefined) {
-        ctx.addIssue({ code: z.ZodIssueCode.custom, message: `missing required input "${name}Id" (or "${name}")` });
+      if (selectors[name] === undefined && selectors[`${name}Id`] === undefined) {
+        ctx.addIssue({ code: "custom", message: `missing required input "${name}Id" (or "${name}")` });
       }
-      if (value[name] !== undefined && value[`${name}Id`] !== undefined && value[name] !== value[`${name}Id`]) {
-        ctx.addIssue({ code: z.ZodIssueCode.custom, message: `conflicting inputs "${name}" and "${name}Id"` });
+      if (selectors[name] !== undefined && selectors[`${name}Id`] !== undefined && selectors[name] !== selectors[`${name}Id`]) {
+        ctx.addIssue({ code: "custom", message: `conflicting inputs "${name}" and "${name}Id"` });
       }
     }
+  }).meta({
+    allOf: required.map(name => ({ anyOf: [{ required: [name] }, { required: [`${name}Id`] }] })),
   });
 }
 
-const workspaceMapInputSchema = z.object({}).strict();
-const cursorSchema = z.object({
+const workspaceMapInputSchema = z.strictObject({});
+const cursorSchema = z.strictObject({
   page: z.number().int().positive(),
   index: z.number().int().nonnegative(),
-}).strict().describe("Exact page and zero-based item index at which to continue.");
+}).describe("Exact page and zero-based item index at which to continue.");
 const itemSearchInputSchema = entityInput(["space", "board"], {
   query: z.string().describe("Item search query; empty matches every scanned item."),
-  limit: z.number().int().positive().describe("Maximum items to scan.").optional(),
+  limit: z.number().int().positive().max(1000).describe("Maximum items to scan.").optional(),
   cursor: cursorSchema.optional(),
 });
-const itemCreateBodySchema = z.object({
+const subscriberIds = z.array(int64Id);
+const subscriberSet = subscriberIds.transform(ids => [...new Set(ids)]);
+const itemCreateBodySchema = z.strictObject({
   title: z.string().describe("Item title.").optional(),
-  fields: z.record(z.unknown()).describe("Item field values keyed by title or key.").optional(),
+  fields: z.record(z.string(), z.unknown()).describe("Item field values keyed by title or key.").optional(),
   groupId: int64Id.describe("Target item group ID.").optional(),
   groupTitle: z.string().describe("Target item group title.").optional(),
+  subscribedUserIds: subscriberIds.describe("Initial user subscribers.").optional(),
+  subscribedTeamIds: subscriberIds.describe("Initial team subscribers.").optional(),
   parentId: int64Id.describe("Parent item ID for a subitem.").optional(),
-}).strict();
+});
 const itemCreateInputSchema = entityInput(["space", "board"], {
   body: itemCreateBodySchema.describe("Exact ItemCreateRequest body."),
 });
 const itemUpdateFieldsInputSchema = entityInput(["space", "board"], {
-  updates: z.array(z.object({
+  updates: z.array(z.strictObject({
     itemId: entityRefSchema.describe("Item ID to update."),
-    body: z.record(z.unknown()).describe("Field update body keyed by field title or key."),
-  }).strict()).min(1).describe("One or more item field updates."),
+    body: z.record(z.string(), z.unknown()).describe("Field update body keyed by field title or key."),
+  })).min(1).max(100).describe("Up to 100 distinct item field updates."),
 });
 const commentAddInputSchema = entityInput(["space", "board", "item"], {
   text: z.string().min(1).describe("Non-empty comment text."),
@@ -94,9 +97,10 @@ const commentThreadInputSchema = entityInput(["space", "board", "item"], {
   limit: z.number().int().nonnegative().describe("Maximum comments to return.").optional(),
 });
 const exportItemsInputSchema = entityInput(["space", "board"], {
+  csvSchema: z.array(z.strictObject({ name: z.string().min(1), key: z.string().optional() })).optional(),
   format: z.enum(["jsonl", "csv"]).describe("Export format.").optional(),
   maxItems: z.number().int().positive().describe("Maximum items in one export chunk.").optional(),
-  maxBytes: z.number().int().positive().describe("Maximum UTF-8 bytes in one export chunk.").optional(),
+  maxBytes: z.number().int().positive().describe("Maximum UTF-8 bytes in one export chunk, capped at 128 KiB.").optional(),
   cursor: cursorSchema.optional(),
 });
 const itemGroupBodyBase = {
@@ -105,98 +109,81 @@ const itemGroupBodyBase = {
   ranking: z.string().min(1).describe("Lexicographical ranking value.").optional(),
 };
 const itemGroupCreateInputSchema = entityInput(["space", "board"], {
-  body: z.object(itemGroupBodyBase).strict(),
+  body: z.strictObject(itemGroupBodyBase),
 });
 const itemGroupUpdateInputSchema = entityInput(["space", "board", "itemGroup"], {
-  body: z.object({ ...itemGroupBodyBase, ranking: z.string().min(1).describe("Lexicographical ranking value.") }).strict(),
+  body: z.strictObject({ ...itemGroupBodyBase, ranking: z.string().min(1).describe("Lexicographical ranking value.") }),
 });
 const itemFileUploadInputSchema = entityInput(["space", "board", "item"], {
+  sha256: z.string().regex(/^[a-f0-9]{64}$/).describe("SHA-256 digest from the upload plan. Reattach the original fileBase64 to execute.").optional(),
   fileBase64: z.string().describe("Canonical base64 content; omitted from dry-run receipts."),
   fileName: z.string().min(1).describe("File name."),
   contentType: z.string().describe("Optional media type.").optional(),
 });
 const itemFileUpdateInputSchema = entityInput(["space", "board", "item", "itemFile"], {
-  body: z.object({ name: z.string().min(1), description: z.string().optional() }).strict(),
+  body: z.strictObject({ name: z.string().min(1), description: z.string().optional() }),
 });
 
-const workspaceMapVariant = z.object({
-  workflowId: workflowLiteral("workspace.map"),
-  input: workspaceMapInputSchema.describe("No workflow-specific fields.").optional(),
-}).strict();
-const itemSearchVariant = z.object({
-  workflowId: workflowLiteral("items.search"),
-  input: itemSearchInputSchema.describe("Exact item-search input."),
-}).strict();
-const commentThreadVariant = z.object({
-  workflowId: workflowLiteral("comments.thread"),
-  input: commentThreadInputSchema.describe("Exact comment-thread input."),
-}).strict();
-const exportItemsVariant = z.object({
-  workflowId: workflowLiteral("export.items"),
-  input: exportItemsInputSchema.describe("Exact export input."),
-}).strict();
-const itemCreateVariant = z.object({
-  workflowId: workflowLiteral("items.create"),
-  input: itemCreateInputSchema.describe("Exact item-create input."),
-  dryRun: z.boolean().describe("Preview unless explicitly false.").optional(),
-}).strict();
-const itemUpdateFieldsVariant = z.object({
-  workflowId: workflowLiteral("items.updateFields"),
-  input: itemUpdateFieldsInputSchema.describe("Exact bulk-update input."),
-  dryRun: z.boolean().describe("Preview unless explicitly false.").optional(),
-}).strict();
-const commentAddVariant = z.object({
-  workflowId: workflowLiteral("comments.add"),
-  input: commentAddInputSchema.describe("Exact comment-add input."),
-  dryRun: z.boolean().describe("Preview unless explicitly false.").optional(),
-}).strict();
-const itemGroupCreateVariant = z.object({ workflowId: workflowLiteral("itemGroups.create"), input: itemGroupCreateInputSchema, dryRun: z.boolean().optional() }).strict();
-const itemGroupUpdateVariant = z.object({ workflowId: workflowLiteral("itemGroups.update"), input: itemGroupUpdateInputSchema, dryRun: z.boolean().optional() }).strict();
-const itemFileUploadVariant = z.object({ workflowId: workflowLiteral("itemFiles.upload"), input: itemFileUploadInputSchema, dryRun: z.boolean().optional() }).strict();
-const itemFileUpdateVariant = z.object({ workflowId: workflowLiteral("itemFiles.update"), input: itemFileUpdateInputSchema, dryRun: z.boolean().optional() }).strict();
+const schemas = {
+  "workspace.map": workspaceMapInputSchema,
+  "items.search": itemSearchInputSchema,
+  "items.getSubscriptions": entityInput(["space", "board", "item"], {}),
+  "comments.thread": commentThreadInputSchema,
+  "export.items": exportItemsInputSchema,
+  "items.create": itemCreateInputSchema,
+  "items.updateFields": itemUpdateFieldsInputSchema,
+  "items.bulkUpdate": itemUpdateFieldsInputSchema,
+  "items.moveToGroup": entityInput(["space", "board", "item", "itemGroup"], {}),
+  "items.overrideSubscriptions": entityInput(["space", "board", "item"], {
+    userIds: subscriberSet.describe("Complete desired set of user IDs."),
+    teamIds: subscriberSet.describe("Complete desired set of team IDs."),
+  }),
+  "comments.add": commentAddInputSchema,
+  "itemGroups.create": itemGroupCreateInputSchema,
+  "itemGroups.update": itemGroupUpdateInputSchema,
+  "itemFiles.upload": itemFileUploadInputSchema,
+  "itemFiles.update": itemFileUpdateInputSchema,
+} satisfies Record<WorkflowId, z.ZodType>;
 
-const itemCreatePlanVariant = itemCreateVariant.omit({ dryRun: true });
-const itemUpdateFieldsPlanVariant = itemUpdateFieldsVariant.omit({ dryRun: true });
-const commentAddPlanVariant = commentAddVariant.omit({ dryRun: true });
-const itemGroupCreatePlanVariant = itemGroupCreateVariant.omit({ dryRun: true });
-const itemGroupUpdatePlanVariant = itemGroupUpdateVariant.omit({ dryRun: true });
-const itemFileUploadPlanVariant = itemFileUploadVariant.omit({ dryRun: true });
-const itemFileUpdatePlanVariant = itemFileUpdateVariant.omit({ dryRun: true });
+export type WorkflowArguments<T extends WorkflowId = WorkflowId> = {
+  workflowId: T;
+  input: Record<string, unknown>;
+  dryRun?: boolean;
+};
 
-export const readWorkflowInputSchema = z.discriminatedUnion("workflowId", [
-  workspaceMapVariant,
-  itemSearchVariant,
-  commentThreadVariant,
-  exportItemsVariant,
-]);
-export const mutationWorkflowInputSchema = z.discriminatedUnion("workflowId", [
-  itemCreateVariant,
-  itemUpdateFieldsVariant,
-  commentAddVariant,
-  itemGroupCreateVariant,
-  itemGroupUpdateVariant,
-  itemFileUploadVariant,
-  itemFileUpdateVariant,
-]);
-export const mutationPlanInputSchema = z.discriminatedUnion("workflowId", [
-  itemCreatePlanVariant,
-  itemUpdateFieldsPlanVariant,
-  commentAddPlanVariant,
-  itemGroupCreatePlanVariant,
-  itemGroupUpdatePlanVariant,
-  itemFileUploadPlanVariant,
-  itemFileUpdatePlanVariant,
-]);
-export const executeWorkflowInputSchema = z.discriminatedUnion("workflowId", [
-  workspaceMapVariant,
-  itemSearchVariant,
-  commentThreadVariant,
-  exportItemsVariant,
-  itemCreateVariant,
-  itemUpdateFieldsVariant,
-  commentAddVariant,
-  itemGroupCreateVariant,
-  itemGroupUpdateVariant,
-  itemFileUploadVariant,
-  itemFileUpdateVariant,
-]);
+function workflowSchema<T extends WorkflowId>(ids: [T, ...T[]], execution = false) {
+  const input = z.unknown().meta({
+    description: "Fields for the selected workflow. Each alternative is titled with its workflowId.",
+    anyOf: ids.map((id) => {
+      const { $schema, ...schema } = z.toJSONSchema(schemas[id], { io: "input" });
+      return { ...schema, title: id };
+    }),
+  });
+  return z.strictObject({
+    workflowId: z.enum(ids).describe("Select the workflow to run or plan."),
+    input: ids.some(id => id === "workspace.map") ? input.optional() : input,
+    ...(execution ? { dryRun: z.boolean().describe("Preview unless explicitly false.").optional() } : {}),
+  }).transform((args, ctx): WorkflowArguments<T> => {
+    const fields = args.workflowId === "workspace.map" && args.input === undefined ? {} : args.input;
+    const parsed = schemas[args.workflowId].safeParse(fields);
+    if (!parsed.success) {
+      for (const issue of parsed.error.issues.slice(0, 8)) {
+        ctx.addIssue({ code: "custom", path: ["input", ...issue.path], message: issue.message });
+      }
+      return z.NEVER;
+    }
+    return { workflowId: args.workflowId, input: parsed.data, ...(typeof args.dryRun === "boolean" ? { dryRun: args.dryRun } : {}) };
+  }).meta({
+    allOf: ids.map((id, index) => ({
+      if: { properties: { workflowId: { const: id } } },
+      then: {
+        properties: { input: { $ref: `#/properties/input/anyOf/${index}` } },
+        ...(id === "workspace.map" ? {} : { required: ["input"] }),
+      },
+    })),
+  });
+}
+
+export const readWorkflowInputSchema = workflowSchema(READ_WORKFLOW_IDS);
+export const mutationWorkflowInputSchema = workflowSchema(MUTATION_WORKFLOW_IDS, true);
+export const mutationPlanInputSchema = workflowSchema(MUTATION_WORKFLOW_IDS);

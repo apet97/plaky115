@@ -22,7 +22,7 @@ test("client.items.create omits Idempotency-Key when caller omits", async () => 
   let captured;
   globalThis.fetch = async (_url, init) => {
     captured = init;
-    return new Response(JSON.stringify({ id: 1 }), { status: 200, headers: { "content-type": "application/json" } });
+    return new Response(JSON.stringify({ id: 1 }), { status: 201, headers: { "content-type": "application/json" } });
   };
   const client = new PlakyClient({ apiKey: "test-api-key", serverURL: "https://x" });
   await client.items.create({ spaceId: 1, boardId: 2, body: { title: "x" } });
@@ -33,7 +33,7 @@ test("client.items.create honors caller-supplied Idempotency-Key", async () => {
   let captured;
   globalThis.fetch = async (_url, init) => {
     captured = init;
-    return new Response(JSON.stringify({ id: 1 }), { status: 200, headers: { "content-type": "application/json" } });
+    return new Response(JSON.stringify({ id: 1 }), { status: 201, headers: { "content-type": "application/json" } });
   };
   const client = new PlakyClient({ apiKey: "test-api-key", serverURL: "https://x" });
   await client.items.create({ spaceId: 1, boardId: 2, body: { title: "x" }, idempotencyKey: "my-key-001" });
@@ -44,7 +44,7 @@ test("client.items.create honors second-argument Idempotency-Key", async () => {
   let captured;
   globalThis.fetch = async (_url, init) => {
     captured = init;
-    return new Response(JSON.stringify({ id: 1 }), { status: 200, headers: { "content-type": "application/json" } });
+    return new Response(JSON.stringify({ id: 1 }), { status: 201, headers: { "content-type": "application/json" } });
   };
   const client = new PlakyClient({ apiKey: "test-api-key", serverURL: "https://x" });
   await client.items.create({ spaceId: 1, boardId: 2, body: { title: "x" } }, { idempotencyKey: "second-key-001" });
@@ -55,7 +55,7 @@ test("params Idempotency-Key wins over second-argument Idempotency-Key", async (
   let captured;
   globalThis.fetch = async (_url, init) => {
     captured = init;
-    return new Response(JSON.stringify({ id: 1 }), { status: 200, headers: { "content-type": "application/json" } });
+    return new Response(JSON.stringify({ id: 1 }), { status: 201, headers: { "content-type": "application/json" } });
   };
   const client = new PlakyClient({ apiKey: "test-api-key", serverURL: "https://x" });
   await client.items.create(

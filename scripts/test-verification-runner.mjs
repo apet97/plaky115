@@ -1,11 +1,12 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import {
+  linkPackageDependencies,
   runBoundedCommand,
   VerificationCommandError,
   VerificationStateError,
@@ -99,11 +100,8 @@ test("dirty caller worktrees are rejected without creating a temporary checkout"
   const repo = await mkdtemp("plaky115-runner-dirty-");
   try {
     execFileSync("git", ["init", "--quiet", "-b", "main"], { cwd: repo });
-    execFileSync("git", ["config", "user.email", "test@example.invalid"], { cwd: repo });
-    execFileSync("git", ["config", "user.name", "Verification Test"], { cwd: repo });
     await writeFile(join(repo, "tracked.txt"), "base\n");
     execFileSync("git", ["add", "tracked.txt"], { cwd: repo });
-    execFileSync("git", ["commit", "--quiet", "-m", "fixture"], { cwd: repo });
     await writeFile(join(repo, "tracked.txt"), "dirty\n");
     const before = readFileSync(join(repo, "tracked.txt"), "utf8");
 
@@ -119,4 +117,20 @@ test("dirty caller worktrees are rejected without creating a temporary checkout"
   } finally {
     await rm(repo, { recursive: true, force: true });
   }
+});
+
+test("MCP resolves the isolated SDK while sharing external dependencies", async () => {
+  await withOwnedTempDirectory("plaky115-runner-links-", async root => {
+    const caller = join(root, "caller");
+    const checkout = join(root, "checkout");
+    for (const directory of ["caller/sdk/node_modules", "caller/mcp-server/node_modules/zod", "checkout/sdk", "checkout/mcp-server"]) {
+      await mkdir(join(root, directory), { recursive: true });
+    }
+    await writeFile(join(checkout, "sdk/package.json"), "{}");
+    await symlink(join(caller, "sdk"), join(caller, "mcp-server/node_modules/plaky115"), "junction");
+    await linkPackageDependencies(caller, checkout);
+    const deps = join(checkout, "mcp-server/node_modules");
+    assert.equal(await realpath(join(deps, "plaky115/package.json")), await realpath(join(checkout, "sdk/package.json")));
+    assert.equal(await realpath(join(deps, "zod")), await realpath(join(caller, "mcp-server/node_modules/zod")));
+  });
 });

@@ -1,15 +1,15 @@
 // AUTO-GENERATED. Source: openapi/plaky115-operation-metadata.json operationId=listSpaces
-import { z } from "zod/v3";
+import { z } from "zod";
 import { request } from "plaky115/runtime/http.js";
 import type { McpToolDefinition } from "../../runtime/types.js";
 
-const args = z.object({
+const args = z.strictObject({
   expand: z.array(z.enum(["board"])).describe("Comma-separated list of relationships to be expanded into full objects.").optional(),
   page: z.number().int().min(1).max(2147483647).describe("Page number.").optional(),
   pageSize: z.number().int().min(1).describe("Page size.").optional(),
-}).strict();
-const output = z.object({ data: z.array(z.unknown()), hasMore: z.boolean() }).passthrough();
-const rawOutput = z.object({ data: z.array(z.unknown()), hasMore: z.boolean() }).passthrough();
+});
+const rawOutput = z.looseObject({ data: z.array(z.unknown()), hasMore: z.boolean() });
+const output = rawOutput;
 
 export const listSpacesTool: McpToolDefinition = {
   name: "plaky_list_spaces",
@@ -35,7 +35,9 @@ export const listSpacesTool: McpToolDefinition = {
     const result = await request<Record<string, unknown>>({
       method: "GET",
       path: "/v1/public/spaces",
+      expectedStatuses: [200],
       query,
+      queryArrayFormat: {"expand":"comma"},
       operationId: "listSpaces",
     }, ctx.requestOptions);
     rawOutput.parse(result);

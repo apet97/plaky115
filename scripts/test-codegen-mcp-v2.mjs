@@ -24,7 +24,10 @@ const cases = [
     operationId: "createWidget",
     method: "POST",
     path: "/v1/widgets",
-    request: { kind: "json", required: true, mediaType: "application/json" },
+    request: {
+      kind: "json", required: true, mediaType: "application/json",
+      requiredProperties: ["text"], requiredScalarSchemas: { text: { type: "string", minLength: 1 } },
+    },
     success: { status: 201, kind: "json-object", mediaType: "application/json" },
     scopes: ["write"],
     readOnly: false,
@@ -145,9 +148,9 @@ test("MCP generator emits descriptor-driven request and success guards", () => {
     },
   }));
   assert.match(source, /page: z\.number\(\)\.int\(\)\.min\(1\)\.max\(10\)/);
-  assert.match(source, /\}\)\.strict\(\);/);
-  assert.match(source, /hasOwnProperty\.call\(body, "title"\)/);
-  assert.match(source, /hasOwnProperty\.call\(body, "color"\)/);
+  assert.match(source, /const args = z\.strictObject\(/);
+  assert.match(source, /title: z\.unknown\(\)\.nonoptional\(\)/);
+  assert.match(source, /color: z\.unknown\(\)\.nonoptional\(\)/);
   assert.match(source, /data: z\.array\(z\.unknown\(\)\), hasMore: z\.boolean\(\)/);
   assert.match(source, /rawOutput\.parse\(result\)/);
 });
@@ -184,3 +187,12 @@ function operation(overrides = {}) {
 function parameter(name, location, schema, required, description, explode = true) {
   return { name, in: location, required, description, schema, style: location === "path" ? "simple" : "form", explode };
 }
+
+test("raw moves record the exact destination group before issuing the mutation", () => {
+  const { operations } = JSON.parse(readFileSync(join(root, "openapi/plaky115-operation-metadata.json"), "utf8"));
+  const move = operations.find(({ operationId }) => operationId === "moveItemToGroup");
+  assert.deepEqual(move.request.targetIdProperties, ["itemGroupId"]);
+  const source = buildRawToolModule(move);
+  assert.match(source, /targetIds: \{[^\n]*itemGroupId: int64Id\.parse\(parsed\.body\?\.\["itemGroupId"\]\)/);
+  assert.match(source, /from "zod";/);
+});

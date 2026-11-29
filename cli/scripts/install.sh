@@ -16,11 +16,9 @@ MAX_REDIRECTS=5
 CONNECT_TIMEOUT=10
 TOTAL_TIMEOUT=120
 
-latest_file=""
 tmp_dir=""
 candidate=""
 backup=""
-backup_preserved=0
 
 fail() { printf 'plaky115 installer: %s\n' "$*" >&2; exit 1; }
 
@@ -31,21 +29,37 @@ assert_file_size() {
     [ "$actual" -le "$max" ] || fail "download exceeds the size limit"
 }
 
+cleanup() {
+    [ -z "$candidate" ] || rm -f -- "$candidate"
+    [ -z "$tmp_dir" ] || rm -rf -- "$tmp_dir"
+}
+
+trap cleanup EXIT
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
+tmp_dir="$(mktemp -d)"
+
+bounded_copy() {
+    local destination="$1" maximum="$2"
+    head -c "$((maximum + 1))" > "$destination" && assert_file_size "$destination" "$maximum"
+}
+
 download() {
     local url="$1" destination="$2" max_bytes="$3"
     case "$url" in
         file://*)
             [ "$TESTING" = 1 ] || fail "file URLs are disabled"
-            cp -- "${url#file://}" "$destination" 2>/dev/null || fail "download failed"
+            bounded_copy "$destination" "$max_bytes" < "${url#file://}" || fail "download failed"
             ;;
         https://*)
             if command -v curl >/dev/null 2>&1; then
                 curl --proto '=https' --proto-redir '=https' --tlsv1.2 --location --max-redirs "$MAX_REDIRECTS" \
                     --connect-timeout "$CONNECT_TIMEOUT" --max-time "$TOTAL_TIMEOUT" --fail --silent --show-error \
-                    --max-filesize "$max_bytes" "$url" -o "$destination" 2>/dev/null || fail "download failed"
+                    --max-filesize "$max_bytes" "$url" 2>/dev/null | bounded_copy "$destination" "$max_bytes" || fail "download failed"
             elif command -v wget >/dev/null 2>&1; then
                 wget --https-only --max-redirect="$MAX_REDIRECTS" --timeout="$CONNECT_TIMEOUT" --read-timeout="$TOTAL_TIMEOUT" \
-                    --tries=1 --quiet --output-document="$destination" "$url" 2>/dev/null || fail "download failed"
+                    --tries=1 --quiet --output-document=- "$url" 2>/dev/null | bounded_copy "$destination" "$max_bytes" || fail "download failed"
             else
                 fail "curl or wget is required"
             fi
@@ -54,7 +68,7 @@ download() {
             [ "$TESTING" = 1 ] || fail "HTTP is disabled"
             command -v curl >/dev/null 2>&1 || fail "curl is required for test downloads"
             curl --location --max-redirs "$MAX_REDIRECTS" --connect-timeout "$CONNECT_TIMEOUT" --max-time "$TOTAL_TIMEOUT" \
-                --fail --silent --show-error --max-filesize "$max_bytes" "$url" -o "$destination" 2>/dev/null || fail "download failed"
+                --fail --silent --show-error --max-filesize "$max_bytes" "$url" 2>/dev/null | bounded_copy "$destination" "$max_bytes" || fail "download failed"
             ;;
         *) fail "download protocol is not allowed" ;;
     esac
@@ -65,7 +79,7 @@ case "$(uname -s)" in Linux) os=Linux ;; Darwin) os=Darwin ;; *) fail "unsupport
 case "$(uname -m)" in x86_64|amd64) arch=x86_64 ;; aarch64|arm64) arch=arm64 ;; *) fail "unsupported architecture" ;; esac
 
 if [ "$VERSION" = latest ]; then
-    latest_file="$(mktemp)"
+    latest_file="$tmp_dir/latest.json"
     download "https://api.github.com/repos/${REPO}/releases/latest" "$latest_file" "$METADATA_MAX_BYTES"
     VERSION="$(sed -nE 's/.*"tag_name"[[:space:]]*:[[:space:]]*"([^"]+)".*/\1/p' "$latest_file" | head -n 1)"
     [ -n "$VERSION" ] || fail "latest release metadata is invalid"
@@ -91,15 +105,6 @@ else
 fi
 archive_name="${BINARY_NAME}_${os}_${arch}.tar.gz"
 
-tmp_dir="$(mktemp -d)"
-cleanup() {
-    [ -z "$latest_file" ] || rm -f "$latest_file"
-    [ -z "$candidate" ] || rm -f "$candidate"
-    if [ "$backup_preserved" -eq 0 ] && [ -n "$backup" ]; then rm -f "$backup"; fi
-    [ -z "$tmp_dir" ] || rm -rf "$tmp_dir"
-}
-trap cleanup EXIT HUP INT TERM
-
 download "${release_base}/${archive_name}" "$tmp_dir/$archive_name" "$ARCHIVE_MAX_BYTES"
 download "${release_base}/checksums.txt" "$tmp_dir/checksums.txt" "$METADATA_MAX_BYTES"
 
@@ -118,7 +123,13 @@ else
     fail "sha256sum or shasum is required"
 fi
 
-entries="$(tar -tzf "$tmp_dir/$archive_name")" || fail "invalid archive"
+LC_ALL=C tar --numeric-owner -tvzf "$tmp_dir/$archive_name" | awk -v entries="$MAX_ENTRIES" -v bytes="$MAX_ENTRY_BYTES" '
+    NR > entries || length($0) > 8192 || substr($1, 1, 1) != "-" { exit 1 }
+    { size = ($2 ~ /^[0-9]+\/[0-9]+$/) ? $3 : $5 }
+    size !~ /^[0-9]+$/ || size + 0 > bytes { exit 1 }
+' || fail "archive contains an oversized or non-regular entry"
+
+entries="$(tar -tzf "$tmp_dir/$archive_name" | awk -v max="$MAX_ENTRIES" 'NR > max || length($0) > 4096 { exit 1 } { print }')" || fail "invalid archive"
 entry_count="$(printf '%s\n' "$entries" | awk 'NF { n++ } END { print n+0 }')"
 [ "$entry_count" -le "$MAX_ENTRIES" ] || fail "archive contains too many entries"
 duplicates="$(printf '%s\n' "$entries" | sort | uniq -d)"
@@ -129,65 +140,34 @@ while IFS= read -r entry; do
     esac
 done <<< "$entries"
 
-verbose_entries="$(tar -tvzf "$tmp_dir/$archive_name")" || fail "invalid archive"
-while IFS= read -r line; do
-    [ -n "$line" ] || continue
-    type="${line%"${line#?}"}"
-    [ "$type" = "-" ] || fail "archive contains a non-regular entry"
-done <<< "$verbose_entries"
-
 binary_count="$(printf '%s\n' "$entries" | awk -v name="$BINARY_NAME" '$0 == name { n++ } END { print n+0 }')"
 [ "$binary_count" -eq 1 ] || fail "archive must contain exactly one $BINARY_NAME binary"
-tar -xzf "$tmp_dir/$archive_name" -C "$tmp_dir" -- "$BINARY_NAME" 2>/dev/null || fail "binary extraction failed"
-[ -f "$tmp_dir/$BINARY_NAME" ] && [ ! -L "$tmp_dir/$BINARY_NAME" ] || fail "archive binary is not a regular file"
-assert_file_size "$tmp_dir/$BINARY_NAME" "$MAX_ENTRY_BYTES"
+tar -xOzf "$tmp_dir/$archive_name" -- "$BINARY_NAME" | bounded_copy "$tmp_dir/$BINARY_NAME" "$MAX_ENTRY_BYTES" || fail "binary extraction failed or exceeded the size limit"
+[ -s "$tmp_dir/$BINARY_NAME" ] || fail "archive binary is empty"
 
 if [ -z "$INSTALL_DIR" ]; then
     if [ -w /usr/local/bin ]; then INSTALL_DIR=/usr/local/bin; else INSTALL_DIR="${HOME}/.local/bin"; fi
 fi
 mkdir -p "$INSTALL_DIR" || fail "cannot create install directory"
 target="$INSTALL_DIR/$BINARY_NAME"
-candidate="$INSTALL_DIR/.${BINARY_NAME}.new.$$"
-backup="$INSTALL_DIR/.${BINARY_NAME}.backup.$$"
+candidate="$(mktemp "$INSTALL_DIR/.${BINARY_NAME}.stage.$$.XXXXXX")" || fail "cannot create staging file"
 install -m 0755 "$tmp_dir/$BINARY_NAME" "$candidate" || fail "cannot stage binary"
-
-restore_previous() {
-    [ -z "$backup" ] && return 0
-    if [ "$TESTING" = 1 ] && [ "${PLAKY115_INSTALL_TEST_FAIL_RESTORE:-}" = 1 ]; then
-        backup_preserved=1
-        return 1
-    fi
-    if [ -e "$target" ] || [ -L "$target" ]; then rm -f "$target" || { backup_preserved=1; return 1; }; fi
-    if mv "$backup" "$target" 2>/dev/null; then
-        backup=""
-        return 0
-    fi
-    backup_preserved=1
-    return 1
-}
+[ -f "$candidate" ] && [ -x "$candidate" ] && cmp -s "$tmp_dir/$BINARY_NAME" "$candidate" || fail "staged binary failed validation"
 
 if [ -e "$target" ] || [ -L "$target" ]; then
-    mv "$target" "$backup" 2>/dev/null || fail "cannot stage existing binary for recovery"
+    [ -f "$target" ] && [ ! -L "$target" ] || fail "existing binary is not a regular file"
+    backup="$(mktemp "$INSTALL_DIR/.${BINARY_NAME}.backup.$$.XXXXXX")" || fail "cannot create backup"
+    cp -p "$target" "$backup" && cmp -s "$target" "$backup" || { rm -f -- "$backup"; fail "cannot verify existing binary backup"; }
 fi
-replacement_failed=0
+
 if [ "$TESTING" = 1 ] && [ "${PLAKY115_INSTALL_TEST_FAIL_REPLACE:-}" = 1 ]; then
-    replacement_failed=1
-elif ! mv "$candidate" "$target" 2>/dev/null; then
-    replacement_failed=1
-else
-    candidate=""
+    if [ -n "$backup" ]; then fail "replacement failed; recovery backup preserved at $backup"; fi
+    fail "replacement failed"
 fi
-
-if [ "$replacement_failed" -eq 1 ] || [ ! -f "$target" ] || [ -L "$target" ]; then
-    if restore_previous; then
-        fail "replacement failed; previous binary was restored"
-    else
-        fail "replacement failed; recovery backup preserved at $backup"
-    fi
+if ! mv -f "$candidate" "$target"; then
+    if [ -n "$backup" ]; then fail "replacement failed; recovery backup preserved at $backup"; fi
+    fail "replacement failed"
 fi
-
-if [ -n "$backup" ]; then
-    rm -f "$backup" 2>/dev/null || { backup_preserved=1; fail "new binary installed; previous binary backup preserved at $backup"; }
-    backup=""
-fi
+candidate=""
+if [ -n "$backup" ]; then rm -f -- "$backup" || fail "new binary installed; previous binary backup preserved at $backup"; fi
 printf 'plaky115 %s installed to %s\n' "$VERSION" "$target"

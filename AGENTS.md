@@ -18,14 +18,16 @@ public contracts unless a breaking change is explicitly requested:
 - `import { PlakyClient } from "plaky115"`
 - `client.requestWithResponse(...)`
 - `plaky115/runtime/http.js`
-- existing CLI command and MCP tool names
+- existing CLI command names and the six curated and 35 raw MCP tool names
 - schema-types-only generated SDK output; resource methods remain hand-written
 
 ## Toolchain and setup
 
 - Node.js `>=22.12`; CI tests `22.12.0`, `24`, and `26`.
-- Bun `1.2.17` from `mcp-server/node_modules/.bin/bun`.
-- Go `1.26.6`, Ruby `3.3`, and GoReleaser `2.15.2`.
+- Both package builds use TypeScript `7.0.2`. MCP uses native Zod 4 and
+  `@modelcontextprotocol/server@2.4.0` for protocol revision `2026-07-28`.
+- Go `1.26.11`, Ruby `3.3`, GoReleaser `2.15.2`, and Java 21 with pinned TLA+
+  tools `v1.7.4` (TLC 2.19, `TLA2TOOLS_JAR`) for `npm run verify:formal`.
 
 ```bash
 npm --prefix sdk ci
@@ -48,7 +50,7 @@ npm --prefix mcp-server ci
   in `scripts/audit-package-artifacts.mjs`).
 - SDK transport is public at `sdk/src/runtime/http.ts`; helpers under
   `sdk/src/runtime/internal/` remain private package paths.
-- Raw CLI writes require `--body`; raw deletes require `--confirm`.
+- Raw CLI JSON writes require `--body`; raw deletes require `--confirm`.
 - CLI credentials prefer `PLAKY115_API_KEY` or `--api-key-stdin`; do not add a
   new argv/config-file credential path.
 - MCP upload accepts base64 plus filename/media type, never a local path.
@@ -118,6 +120,7 @@ Release-grade gate:
 
 ```bash
 npm run verify
+npm run verify:formal
 npm run audit:all
 npm run govulncheck
 (cd sdk && npm pack --dry-run --json)
@@ -135,7 +138,7 @@ npm --prefix sdk run build
 npm run live:read
 ```
 
-Acceptance requires all 17 reads per API and SDK surface; only the paired
+Acceptance requires all 18 reads per API and SDK surface; only the paired
 `getItemFile`/`getItemFileDownload` skips are allowed when no file exists.
 
 Run only with explicit permission for sacrificial data:

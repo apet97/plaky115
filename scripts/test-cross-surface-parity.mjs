@@ -1,18 +1,6 @@
-// Cross-surface parity test (F7).
-//
-// Drives all three Plaky115 surfaces — the TypeScript SDK (in-process), the MCP
-// raw tools (through the public MCP protocol), and the Go CLI raw commands
-// (subprocess) — against recording transports, then asserts that every metadata operation
-// the three surfaces emit the SAME HTTP method, path, and query-parameter keys
-// and values (including the threaded filter params: the `emails` array as
-// repeated keys and the scalar status/type/boardViewId/parentId/subitemsBehaviour
-// filters), and the SAME JSON body for writes. The operation metadata is the
-// single source of truth the expectations are derived from; the SDK is
-// hand-written (not generated from it), so this is the test that catches the SDK
-// drifting from the generated CLI/MCP surfaces — e.g. the `expand` serialization
-// (F4) or dropped raw params (F8).
+import { connectMcpServer } from "./lib/mcp-protocol.mjs";
 import assert from "node:assert/strict";
-import { test, before, after } from "node:test";
+import { test, describe, before, after } from "node:test";
 import { execFile, execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { createServer } from "node:http";
@@ -25,8 +13,6 @@ import { promisify } from "node:util";
 const execFileAsync = promisify(execFile);
 const root = fileURLToPath(new URL("..", import.meta.url));
 
-// Fixed inputs fed identically to every surface. Sentinel IDs need no escaping
-// so all three surfaces produce byte-identical concrete paths.
 const ID = {
   spaceId: 1,
   boardId: 2,
@@ -44,8 +30,11 @@ const EXPAND_VALUES_BY_OPERATION = {
   listSpaces: ["board"],
   getSpace: ["board"],
 };
-const BODIES = {
-  createItem: { title: "Parity" },
+const unsafeId = 9007199254740993n;
+const wireBodies = {
+  moveItemToGroup: { itemGroupId: unsafeId },
+  overrideSubscriptions: { userIds: [1, unsafeId], teamIds: [unsafeId, 2] },
+  createItem: { title: "Parity", subscribedUserIds: [1, unsafeId], subscribedTeamIds: [unsafeId, 2] },
   updateItemField: { value: "x" },
   updateItemFields: { "string-1": "x" },
   createItemComment: { text: "hi" },
@@ -56,16 +45,18 @@ const BODIES = {
   updateItemFile: { name: "parity-renamed.txt", description: "Parity file" },
 };
 
-// Server-side filter params threaded onto all three surfaces. Fed identically so
-// the array (`emails`, repeated keys) and scalar filters are compared end-to-end.
+const BODIES = JSON.parse(JSON.stringify(wireBodies, (_key, value) => typeof value === "bigint" ? String(value) : value));
+
 const FILTERS = {
   listUsers: { emails: ["ada@example.com", "ben@example.com"], status: "ACTIVE", type: "MEMBER" },
   listItems: { boardViewId: 5, parentId: 9, subitemsBehaviour: "INCLUDE" },
 };
 
-// SDK invocation per operationId. The SDK method names do not map mechanically
-// from operationIds, so this table is the explicit hand-written SDK contract.
+const itemIds = { spaceId: ID.spaceId, boardId: ID.boardId, itemId: ID.itemId };
 const sdkInvokers = {
+  moveItemToGroup: (c) => c.items.moveToGroup({ ...itemIds, body: BODIES.moveItemToGroup }),
+  getSubscriptions: (c) => c.items.getSubscriptions(itemIds),
+  overrideSubscriptions: (c) => c.items.overrideSubscriptions({ ...itemIds, body: BODIES.overrideSubscriptions }),
   listSpaces: (c) => c.spaces.list({ page: PAGE, pageSize: PAGE_SIZE, expand: ["board"] }),
   listTeams: (c) => c.teams.list({ page: PAGE, pageSize: PAGE_SIZE }),
   listUsers: (c) => c.users.list({ page: PAGE, pageSize: PAGE_SIZE, emails: ["ada@example.com", "ben@example.com"], status: "ACTIVE", type: "MEMBER" }),
@@ -104,8 +95,6 @@ function camelToKebab(value) {
   return value.replace(/[A-Z]/g, (m) => `-${m.toLowerCase()}`);
 }
 
-// Derive the metadata-driven shape of one operation: the inputs each surface is
-// expected to send and the resulting concrete request.
 function describeOperation(op) {
   const parameters = op.parameters ?? [];
   const pathParameters = parameters.filter((parameter) => parameter.in === "path");
@@ -113,7 +102,6 @@ function describeOperation(op) {
     ...parameters.filter((parameter) => parameter.in === "query"),
     ...(op.pagination?.inputs ?? []),
   ]);
-  const expectsExpand = queryParameters.some(({ name }) => name === "expand");
   const requestKind = op.request.kind;
   const successKind = op.success.kind;
 
@@ -124,7 +112,6 @@ function describeOperation(op) {
 
   const expectedQueryPairs = [];
   const mcpInput = {};
-  const sdkQuery = {};
   const cliCmd = camelToKebab(op.operationId);
   const cliFlags = [];
   for (const { name } of pathParameters) {
@@ -134,7 +121,6 @@ function describeOperation(op) {
   for (const parameter of queryParameters) {
     const value = queryValue(op.operationId, parameter);
     if (value === undefined) continue;
-    sdkQuery[parameter.name] = value;
     mcpInput[parameter.name] = value;
     if (Array.isArray(value)) {
       if (parameter.explode === false) {
@@ -154,10 +140,12 @@ function describeOperation(op) {
   }
   expectedQueryPairs.sort();
 
-  const jsonBody = requestKind === "json" ? (BODIES[op.operationId] ?? { fixture: op.operationId }) : undefined;
+  const expectedBody = wireBodies[op.operationId];
   if (requestKind === "json") {
-    mcpInput.body = jsonBody;
-    cliFlags.push("--body", JSON.stringify(jsonBody));
+    assert.ok(expectedBody, `No JSON fixture for ${op.operationId}`);
+    mcpInput.body = BODIES[op.operationId];
+    cliFlags.push("--body", JSON.stringify(expectedBody, (_key, value) =>
+      typeof value === "bigint" ? JSON.rawJSON(String(value)) : value));
   } else if (requestKind === "multipart") {
     mcpInput.fileBase64 = Buffer.from("parity").toString("base64");
     mcpInput.fileName = "parity.txt";
@@ -172,14 +160,12 @@ function describeOperation(op) {
     method: op.method,
     concretePath,
     expectedQueryPairs,
-    expectsExpand,
     requestKind,
     successKind,
     successStatus: op.success.status,
     createdIdPointer: op.success.createdIdPointer,
     sensitiveLink: op.success.sensitiveLink === true,
-    jsonBody,
-    sdkQuery,
+    expectedBody,
     mcpInput,
     cliCmd,
     cliFlags,
@@ -213,16 +199,17 @@ function queryValue(operationId, parameter) {
   }
 }
 
-// Parse a captured request URL (full or path-relative) into method-agnostic
-// dimensions: pathname plus sorted `key=value` query pairs.
+function parseWireBody(raw) {
+  return JSON.parse(raw, (_key, value, context) =>
+    typeof value === "number" && Number.isInteger(value) && !Number.isSafeInteger(value) ? BigInt(context.source) : value);
+}
+
 function dissect(captured) {
   const url = new URL(captured.url, "http://parity.local");
   const queryPairs = [...url.searchParams.entries()].map(([k, v]) => `${k}=${v}`).sort();
   return { method: captured.method, pathname: url.pathname, queryPairs, body: captured.body, bodyKind: captured.bodyKind };
 }
 
-// A fetch implementation that records the outgoing request and returns a benign
-// stub so the surface's response handling does not throw.
 function recordingFetch(store) {
   return async (input, init) => {
     const url = typeof input === "string" ? input : input.url;
@@ -243,7 +230,7 @@ async function normalizeFetchBody(rawBody) {
     };
   }
   try {
-    return { body: JSON.parse(typeof rawBody === "string" ? rawBody : String(rawBody)), bodyKind: "json" };
+    return { body: parseWireBody(typeof rawBody === "string" ? rawBody : String(rawBody)), bodyKind: "json" };
   } catch {
     return { body: rawBody, bodyKind: "other" };
   }
@@ -308,6 +295,7 @@ function responseStub(method, url) {
 }
 
 function responseBody(operation) {
+  if (operation.operationId === "getSubscriptions") return { users: [], teams: [] };
   if (operation.successKind === "json-array") return [];
   if (operation.successKind === "paged-object") return { data: [], hasMore: false };
   if (operation.sensitiveLink) return { url: "https://download.example.test/parity", expiresInSeconds: 60 };
@@ -315,9 +303,6 @@ function responseBody(operation) {
   return {};
 }
 
-// Always rebuild the esm before importing it: validating a stale build against
-// fresh metadata would be a false green. The gated path already rebuilds; this
-// also makes standalone `node --test` runs trustworthy.
 function ensureBuild(prefix) {
   execFileSync("npm", ["--prefix", prefix, "run", "build"], { cwd: root, stdio: "inherit" });
 }
@@ -350,22 +335,19 @@ before(async () => {
     fetch: recordingFetch(sdkStore),
   });
 
-  // MCP raw tools use globalThis.fetch (their client passes no explicit fetch).
   savedFetch = globalThis.fetch;
   globalThis.fetch = recordingFetch(mcpStore);
   const mcpMod = await import(pathToFileURL(join(root, "mcp-server/esm/server/index.js")).href);
-  ({ server: mcpServer } = mcpMod.buildServer({
+  const { server } = mcpMod.buildServer({
     apiKey: "test-api-key",
     serverURL: "http://127.0.0.1",
     mode: "all",
     scopes: ["read", "write", "destructive"],
-  }));
-  const clientMod = await import(pathToFileURL(join(root, "mcp-server/node_modules/@modelcontextprotocol/sdk/dist/esm/client/index.js")).href);
-  const transportMod = await import(pathToFileURL(join(root, "mcp-server/node_modules/@modelcontextprotocol/sdk/dist/esm/inMemory.js")).href);
-  mcpClient = new clientMod.Client({ name: "plaky115-parity", version: "0.0.0" });
-  const [clientTransport, serverTransport] = transportMod.InMemoryTransport.createLinkedPair();
-  await Promise.all([mcpClient.connect(clientTransport), mcpServer.connect(serverTransport)]);
+  });
+  ({ client: mcpClient, handle: mcpServer } = await connectMcpServer(server, "plaky115-parity"));
+});
 
+async function startCliRecorder() {
   tmpDir = mkdtempSync(join(tmpdir(), "plaky115-parity-"));
   uploadPath = join(tmpDir, "parity.txt");
   writeFileSync(uploadPath, "parity");
@@ -387,7 +369,7 @@ before(async () => {
           body = normalizeMultipartBytes(rawBytes, contentType);
         } else if (raw) {
           try {
-            body = JSON.parse(raw);
+            body = parseWireBody(raw);
             bodyKind = "json";
           } catch {
             body = raw;
@@ -411,37 +393,24 @@ before(async () => {
       }
     });
   });
-  await new Promise((resolve) => recorder.listen(0, "127.0.0.1", resolve));
+  await new Promise((resolve, reject) => {
+    recorder.once("error", reject);
+    recorder.listen(0, "127.0.0.1", resolve);
+  });
   cliBase = `http://127.0.0.1:${recorder.address().port}`;
-});
+}
 
 after(async () => {
   if (savedFetch) globalThis.fetch = savedFetch;
   if (mcpClient) await mcpClient.close();
   if (mcpServer) await mcpServer.close();
-  if (recorder) await new Promise((resolve) => recorder.close(resolve));
+  if (recorder?.listening) await new Promise((resolve) => recorder.close(resolve));
   if (tmpDir) rmSync(tmpDir, { recursive: true, force: true });
 });
 
 async function captureSdk(op) {
   const before = sdkStore.length;
-  const invoke = sdkInvokers[op.operationId];
-  if (invoke) {
-    await invoke(sdkClient);
-  } else {
-    const request = {
-      method: op.method,
-      path: op.concretePath,
-      ...(Object.keys(op.sdkQuery).length > 0 ? { query: op.sdkQuery } : {}),
-    };
-    if (op.requestKind === "json") request.body = op.jsonBody;
-    if (op.requestKind === "multipart") {
-      const form = new FormData();
-      form.append("file", new Blob(["parity"], { type: "text/plain" }), "parity.txt");
-      request.body = form;
-    }
-    await sdkClient.request(request);
-  }
+  await sdkInvokers[op.operationId](sdkClient);
   assert.equal(sdkStore.length, before + 1, `SDK ${op.operationId} should make exactly one request`);
   return dissect(sdkStore[sdkStore.length - 1]);
 }
@@ -450,6 +419,9 @@ async function captureMcp(op) {
   const before = mcpStore.length;
   const response = await mcpClient.callTool({ name: op.mcpName, arguments: op.mcpInput });
   assert.notEqual(response.isError, true, `MCP ${op.mcpName} returned an error: ${JSON.stringify(response.structuredContent ?? response.content)}`);
+  if (op.method !== "GET") {
+    assert.ok(response.structuredContent.receipts.some(receipt => receipt.operation === op.operationId && receipt.status === "completed"));
+  }
   assert.equal(mcpStore.length, before + 1, `MCP ${op.mcpName} should make exactly one request`);
   return dissect(mcpStore[mcpStore.length - 1]);
 }
@@ -463,76 +435,73 @@ async function captureCli(op) {
   return dissect(cliStore[cliStore.length - 1]);
 }
 
+test("tools/list advertises required body properties and raw mutation receipts", async () => {
+  const { tools } = await mcpClient.listTools();
+  for (const op of metadata.operations) {
+    const tool = tools.find(entry => entry.name === op.mcpName);
+    if (op.mutation) assert.ok(tool.outputSchema.required.includes("receipts"), op.operationId);
+    for (const name of op.request.requiredProperties ?? []) {
+      if (op.request.kind !== "json") continue;
+      const body = tool.inputSchema.properties.body;
+      assert.ok(Object.hasOwn(body.properties, name) && body.required.includes(name), `${op.operationId}.${name}`);
+    }
+  }
+});
+
+test("raw field path validation precedes dispatch and response guards preserve exact expiry", async t => {
+  const calls = [];
+  let payload;
+  t.mock.method(globalThis, "fetch", async () => {
+    calls.push(true);
+    return Response.json(payload);
+  });
+  const scope = { spaceId: 1, boardId: 2, itemId: 3 };
+  for (const key of ["", ".", ".."]) {
+    const result = await mcpClient.callTool({
+      name: "plaky_update_item_field", arguments: { ...scope, itemFieldKey: key, body: { value: null } },
+    });
+    assert.equal(result.isError, true);
+  }
+  assert.deepEqual(calls, []);
+  payload = { users: 42 };
+  assert.equal((await mcpClient.callTool({ name: "plaky_get_subscriptions", arguments: scope })).isError, true);
+  for (const expiry of [undefined, 60, "9223372036854775807", -1, "01", "9223372036854775808"]) {
+    payload = { url: "https://example.invalid", expiresInSeconds: expiry };
+    const result = await mcpClient.callTool({ name: "plaky_get_item_file_download", arguments: { ...scope, itemFileId: 4 } });
+    if ([undefined, 60, "9223372036854775807"].includes(expiry)) {
+      assert.notEqual(result.isError, true);
+      assert.equal(result.structuredContent.expiresInSeconds, expiry);
+    } else {
+      assert.equal(result.isError, true);
+    }
+  }
+});
+
 test("metadata operation set is unique and drives the parity matrix", () => {
   assert.equal(new Set(operations.map(({ operationId }) => operationId)).size, operations.length);
-  assert.equal(operations.length, 32);
+  assert.equal(operations.length, 35);
   assert.deepEqual(Object.keys(sdkInvokers).sort(), operations.map(({ operationId }) => operationId).sort());
 });
 
-for (const op of operations) {
-  test(`parity: ${op.operationId}`, async () => {
-    const sdk = await captureSdk(op);
-    const mcp = await captureMcp(op);
-    const cli = await captureCli(op);
-
-    // Method parity.
-    assert.equal(sdk.method, op.method, `SDK method for ${op.operationId}`);
-    assert.equal(mcp.method, op.method, `MCP method for ${op.operationId}`);
-    assert.equal(cli.method, op.method, `CLI method for ${op.operationId}`);
-
-    // Path parity (concrete, after path-param substitution).
-    assert.equal(sdk.pathname, op.concretePath, `SDK path for ${op.operationId}`);
-    assert.equal(mcp.pathname, op.concretePath, `MCP path for ${op.operationId}`);
-    assert.equal(cli.pathname, op.concretePath, `CLI path for ${op.operationId}`);
-
-    // Query-key parity (and exact pairs, since inputs are identical).
-    assert.deepEqual(sdk.queryPairs, op.expectedQueryPairs, `SDK query for ${op.operationId}`);
-    assert.deepEqual(mcp.queryPairs, op.expectedQueryPairs, `MCP query for ${op.operationId}`);
-    assert.deepEqual(cli.queryPairs, op.expectedQueryPairs, `CLI query for ${op.operationId}`);
-
-    // Body parity follows explicit request metadata, independent of method.
-    if (op.requestKind === "json") {
-      const expectedBody = op.jsonBody;
-      assert.deepEqual(sdk.body, expectedBody, `SDK body for ${op.operationId}`);
-      assert.deepEqual(mcp.body, expectedBody, `MCP body for ${op.operationId}`);
-      assert.deepEqual(cli.body, expectedBody, `CLI body for ${op.operationId}`);
-      assert.equal(sdk.bodyKind, "json");
-      assert.equal(mcp.bodyKind, "json");
-      assert.equal(cli.bodyKind, "json");
-    } else if (op.requestKind === "multipart") {
-      assert.equal(sdk.bodyKind, "multipart", `SDK multipart body for ${op.operationId}`);
-      assert.equal(mcp.bodyKind, "multipart", `MCP multipart body for ${op.operationId}`);
-      assert.equal(cli.bodyKind, "multipart", `CLI multipart body for ${op.operationId}`);
-      assert.deepEqual(sdk.body, mcp.body, `SDK/MCP multipart semantics for ${op.operationId}`);
-      assert.deepEqual(sdk.body, cli.body, `SDK/CLI multipart semantics for ${op.operationId}`);
-      assert.deepEqual(Object.keys(sdk.body).sort(), ["contentType", "fileName", "partName", "sha256", "size"]);
-    } else {
-      assert.equal(sdk.body, undefined, `SDK ${op.operationId} should send no body`);
-      assert.equal(mcp.body, undefined, `MCP ${op.operationId} should send no body`);
-      assert.equal(cli.body, undefined, `CLI ${op.operationId} should send no body`);
-      assert.equal(sdk.bodyKind, "none");
-      assert.equal(mcp.bodyKind, "none");
-      assert.equal(cli.bodyKind, "none");
-    }
-
-    // F4 guard: `expand` must be one comma-joined value, never repeated keys.
-    if (op.expectsExpand) {
-      for (const [label, cap] of [["SDK", sdk], ["MCP", mcp], ["CLI", cli]]) {
-        const expandValues = [...new URLSearchParams(cap.queryPairs.join("&")).getAll("expand")];
-        assert.equal(expandValues.length, 1, `${label} ${op.operationId} should emit a single expand param`);
-        assert.equal(expandValues[0], op.sdkQuery.expand.join(","), `${label} ${op.operationId} expand value`);
-      }
-    }
-
-    // F1 guard: the reaction body is the spec ReactionPutRequest shape
-    // (a `reactions` array of `{ value }`), identical across surfaces.
-    if (op.operationId === "replaceCommentReactions") {
-      for (const [label, cap] of [["SDK", sdk], ["MCP", mcp], ["CLI", cli]]) {
-        assert.ok(Array.isArray(cap.body.reactions), `${label} reaction body must carry a reactions array`);
-        for (const entry of cap.body.reactions) {
-          assert.equal(typeof entry.value, "string", `${label} reaction entry must carry a string value`);
+for (const [surface, capture] of [["SDK", captureSdk], ["MCP", captureMcp], ["CLI", captureCli]]) {
+  describe(`${surface} wire parity`, () => {
+    if (surface === "CLI") before(startCliRecorder);
+    for (const op of operations) {
+      test(op.operationId, async () => {
+        const request = await capture(op);
+        assert.equal(request.method, op.method);
+        assert.equal(request.pathname, op.concretePath);
+        assert.deepEqual(request.queryPairs, op.expectedQueryPairs);
+        assert.equal(request.bodyKind, op.requestKind);
+        if (op.requestKind === "multipart") {
+          assert.deepEqual(request.body, {
+            partName: "file", fileName: "parity.txt", contentType: "text/plain", size: 6,
+            sha256: createHash("sha256").update("parity").digest("hex"),
+          });
+        } else {
+          assert.deepEqual(request.body, op.expectedBody);
         }
-      }
+      });
     }
   });
 }

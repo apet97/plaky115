@@ -6,13 +6,22 @@ export function createProgressReporter(
 ): (progress: number) => Promise<void> {
   const step = Math.max(1, Math.ceil(total / maxUpdates));
   let last = 0;
+  let stalled = false;
   return async (progress) => {
-    if (progress < total && progress - last < step) return;
+    if (stalled || (progress < total && progress - last < step)) return;
     last = progress;
+    let timer: ReturnType<typeof setTimeout> | undefined;
     try {
-      await send(progress, total, message);
+      await Promise.race([
+        send(progress, total, message),
+        new Promise<void>(resolve => {
+          timer = setTimeout(() => { stalled = true; resolve(); }, 2000);
+        }),
+      ]);
     } catch {
-      // Progress is best-effort and must not turn a completed tool into a failure.
+      return;
+    } finally {
+      clearTimeout(timer);
     }
   };
 }

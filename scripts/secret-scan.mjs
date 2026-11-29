@@ -12,7 +12,6 @@ export function createSecretPattern() {
   return new RegExp(SECRET_PATTERN_SOURCE, "g");
 }
 
-// Reviewed exclusions only. `.live-artifacts` is intentionally absent.
 const EXCLUDED_DIRECTORY_NAMES = new Set([
   ".git",
   ".cache",

@@ -3,6 +3,37 @@
 All notable user-visible changes are recorded here. The project follows
 semantic versioning from `0.2.0` onward.
 
+## Unreleased
+
+- Cover all 35 public Plaky operations (18 GETs and 17 writes): move items
+  between groups, read or replace subscribers, set initial user and team
+  subscribers at creation, and include `DEPENDENCY` attribute scheduling types.
+- Reconcile 8 live-verified nullable response fields (`UserDetails.*`,
+  `ItemAttributeDefinition.description`, `NumberConfiguration.customUnitValue`)
+  in the OpenAPI 3.1 overlay and narrow discriminated attribute definitions.
+- Migrate MCP to `@modelcontextprotocol/server@2.4.0`, protocol revision
+  `2026-07-28`, and native Zod 4; remove Bun, legacy MCP v1 dependencies,
+  `plaky_execute_workflow`, and the duplicate `plaky_workspace_context.value`
+  alias. Expose 6 curated and 35 raw tools (41 total) plus read-only
+  `plaky://docs/*` resources.
+- Bind MCP mutation receipts to the transport dispatch boundary (delivering
+  completed receipts on raw success, classifying oversized HTTP 400 as definite
+  failure, validating canonical created IDs, and binding upload plans by digest
+  with canonical executable plan inputs).
+- Reject SDK interceptor HTTP method rewrites pre-dispatch (`PlakyReadOnlyError`
+  / `PlakyError`), surface undocumented write statuses (such as HTTP 202) as
+  `PlakyUnexpectedStatusError` / Go `*UnexpectedStatusError`, suppress reflected
+  signed download URLs on transport/decode errors, redact `PlakyApiError`
+  serialization, and support resumable CSV `csvSchema` continuation.
+- Build the SDK and MCP with TypeScript `7.0.2` on Node.js, bump Go to
+  `1.26.11` (clearing all Go stdlib and npm audit vulnerabilities), retry
+  transient GETs in the Go CLI, harden stdin cancellation, protect CSV headers
+  and string cells, and require PowerShell `7.2+` for atomic Windows binary
+  replacement with verified backup recovery.
+- Add TLA+/TLC 2.19 formal verification models (`MutationReceipts` and
+  `InstallerReplacement`) wired into `npm run verify:formal` and `npm run verify`,
+  and split npm OIDC release publication into isolated build and publish jobs.
+
 ## [1.0.14] - 2026-09-06
 
 - Isolate generator determinism tests from tracked output files so concurrent
@@ -14,10 +45,9 @@ semantic versioning from `0.2.0` onward.
   security fixes.
 - Refresh MCP transitive dependency overrides for `qs` and `fast-uri`; both
   published packages pass the production dependency audit.
-- Make MCP builds and docs generation skip empty optional Bun shims and use an
-  installed Bun binary.
+- Fix tool discovery for MCP builds and docs generation.
 - Refresh the upstream OpenAPI provenance after confirming the live source and
-  supplied document retain the same complete 32-operation contract.
+  supplied document retain the same contract.
 
 ## [1.0.1] - 2026-08-03
 
@@ -65,7 +95,7 @@ contract.
 
 ### Verification and release
 
-- Add recurring GET-only coverage for all 17 documented reads, production npm
+- Add recurring GET-only coverage for the documented reads, production npm
   audits, pinned Go vulnerability checks, verification-inventory enforcement,
   and Linux/macOS/Windows compatibility jobs.
 - Bind npm and CLI publication to the exact immutable tag commit, verify npm
@@ -90,7 +120,7 @@ First complete public release of the hand-crafted Plaky toolkit.
 
 ### Go CLI
 
-- Added 32 operation-shaped raw commands plus curated discovery, export, item,
+- Added operation-shaped raw commands plus curated discovery, export, item,
   comment, group, and file workflows.
 - Added dry-run/confirmation controls, stdin/file JSON bodies, streaming file
   uploads, versioned user agent, installers, and GoReleaser archives.
@@ -98,7 +128,7 @@ First complete public release of the hand-crafted Plaky toolkit.
 
 ### MCP server
 
-- Added curated read/mutation workflows and 32 generated raw tools.
+- Added curated read/mutation workflows and generated raw tools.
 - Added structured results/errors, conservative output schemas, safe defaults,
   explicit scopes, upload bounds, and sensitive download-link handling.
 - Default startup is curated/read-only; write and destructive tools are opt-in.

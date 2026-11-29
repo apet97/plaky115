@@ -10,10 +10,12 @@ shape is breaking.
 | Surface | Supported versions |
 | --- | --- |
 | SDK and MCP | Node.js 22.12.0, 24, and 26 |
-| MCP executable build | Bun 1.2.17 |
-| CLI | Go 1.26.6; Linux, macOS, and Windows on amd64/arm64 |
+| SDK and MCP builds | TypeScript 7.0.2 under Node.js >=22.12 |
+| CLI | Go 1.26.11; Linux, macOS, and Windows on amd64/arm64 |
+| CLI installers | POSIX `sh`/`bash` (Linux/macOS); PowerShell `7.2+` (`pwsh`, Windows) |
 | Generation | Ruby 3.3 and npm 11.16.0 on the release path |
-| MCP protocol library | `@modelcontextprotocol/sdk` 1.30.0 |
+| MCP | Server/client libraries 2.4.0, protocol revision `2026-07-28`, native Zod 4 |
+| Formal verification | Java 21 and pinned TLA+ tools `v1.7.4` (TLC 2.19) |
 
 Security fixes target current `main`; no long-term support branch is maintained.
 Deprecations remain documented for at least one stable release. CLI `--api-key`
@@ -25,6 +27,6 @@ subpaths, and compatibility bridges is maintained in
 [`compatibility-inventory.md`](compatibility-inventory.md). Generated operation
 and schema inventories remain generator-owned and are verified mechanically.
 
-Generated raw operation names follow the accepted 32-operation contract.
+Generated raw operation names follow the accepted 35-operation contract.
 Resource methods and curated workflows remain hand-written compatibility
 surfaces. See `docs/codegen.md` for ownership.

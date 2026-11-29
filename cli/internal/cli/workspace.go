@@ -1,4 +1,3 @@
-// Curated CLI commands for workspace.
 package cli
 
 import (

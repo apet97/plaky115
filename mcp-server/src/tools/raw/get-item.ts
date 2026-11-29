@@ -1,17 +1,17 @@
 // AUTO-GENERATED. Source: openapi/plaky115-operation-metadata.json operationId=getItem
-import { z } from "zod/v3";
+import { z } from "zod";
 import { request } from "plaky115/runtime/http.js";
 import { int64Id } from "../../runtime/ids.js";
 import type { McpToolDefinition } from "../../runtime/types.js";
 
-const args = z.object({
+const args = z.strictObject({
   spaceId: int64Id.describe("Represents unique space identifier across the system."),
   boardId: int64Id.describe("Represents unique board identifier across the system."),
   itemId: int64Id.describe("Represents unique item identifier across the system."),
   expand: z.array(z.enum(["space","board","group","createdBy","parent","subscriptions","fields"])).describe("Comma-separated list of relationships to expand into full objects instead of IDs.").optional(),
-}).strict();
-const output = z.object({}).passthrough();
-const rawOutput = z.object({}).passthrough();
+});
+const rawOutput = z.looseObject({ fields: z.array(z.unknown()).optional() });
+const output = rawOutput;
 
 export const getItemTool: McpToolDefinition = {
   name: "plaky_get_item",
@@ -35,7 +35,9 @@ export const getItemTool: McpToolDefinition = {
     const result = await request<Record<string, unknown>>({
       method: "GET",
       path: `/v1/public/spaces/${encodeURIComponent(String(parsed.spaceId))}/boards/${encodeURIComponent(String(parsed.boardId))}/items/${encodeURIComponent(String(parsed.itemId))}`,
+      expectedStatuses: [200],
       query,
+      queryArrayFormat: {"expand":"comma"},
       operationId: "getItem",
     }, ctx.requestOptions);
     rawOutput.parse(result);

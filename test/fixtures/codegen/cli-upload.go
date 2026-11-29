@@ -21,6 +21,6 @@ func newUploadWidgetFileCmd(getClient ClientFactory) *cobra.Command {
 	cmd.Flags().String("file", "", "File to upload; use - for stdin (required)")
 	cmd.Flags().String("filename", "", "Multipart filename; required with --file - and otherwise defaults to the path basename")
 	cmd.Flags().String("content-type", "", "Optional file media type, such as application/pdf")
-	cmd.Flags().String("idempotency-key", "", "Idempotency-Key header for safe write retries")
+	cmd.Flags().String("idempotency-key", "", "Optional Idempotency-Key header. This write is sent once.")
 	return cmd
 }

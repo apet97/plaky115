@@ -12,16 +12,13 @@ npm --prefix sdk run build
 npm run live:read
 ```
 
-It covers all 17 documented GET operations on direct API and SDK surfaces.
+It covers all 18 documented GET operations on direct API and SDK surfaces.
 `getItemFile` and `getItemFileDownload` report `SKIP_PREREQUISITE` when no file
 exists; the sweep never creates one. Signed URLs are checked only in memory and
 never emitted. Inject the API key through the environment without placing its
 value in shell history. The undocumented `/workspaces/<id>` route is never used.
 
-The mutation-capable sweep requires separate sacrificial authorization:
-
-The full opt-in sweep covers raw API operations, SDK wrapper workflows, CLI
-commands, MCP boot checks, and real MCP curated/generated tool execution:
+Run the mutation-capable sweep only with separate sacrificial authorization:
 
 ```bash
 export PLAKY115_API_KEY=...
@@ -38,7 +35,10 @@ and do not start another run if deletion of an archived group reports an exact
 artifact ID; remove that artifact first.
 
 The API, SDK, CLI, and MCP sections each cover Item Group list/get/create/update/
-archive/delete plus item-file upload/list/get/download/update/delete. The upload
+archive/delete plus item-file upload/list/get/download/update/delete. Each surface
+moves its own marked item into its own marked group, clears its subscribers and
+reads both lists back before deleting the item and group. Each move and subscriber
+replacement has one attempt per exact item ID. The upload
 fixture is a short in-memory text value. Raw API, SDK, and CLI file listings must
 remain arrays; MCP returns its documented structured `data` envelope. Download
 links are validated in memory as non-empty HTTPS URLs with numeric expiry, but
@@ -121,7 +121,7 @@ cat > /tmp/plaky115-updates.json <<JSON
     "spaceId": "$SPACE_ID",
     "boardId": "$BOARD_ID",
     "itemId": "$ITEM_ID",
-    "body": { "fields": { "Status": "Done" } }
+    "body": { "Status": "Done" }
   }
 ]
 JSON

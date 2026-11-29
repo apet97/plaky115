@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { canRetry, retryDelay, shouldRetryResponse } from "../esm/runtime/internal/retry-policy.js";
+import { canRetry, parseRetryAfter, retryDelay, shouldRetryResponse } from "../esm/runtime/internal/retry-policy.js";
 
 test("retryDelay honors retry-after zero for deterministic tests", () => {
   const response = new Response("{}", { status: 500, headers: { "retry-after": "0" } });
@@ -18,10 +18,10 @@ test("retryDelay parses retry-after dates", () => {
 test("retryDelay applies capped full jitter to the exponential (no Retry-After) branch", () => {
   const realRandom = Math.random;
   try {
-    Math.random = () => 0; // jitter floor → capped/2
-    assert.equal(retryDelay(undefined, 0), 125); // min(60000, 250)/2
-    assert.equal(retryDelay(undefined, 40), 30_000); // capped at 60000 → 30000, no 2^31 overflow
-    Math.random = () => 1; // jitter ceiling → full capped
+    Math.random = () => 0;
+    assert.equal(retryDelay(undefined, 0), 125);
+    assert.equal(retryDelay(undefined, 40), 30_000);
+    Math.random = () => 1;
     assert.ok(retryDelay(undefined, 0) <= 250);
     assert.ok(retryDelay(undefined, 40) <= 60_000);
   } finally {
@@ -46,4 +46,24 @@ test("canRetry allows GET only, regardless of an idempotency key", () => {
   assert.equal(canRetry({ method: "PUT", path: "/v1/x" }, { idempotencyKey: "idem" }), false);
   assert.equal(canRetry({ method: "PATCH", path: "/v1/x" }, { idempotencyKey: "idem" }), false);
   assert.equal(canRetry({ method: "DELETE", path: "/v1/x" }, { idempotencyKey: "idem" }), false);
+});
+
+test("only the six documented transient HTTP statuses can retry a GET", () => {
+  for (const status of [400, 408, 429, 500, 501, 502, 503, 504, 505, 599]) {
+    const response = new Response(null, { status });
+    assert.equal(shouldRetryResponse({ method: "GET", path: "/" }, {}, response, 0, 1),
+      [408, 429, 500, 502, 503, 504].includes(status));
+  }
+});
+
+test("Retry-After accepts delay seconds and HTTP dates, bounds waits, and rejects malformed values", () => {
+  for (const bad of ["", "-1", "1.5", "0x10", "+1", "1e2", "1000000000000000000000000000",
+    "2026-01-01", "8/10/2026", "Fri, 31 Feb 2026 12:01:25 GMT", "tomorrow"]) {
+    assert.equal(parseRetryAfter(bad), undefined, bad);
+    assert.ok(retryDelay(new Response(null, { headers: { "retry-after": bad } }), 0) >= 125);
+  }
+  assert.equal(parseRetryAfter("0"), 0);
+  assert.equal(parseRetryAfter("3"), 3000);
+  assert.equal(parseRetryAfter("61"), 60000);
+  assert.equal(parseRetryAfter(new Date(Date.now() + 120000).toUTCString()), 60000);
 });

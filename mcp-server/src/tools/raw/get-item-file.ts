@@ -1,17 +1,17 @@
 // AUTO-GENERATED. Source: openapi/plaky115-operation-metadata.json operationId=getItemFile
-import { z } from "zod/v3";
+import { z } from "zod";
 import { request } from "plaky115/runtime/http.js";
 import { int64Id } from "../../runtime/ids.js";
 import type { McpToolDefinition } from "../../runtime/types.js";
 
-const args = z.object({
+const args = z.strictObject({
   spaceId: int64Id.describe("Represents unique space identifier across the system."),
   boardId: int64Id.describe("Represents unique board identifier across the system."),
   itemId: int64Id.describe("Represents unique item identifier across the system."),
   itemFileId: int64Id.describe("Represents unique item file identifier across the system."),
-}).strict();
-const output = z.object({}).passthrough();
-const rawOutput = z.object({}).passthrough();
+});
+const rawOutput = z.looseObject({});
+const output = rawOutput;
 
 export const getItemFileTool: McpToolDefinition = {
   name: "plaky_get_item_file",
@@ -32,6 +32,7 @@ export const getItemFileTool: McpToolDefinition = {
     const result = await request<Record<string, unknown>>({
       method: "GET",
       path: `/v1/public/spaces/${encodeURIComponent(String(parsed.spaceId))}/boards/${encodeURIComponent(String(parsed.boardId))}/items/${encodeURIComponent(String(parsed.itemId))}/files/${encodeURIComponent(String(parsed.itemFileId))}`,
+      expectedStatuses: [200],
       operationId: "getItemFile",
     }, ctx.requestOptions);
     rawOutput.parse(result);

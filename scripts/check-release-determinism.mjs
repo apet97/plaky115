@@ -1,5 +1,7 @@
 #!/usr/bin/env node
 import { mkdir } from "node:fs/promises";
+import { parseArgs } from "node:util";
+import { hashFile, verifyDigestManifest } from "./lib/release-artifacts.mjs";
 import { join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { withOwnedTempDirectory, withOwnedWorktree, runBoundedCommand, sanitizedEnvironment } from "./lib/verification-runner.mjs";
@@ -7,7 +9,18 @@ import { withOwnedTempDirectory, withOwnedWorktree, runBoundedCommand, sanitized
 const root = fileURLToPath(new URL("..", import.meta.url));
 const packages = ["sdk", "mcp-server"];
 
-export async function checkReleaseDeterminism(sourceRoot = root) {
+export function assertMatchingPacks(actual, expected) {
+  if (actual.length !== expected.length || new Set(actual.map(row => row.package)).size !== expected.length) throw new Error("release package set mismatch");
+  for (const pack of actual) {
+    const record = expected.find(row => row.package === pack.package);
+    if (!record || ["version", "sha256", "sha512"].some(key => pack[key] !== record[key])) {
+      throw new Error(`release digest mismatch for ${pack.package}`);
+    }
+  }
+}
+
+export async function checkReleaseDeterminism(sourceRoot = root, manifestPath) {
+  const manifest = manifestPath && await verifyDigestManifest(manifestPath);
   return withOwnedTempDirectory("plaky115-determinism-", async (temporaryRoot) => {
     const lanes = [];
     for (const lane of ["first", "second"]) {
@@ -27,12 +40,13 @@ export async function checkReleaseDeterminism(sourceRoot = root) {
             label: `determinism pack ${lane} ${packageName}`,
           });
           const [entry] = JSON.parse(result.stdout);
-          digests.push({ package: entry.name, version: entry.version, integrity: entry.integrity });
+          digests.push({ package: entry.name, version: entry.version, ...await hashFile(join(output, entry.filename)) });
         }
         return digests;
       }, { env: sanitizedEnvironment() }));
     }
-    if (JSON.stringify(lanes[0]) !== JSON.stringify(lanes[1])) throw new Error("two clean checkout npm packs are not deterministic");
+    assertMatchingPacks(lanes[0], lanes[1]);
+    if (manifest) for (const lane of lanes) assertMatchingPacks(lane, manifest.records);
     return { status: "deterministic", packages: lanes[0] };
   });
 }
@@ -42,6 +56,7 @@ function npmCommand() {
 }
 
 if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) {
-  const result = await checkReleaseDeterminism();
+  const { values } = parseArgs({ options: { manifest: { type: "string" } } });
+  const result = await checkReleaseDeterminism(root, values.manifest);
   process.stdout.write(`${JSON.stringify(result)}\n`);
 }

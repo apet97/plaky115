@@ -11,7 +11,6 @@ export type MutationErrorSummary = Readonly<{
   message: string;
 }>;
 
-/** A durable, safe snapshot of one mutation attempt. */
 export type MutationReceipt = Readonly<{
   operation: string;
   index: number;
@@ -23,11 +22,6 @@ export type MutationReceipt = Readonly<{
   error?: MutationErrorSummary;
 }>;
 
-/**
- * Thrown when a batch mutation cannot finish with a single known outcome.
- * Receipts are copied and frozen so callers can retain them across callbacks,
- * aborts, and protocol conversion without observing later internal changes.
- */
 export class PlakyPartialMutationError extends PlakyError {
   readonly receipts: readonly MutationReceipt[];
   readonly failedIndex?: number;
@@ -43,7 +37,6 @@ export class PlakyPartialMutationError extends PlakyError {
   }
 }
 
-/** Copy and freeze a receipt before it crosses an API boundary. */
 export function freezeMutationReceipt(receipt: MutationReceipt): MutationReceipt {
   const targetIds = Object.freeze(
     Object.fromEntries(
@@ -68,7 +61,6 @@ export function freezeMutationReceipt(receipt: MutationReceipt): MutationReceipt
   });
 }
 
-/** Copy and freeze an ordered receipt collection. */
 export function freezeMutationReceipts(receipts: readonly MutationReceipt[]): readonly MutationReceipt[] {
   return Object.freeze(receipts.map(freezeMutationReceipt));
 }

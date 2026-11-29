@@ -10,20 +10,29 @@ or ambiguous human-readable entity references.
 - API keys come from providers, environment variables, or CLI stdin. They are
   redacted from errors and never belong in argv, files, logs, or screenshots.
 - Remote HTTP is rejected; literal loopback HTTP is a development exception.
-  Credential-bearing SDK and Go requests use manual/no redirect behavior.
+  Credential-bearing SDK and Go requests use manual/no redirect behavior, and
+  SDK interceptors cannot change the configured origin or HTTP method.
 - Buffered bodies are bounded to prevent memory exhaustion. Streaming remains
   explicit. Timeouts and retry counts must be finite and non-negative.
 - Only GET requests retry. Writes are sequential and single-attempt. Ambiguous
-  or conflicting entity references fail before a write.
+  or conflicting entity references fail before a write, created-object responses
+  require canonical int64 IDs, and undocumented 2xx write statuses (such as HTTP
+  202) surface as ambiguous errors rather than completions.
 - MCP starts curated/read-only. Write and destructive scopes are opt-in;
-  destructive raw tools retain protocol annotations. Uploads accept validated
-  base64 and names, never local paths.
+  replacing item subscribers requires destructive scope. Uploads accept validated
+  base64 and names, never local paths, and upload plans bind execution by digest.
+- Plaky applies board field permissions to reads and writes. Hidden field
+  definitions are omitted from board details and visible read-only fields
+  can retain a board default on create.
 - Signed file URLs are bearer capabilities. They are returned only on request
-  and are never followed, persisted, logged, or summarized.
+  and are never followed, persisted, logged, summarized, or reflected through
+  transport/decode error causes or bodies.
 - Installers bind an exact release archive to its exact `checksums.txt`, reject
   unsafe/non-regular archive entries, apply bounded redirects and streaming
-  limits, and replace an installed binary only after validation with a
-  recoverable backup.
+  limits, and atomically replace the validated binary with a recoverable backup
+  (requiring PowerShell `7.2+` on Windows).
+- Critical mutation-receipt and installer-replacement invariants are modeled and
+  exhaustively checked with TLC 2.19 (`verification/tla/`, `npm run verify:formal`).
 - npm release tarballs are inspected before publication: compressed/unpacked
   sizes, entry paths/types, package snapshots, all-byte secret scans, consumer
   installation, SHA-256/SHA-512/SRI, and immutable provenance are bound to one

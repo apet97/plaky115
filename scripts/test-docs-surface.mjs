@@ -38,7 +38,7 @@ const banned = [
   ["old grouped spaces command", /\bplaky115\s+spaces\s+list\b/],
   ["old grouped boards command", /\bplaky115\s+boards\s+list\b/],
   ["old grouped items command", /\bplaky115\s+items\s+list\b/],
-  ["removed MCP curated tool", /\bplaky_list_items\b/],
+  ["removed MCP tool", /(?<!Replace the removed `)\bplaky_execute_workflow\b/],
   ["leaked tool-call markup", /<\/(content|invoke|parameter)>|<(invoke|parameter)\b/],
 ];
 
@@ -109,7 +109,7 @@ test("stable docs describe the exact public surfaces and safe defaults", () => {
   const releaseChecklist = read("docs/release-checklist.md");
   const examples = read("examples/README.md") + read("examples/mcp/recipes.md") + read("examples/cli/recipes.sh");
 
-  assert.match(rootReadme, /32 public operations/);
+  assert.match(rootReadme, /35 public operations/);
   for (const method of ["list", "iterate", "listAll", "get", "create", "update", "archive", "delete"]) {
     assert.match(sdkReadme, new RegExp(`itemGroups\\.${method}\\b`));
   }
@@ -182,3 +182,8 @@ function walkMarkdown(rel, files) {
     }
   }
 }
+
+test("public API type tests contain no explanatory comment lines", () => {
+  const source = readFileSync(join(root, "sdk/test-d/public-api.test-d.ts"), "utf8");
+  assert.doesNotMatch(source, /^\s*(?:\/\/(?!\/ <reference | @ts-)|\/\*)/m);
+});

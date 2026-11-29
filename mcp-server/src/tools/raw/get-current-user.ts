@@ -1,12 +1,12 @@
 // AUTO-GENERATED. Source: openapi/plaky115-operation-metadata.json operationId=getCurrentUser
-import { z } from "zod/v3";
+import { z } from "zod";
 import { request } from "plaky115/runtime/http.js";
 import type { McpToolDefinition } from "../../runtime/types.js";
 
-const args = z.object({
-}).strict();
-const output = z.object({}).passthrough();
-const rawOutput = z.object({}).passthrough();
+const args = z.strictObject({
+});
+const rawOutput = z.looseObject({});
+const output = rawOutput;
 
 export const getCurrentUserTool: McpToolDefinition = {
   name: "plaky_get_current_user",
@@ -26,6 +26,7 @@ export const getCurrentUserTool: McpToolDefinition = {
     const result = await request<Record<string, unknown>>({
       method: "GET",
       path: "/v1/public/users/me",
+      expectedStatuses: [200],
       operationId: "getCurrentUser",
     }, ctx.requestOptions);
     rawOutput.parse(result);

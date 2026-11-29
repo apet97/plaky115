@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { docsIndex } from "../esm/runtime/docs-index.js";
+import { docs as docsIndex } from "../esm/tools/curated/search-docs.js";
 import { curatedTools } from "../esm/tools/curated/index.js";
 import { MUTATION_WORKFLOW_IDS, READ_WORKFLOW_IDS, WORKFLOW_IDS } from "../esm/tools/curated/workflow-schemas.js";
 import { workflowRegistry } from "../esm/tools/curated/workflow-registry.js";

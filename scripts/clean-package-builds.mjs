@@ -11,5 +11,7 @@ if (!["sdk", "mcp-server"].includes(pkg)) {
 const root = fileURLToPath(new URL("..", import.meta.url));
 rmSync(join(root, pkg, "esm"), { recursive: true, force: true });
 if (pkg === "mcp-server") {
-  rmSync(join(root, pkg, "bin", "mcp-server.js"), { force: true });
+  for (const file of ["mcp-server.js", "mcp-server.js.map"]) {
+    rmSync(join(root, pkg, "bin", file), { force: true });
+  }
 }

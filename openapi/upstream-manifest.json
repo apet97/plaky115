@@ -3,16 +3,16 @@
   "requestedUrl": "https://docs.plaky.com/",
   "finalUrl": "https://docs.plaky.com/",
   "redirectChain": [],
-  "fetchedAt": "2026-09-06T08:15:06.584Z",
+  "fetchedAt": "2026-11-29T10:31:34.680Z",
   "httpStatus": 200,
   "contentType": "text/html; charset=utf-8",
-  "rawSha256": "e03c50ed74fcf994d670ff1eb9167f3fe437e2e83935def5bc1798f73c06984f",
-  "canonicalSha256": "0aa047cec4b45908b428eff54f5e6b16de1b306486a2ac182eda3b8ddb9bb5c2",
+  "rawSha256": "ca114d3a6ffe8126a208dc6bc9b606c0c5f2ba01207f5a470b88445bf54a9a4d",
+  "canonicalSha256": "c6a26d686890993b4db37cb6419ae3c905ffdc0bcaa254b59840f26ac17e6fae",
   "info": {
     "title": "Plaky API",
     "version": "v1"
   },
-  "operationCount": 32,
+  "operationCount": 35,
   "methodPathKeys": [
     "DELETE /v1/public/spaces/{spaceId}/boards/{boardId}/item-groups/{itemGroupId}",
     "DELETE /v1/public/spaces/{spaceId}/boards/{boardId}/items/{itemId}",
@@ -31,12 +31,14 @@
     "GET /v1/public/spaces/{spaceId}/boards/{boardId}/items/{itemId}/files/{itemFileId}",
     "GET /v1/public/spaces/{spaceId}/boards/{boardId}/items/{itemId}/files/{itemFileId}/download",
     "GET /v1/public/spaces/{spaceId}/boards/{boardId}/items/{itemId}/sub-items",
+    "GET /v1/public/spaces/{spaceId}/boards/{boardId}/items/{itemId}/subscriptions",
     "GET /v1/public/teams",
     "GET /v1/public/teams/{teamId}",
     "GET /v1/public/users",
     "GET /v1/public/users/me",
     "PATCH /v1/public/spaces/{spaceId}/boards/{boardId}/items/{itemId}/fields",
     "PATCH /v1/public/spaces/{spaceId}/boards/{boardId}/items/{itemId}/fields/{itemFieldKey}",
+    "PATCH /v1/public/spaces/{spaceId}/boards/{boardId}/items/{itemId}/group",
     "POST /v1/public/spaces/{spaceId}/boards/{boardId}/item-groups",
     "POST /v1/public/spaces/{spaceId}/boards/{boardId}/items",
     "POST /v1/public/spaces/{spaceId}/boards/{boardId}/items/{itemId}/comments",
@@ -45,8 +47,9 @@
     "PUT /v1/public/spaces/{spaceId}/boards/{boardId}/item-groups/{itemGroupId}/archive",
     "PUT /v1/public/spaces/{spaceId}/boards/{boardId}/items/{itemId}/comments/{itemCommentId}",
     "PUT /v1/public/spaces/{spaceId}/boards/{boardId}/items/{itemId}/comments/{itemCommentId}/reactions",
-    "PUT /v1/public/spaces/{spaceId}/boards/{boardId}/items/{itemId}/files/{itemFileId}"
+    "PUT /v1/public/spaces/{spaceId}/boards/{boardId}/items/{itemId}/files/{itemFileId}",
+    "PUT /v1/public/spaces/{spaceId}/boards/{boardId}/items/{itemId}/subscriptions"
   ],
-  "acceptedAt": "2026-09-06T08:16:11.142Z",
-  "acceptedSha256": "fe3e5bac33564ecd11e4d4d7c8172904883abd967b56500e946db3df2415c1b7"
+  "acceptedAt": "2026-11-29T10:49:13.768Z",
+  "acceptedSha256": "d70685ff1a5578ca062fe6331aabb9f9814a69b6c548aae5b5ef35b1485af4ab"
 }

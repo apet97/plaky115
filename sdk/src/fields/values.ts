@@ -5,9 +5,5 @@ export function fieldValues<T extends FieldValues>(values: T): T {
 }
 
 export function omitUndefined<T extends Record<string, unknown>>(input: T): Partial<T> {
-  const out: Partial<T> = {};
-  for (const [k, v] of Object.entries(input)) {
-    if (v !== undefined) (out as Record<string, unknown>)[k] = v;
-  }
-  return out;
+  return Object.fromEntries(Object.entries(input).filter(([, value]) => value !== undefined)) as Partial<T>;
 }

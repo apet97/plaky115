@@ -1,10 +1,12 @@
-import type { PlakyClient } from "./client.js";
+import { requestObject, type PlakyClient } from "./client.js";
 import { assertPagedResult, paginate, type PaginatedIterator } from "../runtime/pagination.js";
 import type { ResourceRequestOverrides } from "../runtime/types.js";
 import type { StrictPagedResult, UserShape } from "./shapes.js";
 
-export type UserStatus = "ACTIVE" | "PENDING" | "INACTIVE";
-export type UserType = "OWNER" | "ADMIN" | "MEMBER" | "VIEWER";
+const statuses = ["ACTIVE", "PENDING", "INACTIVE"] as const;
+const types = ["OWNER", "ADMIN", "MEMBER", "VIEWER"] as const;
+export type UserStatus = typeof statuses[number];
+export type UserType = typeof types[number];
 
 export type UserListParams = {
   emails?: readonly string[] | undefined;
@@ -18,56 +20,40 @@ export type UserIteratorParams = Omit<UserListParams, "page"> & {
   limit?: number | undefined;
 };
 
-/** Users resource. Access via `client.users`. */
 export class UsersResource {
   constructor(private readonly client: PlakyClient) {}
 
-  /**
-   * List a page of workspace users, optionally filtered by emails, status, or type.
-   *
-   * @param query - Optional `emails`, `status`, `type`, `page`, `pageSize`.
-   * @param options - Per-request overrides.
-   * @returns A page of users with `data` and `hasMore`.
-   */
   async list(query?: UserListParams, options?: ResourceRequestOverrides): Promise<StrictPagedResult<UserShape>> {
+    if (query?.status !== undefined && !statuses.includes(query.status)) throw new RangeError("Invalid user status");
+    if (query?.type !== undefined && !types.includes(query.type)) throw new RangeError("Invalid user type");
+    if (query?.emails !== undefined && new Set(query.emails).size !== query.emails.length) throw new RangeError("Duplicate user emails");
     const response = await this.client.request<unknown>(
       {
         method: "GET",
         path: "/v1/public/users",
         query,
+        queryArrayFormat: { emails: "repeat" },
         operationId: "listUsers",
+        expectedStatuses: [200],
       },
       options,
     );
     return assertPagedResult<UserShape>(response, "listUsers");
   }
 
-  /**
-   * Fetch the user that owns the current API key. Useful as a connectivity and
-   * auth check.
-   *
-   * @param options - Per-request overrides.
-   * @returns The current user.
-   * @throws {import("../runtime/errors.js").PlakyAuthError} If the key is invalid.
-   */
   me(options?: ResourceRequestOverrides): Promise<UserShape> {
-    return this.client.request<UserShape>(
+    return requestObject<UserShape>(
+      this.client,
       {
         method: "GET",
         path: "/v1/public/users/me",
         operationId: "getCurrentUser",
+        expectedStatuses: [200],
       },
       options,
     );
   }
 
-  /**
-   * Lazily iterate users across pages. `limit` is a client-side cap.
-   *
-   * @param opts - Filters plus `pageSize` and optional client-side `limit`.
-   * @param options - Per-request overrides applied to every page request.
-   * @returns An async iterator with `firstPage()` and `toArray()` helpers.
-   */
   iterate(opts: UserIteratorParams = {}, options?: ResourceRequestOverrides): PaginatedIterator<UserShape> {
     const { limit, pageSize, ...query } = opts;
     return paginate<UserShape>(
@@ -79,13 +65,6 @@ export class UsersResource {
     );
   }
 
-  /**
-   * Collect all matching users into an array, walking every page.
-   *
-   * @param opts - Filters plus `pageSize` and optional client-side `limit`.
-   * @param options - Per-request overrides applied to every page request.
-   * @returns Every matching user.
-   */
   async listAll(opts: UserIteratorParams = {}, options?: ResourceRequestOverrides): Promise<UserShape[]> {
     const out: UserShape[] = [];
     for await (const u of this.iterate(opts, options)) out.push(u);

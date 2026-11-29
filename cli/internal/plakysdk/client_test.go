@@ -3,6 +3,7 @@ package plakysdk
 import (
 	"bytes"
 	"context"
+	"crypto/tls"
 	"encoding/json"
 	"errors"
 	"io"
@@ -10,6 +11,7 @@ import (
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -381,7 +383,7 @@ func TestNewPreservesAPIKeyAndCustomHTTPClient(t *testing.T) {
 	if custom.CheckRedirect != nil {
 		t.Fatal("caller-owned HTTP client was mutated")
 	}
-	if client.Timeout() != 7*time.Second {
+	if client.Timeout() != custom.Timeout {
 		t.Fatalf("reported timeout = %s", client.Timeout())
 	}
 	if client.ServerURL() != "https://example.test/base" {
@@ -553,4 +555,237 @@ func (reader *cancelReader) Read([]byte) (int, error) {
 	reader.once.Do(func() { close(reader.started) })
 	<-reader.ctx.Done()
 	return 0, reader.ctx.Err()
+}
+
+type trackedResponseBody struct {
+	io.Reader
+	closed bool
+}
+
+func (b *trackedResponseBody) Close() error { b.closed = true; return nil }
+
+func TestGETRetriesCloseEachResponseAndRespectBudget(t *testing.T) {
+	for _, status := range []int{408, 429, 500, 502, 503, 504, 400, 501, 505} {
+		t.Run(http.StatusText(status), func(t *testing.T) {
+			var bodies []*trackedResponseBody
+			client := testClient(t, roundTripperFunc(func(*http.Request) (*http.Response, error) {
+				if len(bodies) > 0 && !bodies[len(bodies)-1].closed {
+					t.Fatal("retry before closing response")
+				}
+				b := &trackedResponseBody{Reader: strings.NewReader("{}")}
+				bodies = append(bodies, b)
+				r := jsonResponse(status, "")
+				r.Header.Set("Retry-After", "0")
+				r.Body = b
+				return r, nil
+			}))
+			var apiErr *APIError
+			err := client.Do(t.Context(), Request{Method: "GET", Path: "/read"}, nil)
+			if !errors.As(err, &apiErr) || apiErr.Status != status || apiErr.RetryAfterMs == nil || *apiErr.RetryAfterMs != 0 {
+				t.Fatalf("error = %v", err)
+			}
+			want := 3
+			if status == 400 || status == 501 || status == 505 {
+				want = 1
+			}
+			if len(bodies) != want || !bodies[len(bodies)-1].closed {
+				t.Fatalf("got %d calls, want %d closed responses", len(bodies), want)
+			}
+		})
+	}
+}
+
+func TestGETRecoversFromTransientTransportError(t *testing.T) {
+	calls := 0
+	client := testClient(t, roundTripperFunc(func(*http.Request) (*http.Response, error) {
+		calls++
+		if calls == 1 {
+			return nil, io.ErrUnexpectedEOF
+		}
+		return jsonResponse(200, `{"ok":true}`), nil
+	}))
+	var out map[string]any
+	if err := client.Do(t.Context(), Request{Method: "GET", Path: "/read"}, &out); err != nil || out["ok"] != true || calls != 2 {
+		t.Fatalf("out %v, calls %d, err %v", out, calls, err)
+	}
+}
+
+func TestWritesAreSingleAttemptEvenWithIdempotency(t *testing.T) {
+	for _, method := range []string{"POST", "PUT", "PATCH", "DELETE"} {
+		for _, transportFailure := range []bool{false, true} {
+			calls := 0
+			client := testClient(t, roundTripperFunc(func(r *http.Request) (*http.Response, error) {
+				calls++
+				if r.Header.Get("Idempotency-Key") != "write-once" {
+					t.Fatal("missing explicit idempotency key")
+				}
+				if transportFailure {
+					return nil, io.ErrUnexpectedEOF
+				}
+				return jsonResponse(503, ""), nil
+			}))
+			req := Request{Method: method, Path: "/write", Idempotency: "write-once"}
+			if err := client.Do(t.Context(), req, nil); err == nil || calls != 1 {
+				t.Fatalf("%s made %d calls, err %v", method, calls, err)
+			}
+		}
+	}
+}
+
+func TestRetryAfterDateClampAndCancellation(t *testing.T) {
+	now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	for raw, want := range map[string]int64{"0": 0, "3": 3000, "61": 60000, now.Add(2 * time.Minute).Format(http.TimeFormat): 60000, now.Add(5 * time.Second).Format(http.TimeFormat): 5000, now.Add(-time.Hour).Format(http.TimeFormat): 0} {
+		got := parseRetryAfter(raw, now)
+		if got == nil || *got != want {
+			t.Fatalf("Retry-After %s = %v", raw, got)
+		}
+	}
+	for _, raw := range []string{"", "-1", "+1", "1.5", "1e2", "tomorrow", "99999999999999999999999"} {
+		if parseRetryAfter(raw, now) != nil {
+			t.Fatalf("accepted %q", raw)
+		}
+	}
+	delay, ok := retryDelay(&APIError{Status: 429, RetryAfterMs: parseRetryAfter("99999999999999999999999", now)}, 0)
+	if !ok || delay != 100*time.Millisecond {
+		t.Fatalf("delay %v", delay)
+	}
+	calls := 0
+	ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
+	defer cancel()
+	client := testClient(t, roundTripperFunc(func(*http.Request) (*http.Response, error) {
+		calls++
+		r := jsonResponse(429, "")
+		r.Header.Set("Retry-After", "60")
+		return r, nil
+	}))
+	if err := client.Do(ctx, Request{Method: "GET", Path: "/slow"}, nil); !errors.Is(err, context.DeadlineExceeded) || calls != 1 {
+		t.Fatalf("err %v, calls %d", err, calls)
+	}
+}
+
+func TestMalformedCreatedIDsAndSignedMetadataFailAtOperationBoundary(t *testing.T) {
+	for _, value := range []string{`"01"`, `"9223372036854775808"`, "1e2", "1.0", "1.5", "-0", "-1", "true", "null", "{}"} {
+		client := testClient(t, roundTripperFunc(func(r *http.Request) (*http.Response, error) {
+			status := 200
+			if r.Method == http.MethodPost {
+				status = 201
+			}
+			return jsonResponse(status, `{"id":`+value+`,"expiresInSeconds":`+value+`,"url":"https://example.test/file"}`), nil
+		}))
+		if _, err := client.CreateItem(t.Context(), CreateItemOptions{SpaceId: "1", BoardId: "2", JSONBody: map[string]any{}}); err == nil {
+			t.Errorf("accepted id %s", value)
+		}
+		if _, err := client.GetItemFileDownload(t.Context(), GetItemFileDownloadOptions{SpaceId: "1", BoardId: "2", ItemId: "3", ItemFileId: "4"}); err == nil {
+			t.Errorf("accepted expiry %s", value)
+		}
+	}
+	for _, link := range []string{"https://", "https:///file", "https://?private", "https://bad host/private", "https://:443/private", "https://example.test/%zz", "http://example.test/private"} {
+		err := ValidateResponseShape("download", "json-object", map[string]any{"url": link}, nil, false, true)
+		if err == nil || strings.Contains(err.Error(), link) {
+			t.Fatal("accepted or exposed invalid download URL")
+		}
+	}
+}
+
+func TestMultipartEarlyRejectionClosesResponse(t *testing.T) {
+	b := &trackedResponseBody{Reader: strings.NewReader("rejected")}
+	client := testClient(t, roundTripperFunc(func(*http.Request) (*http.Response, error) {
+		return &http.Response{StatusCode: 413, Header: make(http.Header), Body: b}, nil
+	}))
+	var apiErr *APIError
+	err := client.Do(t.Context(), Request{Method: "POST", Path: "/upload", Multipart: &MultipartFileBody{FileName: "test", Reader: strings.NewReader("upload")}}, nil)
+	if !errors.As(err, &apiErr) || apiErr.Status != 413 || !b.closed {
+		t.Fatalf("closed %v, err %v", b.closed, err)
+	}
+}
+
+func TestMultipartCancellationInterruptsBlockedSourceRead(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	source, producer := io.Pipe()
+	defer producer.Close()
+	started := make(chan struct{})
+	client := testClient(t, roundTripperFunc(func(r *http.Request) (*http.Response, error) {
+		close(started)
+		_, err := io.Copy(io.Discard, r.Body)
+		return nil, err
+	}))
+	result := make(chan error, 1)
+	go func() {
+		result <- client.Do(ctx, Request{Method: "POST", Path: "/upload", Multipart: &MultipartFileBody{FileName: "source", Reader: source}}, nil)
+	}()
+	<-started
+	cancel()
+	select {
+	case err := <-result:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("err = %v", err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("canceled upload still reading source")
+	}
+}
+
+func TestGETDoesNotRetryMalformedJSON(t *testing.T) {
+	calls := 0
+	client := testClient(t, roundTripperFunc(func(*http.Request) (*http.Response, error) { calls++; return jsonResponse(200, `{"id":`), nil }))
+	var out any
+	if err := client.Do(t.Context(), Request{Method: "GET", Path: "/read"}, &out); err == nil || calls != 1 {
+		t.Fatalf("calls %d, err %v", calls, err)
+	}
+}
+
+func TestWriteTransportUsesFreshHTTP1Connections(t *testing.T) {
+	transport := &http.Transport{ForceAttemptHTTP2: true, TLSClientConfig: &tls.Config{NextProtos: []string{"h2", "http/1.1"}}}
+	c, err := New(ClientOptions{APIKey: "fixture", HTTPClient: &http.Client{Transport: transport}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	write := c.writeHTTP.Transport.(*http.Transport)
+	if !write.DisableKeepAlives || write.Protocols.HTTP2() || !slices.Equal(write.TLSClientConfig.NextProtos, []string{"http/1.1"}) {
+		t.Fatal("write transport allows pooled or HTTP/2 retries")
+	}
+	if c.http.Transport != transport || !slices.Contains(transport.TLSClientConfig.NextProtos, "h2") || transport.DisableKeepAlives {
+		t.Fatal("write policy mutated the read transport")
+	}
+}
+
+func TestUndocumentedSuccessStatuses(t *testing.T) {
+	for _, method := range []string{"GET", "PATCH"} {
+		calls := 0
+		client := testClient(t, roundTripperFunc(func(*http.Request) (*http.Response, error) {
+			calls++
+			r := jsonResponse(202, "unreadable")
+			r.Header.Set("X-Request-ID", "req-202")
+			return r, nil
+		}))
+		var out any
+		err := client.Do(t.Context(), Request{Method: method, Path: "/op", ExpectedStatuses: []int{200, 201}}, &out)
+		var unexpected *UnexpectedStatusError
+		if err == nil || calls != 1 || out != nil {
+			t.Fatalf("%s: calls %d, result %v, err %v", method, calls, out, err)
+		}
+		if method == "PATCH" {
+			if !errors.As(err, &unexpected) || unexpected.Status != 202 || unexpected.RequestID != "req-202" {
+				t.Fatalf("write error %v", err)
+			}
+		} else if errors.As(err, &unexpected) || !strings.Contains(err.Error(), "decode response") {
+			t.Fatalf("read error %v", err)
+		}
+	}
+}
+
+func TestUnreadableErrorBodyPreservesHTTPStatus(t *testing.T) {
+	calls := 0
+	client := testClient(t, roundTripperFunc(func(*http.Request) (*http.Response, error) {
+		calls++
+		r := jsonResponse(501, "")
+		r.Body = &errorReadCloser{err: io.ErrUnexpectedEOF}
+		return r, nil
+	}))
+	var apiErr *APIError
+	err := client.Do(t.Context(), Request{Method: "GET", Path: "/read"}, nil)
+	if calls != 1 || !errors.As(err, &apiErr) || apiErr.Status != 501 || !errors.Is(err, io.ErrUnexpectedEOF) {
+		t.Fatalf("calls %d, error %v", calls, err)
+	}
 }

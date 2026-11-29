@@ -35,3 +35,20 @@ test("getRequestId accepts common request id headers", () => {
   assert.equal(getRequestId(new Headers({ "request-id": "req_2" })), "req_2");
   assert.equal(getRequestId(new Headers({ "x-correlation-id": "req_3" })), "req_3");
 });
+
+test("runtimes without reviver source retain exact numbers and ordinary string keys and values", async () => {
+  const parse = JSON.parse;
+  try {
+    JSON.parse = (source, reviver) => parse(source, reviver && function (key, value) { return reviver.call(this, key, value); });
+    const legacy = await import("../esm/runtime/internal/responses.js?legacy-json");
+    const decoded = legacy.parseJSONPreservingInt64('{"n1":"n2","escaped\\\"":"s1","__proto__":1E+100,"list":[9223372036854775807,1.0000000000000001]}');
+    assert.equal(decoded.n1, "n2");
+    assert.equal(decoded['escaped"'], "s1");
+    assert.equal(legacy.sourceNumber(decoded, "__proto__", decoded["__proto__"]), "1E+100");
+    assert.deepEqual(decoded.list, ["9223372036854775807", 1]);
+    assert.equal(legacy.sourceNumber(decoded.list, "1", 1), "1.0000000000000001");
+    assert.throws(() => legacy.parseJSONPreservingInt64("{1:2}"), SyntaxError);
+  } finally {
+    JSON.parse = parse;
+  }
+});

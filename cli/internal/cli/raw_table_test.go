@@ -13,14 +13,13 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"unicode"
 )
 
-// rawRecording captures the single request a raw command emits so a table case
-// can assert method + path + query + body wiring against the served response.
 type rawRecording struct {
-	called      bool
+	calls       atomic.Int32
 	method      string
 	escapedPath string
 	query       map[string][]string
@@ -40,13 +39,10 @@ type rawMultipart struct {
 	bytes       []byte
 }
 
-// rawRecorder returns an httptest server that records the first request and
-// replies with a fixed JSON document so the CLI prints a decodable result.
 func rawRecorder(t *testing.T) (*httptest.Server, *rawRecording) {
 	t.Helper()
 	rec := &rawRecording{}
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		rec.called = true
 		rec.method = r.Method
 		rec.escapedPath = r.URL.EscapedPath()
 		rec.query = map[string][]string(r.URL.Query())
@@ -60,13 +56,19 @@ func rawRecorder(t *testing.T) (*httptest.Server, *rawRecording) {
 				if parseErr == nil && mediaType == "multipart/form-data" {
 					rec.multipart, rec.err = parseMultipart(raw, params["boundary"])
 				} else {
-					rec.err = json.Unmarshal(raw, &rec.body)
+					decoder := json.NewDecoder(bytes.NewReader(raw))
+					decoder.UseNumber()
+					rec.err = decoder.Decode(&rec.body)
 				}
 			} else if err != nil {
 				rec.err = err
 			}
 		}
+		rec.calls.Add(1)
 		w.Header().Set("Content-Type", "application/json")
+		if r.Method == http.MethodPost && (strings.HasSuffix(r.URL.Path, "/items") || strings.HasSuffix(r.URL.Path, "/files") || strings.HasSuffix(r.URL.Path, "/item-groups")) {
+			w.WriteHeader(http.StatusCreated)
+		}
 		switch {
 		case r.Method == http.MethodDelete || strings.HasSuffix(r.URL.Path, "/archive"):
 			w.WriteHeader(http.StatusOK)
@@ -113,23 +115,20 @@ func readAllBody(r *http.Request) ([]byte, error) {
 	return buf.Bytes(), nil
 }
 
-// rawCase is one row of the raw-surface wiring table.
 type rawCase struct {
 	name        string
 	operationID string
-	// args are appended after "raw" (the subcommand and its flags).
-	args []string
-	// stdin, when set, is fed to the command (used for --body @-).
-	stdin string
+	args        []string
+	stdin       string
 
 	wantMethod      string
-	wantPath        string              // expected r.URL.EscapedPath()
-	wantQuery       map[string][]string // expected decoded query params
-	wantBody        map[string]any      // expected decoded JSON request body (writes)
+	wantPath        string
+	wantQuery       map[string][]string
+	wantBody        map[string]any
 	wantMultipart   *rawMultipart
-	checkJSON       bool   // assert stdout is indented JSON echoing the response
-	wantErr         string // when set, Execute must fail with this substring
-	wantNoCall      bool   // when set, the API must not be reached
+	checkJSON       bool
+	wantErr         string
+	wantNoCall      bool
 	wantIdempotency string
 }
 
@@ -164,7 +163,6 @@ type rawOperation struct {
 
 func rawCommandCases() []rawCase {
 	return []rawCase{
-		// ---- reads / lists: method, path, query wiring ----
 		{
 			name:        "list-spaces with pagination and expand",
 			operationID: "listSpaces",
@@ -207,12 +205,18 @@ func rawCommandCases() []rawCase {
 		{
 			name:        "list-items path params and every query flag",
 			operationID: "listItems",
-			args:        []string{"list-items", "--space-id", "1", "--board-id", "2", "--board-view-id", "4", "--parent-id", "3", "--subitems-behaviour", "EMBED", "--page", "5", "--page-size", "9", "--expand", "space,board"},
+			args:        []string{"list-items", "--space-id", "1", "--board-id", "2", "--board-view-id", "0", "--parent-id", "3", "--subitems-behaviour", "EMBED", "--page", "5", "--page-size", "9", "--expand", "space,board"},
 			wantMethod:  http.MethodGet,
 			wantPath:    "/v1/public/spaces/1/boards/2/items",
 			wantQuery: rawQuery(
-				"boardViewId", "4", "parentId", "3", "subitemsBehaviour", "EMBED", "page", "5", "pageSize", "9", "expand", "space,board",
+				"boardViewId", "0", "parentId", "3", "subitemsBehaviour", "EMBED", "page", "5", "pageSize", "9", "expand", "space,board",
 			),
+		},
+		{
+			name:       "list-items omits unspecified int64 filters",
+			args:       []string{"list-items", "--space-id", "1", "--board-id", "2"},
+			wantMethod: http.MethodGet,
+			wantPath:   "/v1/public/spaces/1/boards/2/items",
 		},
 		{
 			name:        "get-space single param plus expand",
@@ -359,7 +363,23 @@ func rawCommandCases() []rawCase {
 			wantPath:    "/v1/public/spaces/1/boards/2/items/3/files/4/download",
 		},
 
-		// ---- writes: method, path, JSON body wiring ----
+		{
+			name: "move item to group", operationID: "moveItemToGroup",
+			args:       []string{"move-item-to-group", "--space-id", "1", "--board-id", "2", "--item-id", "3", "--body", `{"itemGroupId":9223372036854775807}`},
+			wantMethod: http.MethodPatch, wantPath: "/v1/public/spaces/1/boards/2/items/3/group",
+			wantBody: map[string]any{"itemGroupId": json.Number("9223372036854775807")},
+		},
+		{
+			name: "get subscriptions", operationID: "getSubscriptions",
+			args:       []string{"get-subscriptions", "--space-id", "1", "--board-id", "2", "--item-id", "3"},
+			wantMethod: http.MethodGet, wantPath: "/v1/public/spaces/1/boards/2/items/3/subscriptions",
+		},
+		{
+			name: "override subscriptions", operationID: "overrideSubscriptions",
+			args:       []string{"override-subscriptions", "--space-id", "1", "--board-id", "2", "--item-id", "3", "--body", `{"userIds":[]}`, "--confirm"},
+			wantMethod: http.MethodPut, wantPath: "/v1/public/spaces/1/boards/2/items/3/subscriptions",
+			wantBody: map[string]any{"userIds": []any{}},
+		},
 		{
 			name:        "create-item inline body",
 			operationID: "createItem",
@@ -409,7 +429,6 @@ func rawCommandCases() []rawCase {
 			wantBody:    map[string]any{"reactions": []any{map[string]any{"value": "1f44d"}}},
 		},
 
-		// ---- deletes: --confirm gate satisfied ----
 		{
 			name:        "delete-item with confirm",
 			operationID: "deleteItem",
@@ -425,7 +444,6 @@ func rawCommandCases() []rawCase {
 			wantPath:    "/v1/public/spaces/1/boards/2/items/3/comments/5",
 		},
 
-		// ---- path identifier validation and non-ID escaping ----
 		{
 			name:       "get-space preserves maximum signed int64 ID",
 			args:       []string{"get-space", "--space-id", "9223372036854775807"},
@@ -446,7 +464,6 @@ func rawCommandCases() []rawCase {
 			wantBody:   map[string]any{},
 		},
 
-		// ---- required-input gates: API must not be reached ----
 		{
 			name:       "create-item missing body",
 			args:       []string{"create-item", "--space-id", "1", "--board-id", "2"},
@@ -528,8 +545,8 @@ func TestRawCommandsTableDriven(t *testing.T) {
 		}
 		t.Fatalf("raw table covers %d/%d metadata operations; missing %v", len(covered), len(operations), missing)
 	}
-	if len(operations) != 32 {
-		t.Fatalf("operation metadata contains %d operations, want 32", len(operations))
+	if len(operations) != 35 {
+		t.Fatalf("operation metadata contains %d operations, want 35", len(operations))
 	}
 
 	for _, tc := range cases {
@@ -551,7 +568,7 @@ func TestRawCommandsTableDriven(t *testing.T) {
 				if !strings.Contains(err.Error(), tc.wantErr) {
 					t.Fatalf("error = %q, want substring %q", err.Error(), tc.wantErr)
 				}
-				if tc.wantNoCall && rec.called {
+				if tc.wantNoCall && rec.calls.Load() != 0 {
 					t.Fatalf("API was reached for a case that must short-circuit")
 				}
 				return
@@ -560,8 +577,8 @@ func TestRawCommandsTableDriven(t *testing.T) {
 			if err != nil {
 				t.Fatalf("unexpected error: %v\noutput:\n%s", err, out)
 			}
-			if !rec.called {
-				t.Fatal("API was not reached")
+			if rec.calls.Load() != 1 {
+				t.Fatalf("wire calls = %d, want 1", rec.calls.Load())
 			}
 			if rec.method != tc.wantMethod {
 				t.Fatalf("method = %s, want %s", rec.method, tc.wantMethod)
@@ -575,8 +592,6 @@ func TestRawCommandsTableDriven(t *testing.T) {
 					t.Fatalf("query[%q] = %v, want %v", key, got, want)
 				}
 			}
-			// Query keys not listed in wantQuery must be absent (covers the
-			// "no stray params" expectation, e.g. expand only when requested).
 			allowed := map[string]bool{}
 			for key := range tc.wantQuery {
 				allowed[key] = true
@@ -819,7 +834,7 @@ func TestRawJSONCommandsRejectMissingAndInvalidBody(t *testing.T) {
 				if err == nil || !strings.Contains(err.Error(), probe.wantErr) {
 					t.Fatalf("error = %v, want %q; output %s", err, probe.wantErr, out)
 				}
-				if rec.called {
+				if rec.calls.Load() != 0 {
 					t.Fatal("invalid JSON command reached the API")
 				}
 				if strings.Contains(out+err.Error(), "from-flag") {
@@ -851,7 +866,7 @@ func TestRawUploadItemFileValidationAndMultipart(t *testing.T) {
 			if err == nil || !strings.Contains(err.Error(), probe.wantErr) {
 				t.Fatalf("error = %v, want %q; output %s", err, probe.wantErr, out)
 			}
-			if rec.called {
+			if rec.calls.Load() != 0 {
 				t.Fatal("invalid upload reached the API")
 			}
 		})
@@ -879,7 +894,7 @@ func TestRawUploadItemFileValidationAndMultipart(t *testing.T) {
 	})
 }
 
-func TestRawArchiveAndDeletesRequireConfirmationAndSendNoBody(t *testing.T) {
+func TestRawDestructiveCommandsRequireConfirmation(t *testing.T) {
 	operations := loadRawOperations(t)
 	for _, tc := range rawCommandCases() {
 		operation, ok := operations[tc.operationID]
@@ -894,7 +909,7 @@ func TestRawArchiveAndDeletesRequireConfirmationAndSendNoBody(t *testing.T) {
 			if err == nil || !strings.Contains(err.Error(), "--confirm is required") {
 				t.Fatalf("missing confirmation error = %v; output %s", err, out)
 			}
-			if rec.called {
+			if rec.calls.Load() != 0 {
 				t.Fatal("unconfirmed destructive command reached the API")
 			}
 
@@ -902,12 +917,8 @@ func TestRawArchiveAndDeletesRequireConfirmationAndSendNoBody(t *testing.T) {
 			if err != nil {
 				t.Fatalf("confirmed command failed: %v\n%s", err, out)
 			}
-			if len(rec.rawBody) != 0 || rec.contentType != "" {
-				t.Fatalf("confirmed bodyless command sent %d bytes with content-type %q", len(rec.rawBody), rec.contentType)
-			}
-			if out != "ok\n" {
-				t.Fatalf("void receipt = %q", out)
-			}
+			assertRawRequestKind(t, operation, rec)
+			assertRawOutput(t, operation, out)
 		})
 	}
 }
@@ -986,8 +997,6 @@ func withoutFlag(args []string, name string) []string {
 	return out
 }
 
-// TestRawCreateItemBodySources exercises the three --body sources that the table
-// cannot express inline: a @file path, @- stdin, and a missing file error.
 func TestRawCreateItemBodySources(t *testing.T) {
 	t.Setenv("PLAKY115_API_KEY", "")
 	t.Setenv("PLAKY115_API_KEY_AUTH", "")
@@ -1035,14 +1044,12 @@ func TestRawCreateItemBodySources(t *testing.T) {
 		if !strings.Contains(err.Error(), "read --body file") {
 			t.Fatalf("error = %v", err)
 		}
-		if rec.called {
+		if rec.calls.Load() != 0 {
 			t.Fatal("API reached despite unreadable body file")
 		}
 	})
 }
 
-// jsonEqual compares two decoded JSON values by re-marshaling, which normalizes
-// map ordering and numeric representation.
 func jsonEqual(a, b any) bool {
 	ab, err := json.Marshal(a)
 	if err != nil {

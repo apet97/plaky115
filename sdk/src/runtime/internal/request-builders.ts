@@ -1,3 +1,4 @@
+import { idPathSegment } from "../../client/path.js";
 import { buildUserAgent } from "../user-agent.js";
 import type { PlakyRequestOptions, RawRequest } from "../http.js";
 import type { HeaderProvider, QueryParams } from "../types.js";
@@ -8,9 +9,8 @@ export async function buildHeaders(req: RawRequest, opts: PlakyRequestOptions): 
   headers.set("User-Agent", opts.userAgent ?? buildUserAgent());
 
   const apiKey = await resolveApiKey(opts.apiKey);
-  headers.set("X-API-Key", apiKey);
-
   mergeHeadersInto(headers, await resolveHeaders(opts.headers));
+  headers.set("X-API-Key", apiKey);
 
   if (req.body !== undefined) {
     setContentTypeIfNeeded(req.body, headers);
@@ -23,14 +23,9 @@ export async function buildHeaders(req: RawRequest, opts: PlakyRequestOptions): 
   return headers;
 }
 
-// Query parameters the Plaky spec declares with `explode: false`: their array
-// values must be serialized as one comma-joined value (`?expand=a,b`) rather
-// than repeated keys (`?expand=a&expand=b`). The live API accepts both forms,
-// but comma-join is the spec-aligned serialization. All other array params keep
-// the default `explode: true` (repeated-key) behavior.
-const EXPLODE_FALSE_PARAMS = new Set<string>(["expand"]);
+const defaultArrayFormat: NonNullable<RawRequest["queryArrayFormat"]> = { expand: "comma" };
 
-export function buildUrl(server: string, path: string, query?: QueryParams): string {
+export function buildUrl(server: string, path: string, query?: QueryParams, arrayFormat?: RawRequest["queryArrayFormat"]): string {
   const base = server.endsWith("/") ? server : `${server}/`;
   const url = new URL(path.replace(/^\//, ""), base);
 
@@ -40,7 +35,7 @@ export function buildUrl(server: string, path: string, query?: QueryParams): str
 
       if (isQueryArray(value)) {
         if (value.length === 0) continue;
-        if (EXPLODE_FALSE_PARAMS.has(key)) {
+        if ((arrayFormat?.[key] ?? defaultArrayFormat[key]) === "comma") {
           url.searchParams.set(key, value.map(formatQueryValue).join(","));
         } else {
           for (const item of value) url.searchParams.append(key, formatQueryValue(item));
@@ -68,7 +63,7 @@ export function mergeHeadersInto(target: Headers, source?: HeadersInit): void {
   });
 }
 
-export function serializeBody(body: unknown, headers: Headers): BodyInit | undefined {
+export function serializeBody(body: unknown, headers: Headers, operationId?: string): BodyInit | undefined {
   if (body === undefined || body === null) return undefined;
   if (isBodyInit(body)) return body;
 
@@ -76,8 +71,34 @@ export function serializeBody(body: unknown, headers: Headers): BodyInit | undef
     headers.set("Content-Type", "application/json");
   }
 
-  return JSON.stringify(body);
+  const idFields = operationId === undefined ? undefined : bodyIdFields.get(operationId);
+  if (!idFields || typeof body !== "object" || Array.isArray(body)) return JSON.stringify(body);
+  const entries: string[] = [];
+  for (const [key, value] of Object.entries(body)) {
+    if (value === undefined) continue;
+    let token: string | undefined;
+    if (idFields.includes(key)) {
+      if (key.endsWith("Ids")) {
+        if (!Array.isArray(value)) throw new TypeError(`${key} must be an array`);
+        token = `[${Array.from(value, idPathSegment).join(",")}]`;
+      } else {
+        token = idPathSegment(value);
+      }
+    } else {
+      token = JSON.stringify(value);
+    }
+    if (token !== undefined) entries.push(`${JSON.stringify(key)}:${token}`);
+  }
+  return `{${entries.join(",")}}`;
 }
+
+const bodyIdFields = new Map<string, readonly string[]>([
+  ["createItem", ["groupId", "parentId", "subscribedTeamIds", "subscribedUserIds"]],
+  ["moveItemToGroup", ["itemGroupId"]],
+  ["overrideSubscriptions", ["userIds", "teamIds"]],
+  ["createItemComment", ["repliesToId"]],
+  ["updateItemComment", ["repliesToId"]],
+]);
 
 async function resolveApiKey(apiKey: PlakyRequestOptions["apiKey"]): Promise<string> {
   const resolved = await (typeof apiKey === "function" ? apiKey() : apiKey);

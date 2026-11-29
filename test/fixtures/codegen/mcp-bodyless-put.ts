@@ -1,12 +1,12 @@
 // AUTO-GENERATED. Source: openapi/plaky115-operation-metadata.json operationId=archiveWidget
-import { z } from "zod/v3";
+import { z } from "zod";
 import { request } from "plaky115/runtime/http.js";
 import type { McpToolDefinition } from "../../runtime/types.js";
 
-const args = z.object({
-  widgetId: z.string().describe("Widget identifier."),
-}).strict();
-const output = z.object({ ok: z.boolean() });
+const args = z.strictObject({
+  widgetId: z.string().refine(value => value !== "" && value !== "." && value !== "..", "invalid path segment").describe("Widget identifier."),
+});
+const output = z.object({ ok: z.boolean(), receipts: z.array(z.unknown()) });
 
 export const archiveWidgetTool: McpToolDefinition = {
   name: "plaky_archive_widget",
@@ -31,11 +31,12 @@ export const archiveWidgetTool: McpToolDefinition = {
         await request<void>({
           method: "PUT",
           path: `/v1/widgets/${encodeURIComponent(String(parsed.widgetId))}/archive`,
+          expectedStatuses: [200],
           responseType: "void",
           operationId: "archiveWidget",
         }, ctx.requestOptions);
       },
     });
-    return ctx.respond({ ok: true }, { compactKind: "raw" });
+    return ctx.respond({ ok: true }, { compactKind: "raw", includeReceipts: true });
   },
 };

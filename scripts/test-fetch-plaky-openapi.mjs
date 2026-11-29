@@ -36,14 +36,14 @@ test("fetch acquisition handles JSON, YAML, and embedded HTML sources", async (t
       assert.equal(result.exitCode, 0);
       const current = join(parent, "current");
       const provenance = JSON.parse(await readFile(join(current, "provenance.json"), "utf8"));
-      assert.equal(provenance.operationCount, 32);
+      assert.equal(provenance.operationCount, 35);
       assert.equal(provenance.sourceUrl, "https://docs.plaky.com/openapi");
       assert.equal(provenance.requestedUrl, "https://docs.plaky.com/openapi");
       assert.equal(provenance.finalUrl, "https://docs.plaky.com/openapi");
       assert.deepEqual(provenance.redirectChain, []);
       assert.equal(provenance.fetchedAt, "2026-07-26T20:00:00.000Z");
       assert.equal(provenance.contentType, contentType);
-      assert.equal(provenance.methodPathKeys.length, 32);
+      assert.equal(provenance.methodPathKeys.length, 35);
       assert.match(provenance.rawSha256, /^[a-f0-9]{64}$/);
       assert.match(provenance.canonicalSha256, /^[a-f0-9]{64}$/);
       assert.equal((await readFile(join(current, "raw-source"), "utf8")), source);
@@ -54,7 +54,7 @@ test("fetch acquisition handles JSON, YAML, and embedded HTML sources", async (t
   }
 });
 
-test("file acquisition replaces current evidence and reports twelve-path hold point", async () => {
+test("file acquisition replaces current evidence and reports missing and unexpected routes across the full inventory", async () => {
   const parent = await temporaryParent();
   const current = join(parent, "current");
   await writeFile(join(parent, "source.json"), JSON.stringify(fixtureSpec()));
@@ -68,8 +68,8 @@ test("file acquisition replaces current evidence and reports twelve-path hold po
   });
 
   assert.equal(result.exitCode, 3);
-  assert.equal(result.missing.length, 12);
-  assert.equal(result.unexpected.length, 0);
+  assert.deepEqual(result.missing, expected.operations);
+  assert.deepEqual(result.unexpected.map(({ path }) => path).sort(), ["/fixture/one", "/fixture/two"]);
   await assert.rejects(readFile(join(current, "stale"), "utf8"), /ENOENT/);
   assert.equal(JSON.parse(await readFile(join(current, "provenance.json"), "utf8")).operationCount, 2);
   await rm(parent, { recursive: true, force: true });

@@ -2,29 +2,26 @@ package plakysdk
 
 import (
 	"fmt"
+	"net/http"
 	"regexp"
+	"strconv"
 	"strings"
+	"time"
 	"unicode/utf8"
 )
 
 const (
+	downloadFailed        = "item file download failed"
 	apiKeyRedactionMarker = "[REDACTED_PLAKY_API_KEY]"
-	// MaxErrorDisplayBytes bounds text that can reach a terminal or machine
-	// error envelope. Response bodies have a separate transport cap.
-	MaxErrorDisplayBytes = 4 * 1024
+	MaxErrorDisplayBytes  = 4 * 1024
 )
 
 var apiKeyPattern = regexp.MustCompile(`plk_[A-Za-z0-9_-]+`)
 
-// RedactSecrets masks every Plaky-style API key in s with the canonical marker.
-// This is the single redaction helper shared by the SDK error decoder and CLI.
 func RedactSecrets(s string) string {
 	return apiKeyPattern.ReplaceAllString(s, apiKeyRedactionMarker)
 }
 
-// SafeErrorText returns a redacted, single-line, UTF-8-safe error suitable for
-// terminal and JSON presentation. It intentionally does not change stored
-// transport diagnostics; callers use it only at the presentation boundary.
 func SafeErrorText(s string) string {
 	safe := RedactSecrets(s)
 	var out strings.Builder
@@ -53,20 +50,80 @@ func minInt(left, right int) int {
 }
 
 type APIError struct {
+	Status       int
+	Message      string
+	RequestID    string
+	Body         []byte
+	RetryAfterMs *int64
+	cause        error
+}
+
+func (e *APIError) Unwrap() error { return e.cause }
+
+func maskedRequestID(id string) string {
+	if id == "" {
+		return ""
+	}
+	return "[REDACTED]"
+}
+
+type DecodeError struct {
 	Status    int
-	Message   string
 	RequestID string
-	Body      []byte
+	Message   string
+}
+
+func (e *DecodeError) Error() string {
+	return formatStatusError(e.Status, e.RequestID, e.Message)
+}
+
+type UnexpectedStatusError struct {
+	Status    int
+	RequestID string
+	sensitive bool
+}
+
+func (e *UnexpectedStatusError) Error() string {
+	if e.sensitive {
+		return formatStatusError(e.Status, e.RequestID, downloadFailed)
+	}
+	return formatStatusError(e.Status, e.RequestID, "ambiguous write outcome: unexpected HTTP status")
 }
 
 func (e *APIError) Error() string {
-	if e.RequestID != "" {
-		return fmt.Sprintf("plaky API error (status=%d, request=%s): %s", e.Status, e.RequestID, e.Message)
-	}
-	return fmt.Sprintf("plaky API error (status=%d): %s", e.Status, e.Message)
+	return formatStatusError(e.Status, e.RequestID, e.Message)
 }
 
-func decodeError(status int, body []byte, reqID string) error {
+func formatStatusError(status int, requestID, message string) string {
+	if requestID != "" {
+		return fmt.Sprintf("plaky API error (status=%d, request=%s): %s", status, requestID, message)
+	}
+	return fmt.Sprintf("plaky API error (status=%d): %s", status, message)
+}
+
+func decodeError(status int, body []byte, header http.Header) *APIError {
 	redacted := RedactSecrets(string(body))
-	return &APIError{Status: status, Message: redacted, RequestID: reqID, Body: []byte(redacted)}
+	return &APIError{Status: status, Message: redacted, RequestID: header.Get("X-Request-ID"), RetryAfterMs: parseRetryAfter(header.Get("Retry-After"), time.Now()), Body: []byte(redacted)}
+}
+
+func parseRetryAfter(raw string, now time.Time) *int64 {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return nil
+	}
+	var ms int64
+	if strings.Trim(raw, "0123456789") == "" {
+		seconds, err := strconv.ParseUint(raw, 10, 64)
+		if err != nil {
+			return nil
+		}
+		ms = int64(min(seconds, 60)) * 1000
+	} else {
+		deadline, err := http.ParseTime(raw)
+		if err != nil {
+			return nil
+		}
+		ms = min(int64(60000), max(int64(0), deadline.Sub(now).Milliseconds()))
+	}
+	return &ms
 }

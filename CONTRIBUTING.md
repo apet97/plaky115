@@ -8,8 +8,9 @@ workspace data.
 
 ## Setup
 
-Requirements: Node.js `>=22.12`, Bun `1.2.17`, Go `1.26.x`, Ruby `3.3`, and
-GoReleaser for release checks.
+Use Node.js `>=22.12`, Go `1.26.11`, Ruby `3.3`, and Java 21 with pinned TLA+
+tools `v1.7.4` (`TLA2TOOLS_JAR` for `verify:formal`). The package builds pin
+TypeScript `7.0.2`. Release checks use GoReleaser `2.15.2`.
 
 ```bash
 git clone https://github.com/apet97/plaky115.git
@@ -28,6 +29,7 @@ npm --prefix mcp-server ci
 | Curated CLI | `cli/internal/cli/` |
 | Curated MCP | `mcp-server/src/tools/curated/` |
 | Raw CLI/MCP or Go operations | owning generator under `scripts/lib/` |
+| Formal safety models | `verification/tla/`, `scripts/verify-formal.mjs`, `.agents/skills/verify-plaky-safety/SKILL.md` |
 | Public docs | root/package README or focused file under `docs/` |
 
 Never hand-edit an `AUTO-GENERATED` file. Run `npm run generate:all` after
@@ -49,7 +51,9 @@ Before opening a pull request, run:
 
 ```bash
 npm run verify
+npm run verify:formal
 npm run audit:all
+npm run govulncheck
 npm run secret:scan
 git diff --check
 ```

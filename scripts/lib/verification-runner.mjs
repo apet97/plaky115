@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
-import { mkdtemp, rm, symlink } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, realpath, rm, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -138,15 +138,15 @@ export function runBoundedCommand(command, args = [], options = {}) {
     const terminate = () => {
       if (child.exitCode !== null || child.signalCode !== null) return;
       if (process.platform !== "win32" && child.pid !== undefined) {
-        try { process.kill(-child.pid, "SIGTERM"); } catch { /* already exited */ }
+        try { process.kill(-child.pid, "SIGTERM"); } catch {}
       }
-      try { child.kill("SIGTERM"); } catch { /* already exited */ }
+      try { child.kill("SIGTERM"); } catch {}
       killTimer ??= setTimeout(() => {
         if (child.exitCode !== null || child.signalCode !== null) return;
         if (process.platform !== "win32" && child.pid !== undefined) {
-          try { process.kill(-child.pid, "SIGKILL"); } catch { /* already exited */ }
+          try { process.kill(-child.pid, "SIGKILL"); } catch {}
         }
-        try { child.kill("SIGKILL"); } catch { /* already exited */ }
+        try { child.kill("SIGKILL"); } catch {}
       }, 1_000);
       killTimer.unref?.();
     };
@@ -230,7 +230,21 @@ export async function linkPackageDependencies(sourceRoot, worktreeRoot) {
     if (!existsSync(source)) {
       throw new VerificationStateError(`missing ${source}; run npm --prefix ${packageName} ci before npm run verify`);
     }
-    await symlink(source, target, process.platform === "win32" ? "junction" : "dir");
+    const directoryType = process.platform === "win32" ? "junction" : "dir";
+    if (packageName === "sdk") {
+      await symlink(source, target, directoryType);
+      continue;
+    }
+    await mkdir(target);
+    for (const entry of await readdir(source, { withFileTypes: true })) {
+      if (entry.name === "plaky115") continue;
+      await symlink(join(source, entry.name), join(target, entry.name), entry.isFile() ? "file" : directoryType);
+    }
+    const sdk = join(worktreeRoot, "sdk");
+    await symlink(process.platform === "win32" ? sdk : "../../sdk", join(target, "plaky115"), directoryType);
+    if (await realpath(join(target, "plaky115/package.json")) !== join(await realpath(worktreeRoot), "sdk/package.json")) {
+      throw new VerificationStateError("isolated MCP dependencies must resolve the worktree SDK");
+    }
   }
 }
 

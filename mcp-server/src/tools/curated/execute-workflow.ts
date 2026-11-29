@@ -1,8 +1,12 @@
-import { z } from "zod/v3";
+import { z } from "zod";
+import { int64Id } from "../../runtime/ids.js";
+import { compactComment, compactItem } from "../../runtime/compaction.js";
+import { UsageError } from "../../server/modes.js";
+import { findItems } from "./find.js";
+import { workflowDefinition } from "./workflow-registry.js";
 import {
   workspaceMap,
-  searchItemsDetailed,
-  bulkUpdateItems,
+  PlakyPartialMutationError,
   readItemExportChunk,
   asSpaceId,
   asBoardId,
@@ -11,6 +15,8 @@ import {
   resolveItemsInBoard,
   resolveItemGroupInBoard,
   resolveItemFileOnItem,
+  normalizeUpload,
+  redact,
   normalizeCommentPlan,
   normalizeItemCreatePlan,
   normalizeItemFileUpdatePlan,
@@ -19,19 +25,18 @@ import {
   normalizeItemUpdateFieldsPlan,
   type EntityRef,
   type ItemCreateBody,
+  type ItemExportCsvSchema,
 } from "plaky115";
-import type { McpToolContext, McpToolDefinition } from "../../runtime/types.js";
+import type { McpToolContext } from "../../runtime/types.js";
 import { createProgressReporter } from "../../runtime/progress.js";
 import {
   buildFileUploadFormDataFromNormalized,
-  estimateBase64DecodedBytes,
   resolveMaxUploadBytes,
 } from "../../runtime/upload.js";
-import { normalizeUpload, type NormalizedUpload } from "plaky115";
 
 import {
   MUTATION_WORKFLOW_IDS,
-  executeWorkflowInputSchema,
+  type WorkflowArguments,
   type EntityName,
   type MutationWorkflowId,
   type WorkflowId,
@@ -41,50 +46,26 @@ export {
   MUTATION_WORKFLOW_IDS,
   READ_WORKFLOW_IDS,
   WORKFLOW_IDS,
-  executeWorkflowInputSchema,
   mutationPlanInputSchema,
   mutationWorkflowInputSchema,
   readWorkflowInputSchema,
 } from "./workflow-schemas.js";
 
-export const executeWorkflowTool: McpToolDefinition = {
-  name: "plaky_execute_workflow",
-  title: "Execute a Plaky workflow (deprecated)",
-  description: "Deprecated compatibility tool for exact read and mutation workflows. Prefer plaky_execute_read_workflow or plaky_execute_mutation_workflow.",
-  scopes: ["read", "write"],
-  annotations: {
-    readOnlyHint: false,
-    destructiveHint: false,
-    idempotentHint: false,
-    openWorldHint: true,
-  },
-  inputSchema: executeWorkflowInputSchema,
-  outputSchema: z.object({}).passthrough(),
-  async handler(input, ctx) {
-    return executeWorkflow(executeWorkflowInputSchema.parse(input), ctx);
-  },
-};
+const EXPORT_CHUNK_BYTES = 128 * 1024;
 
 export async function executeWorkflow(
-  input: z.infer<typeof executeWorkflowInputSchema>,
+  input: WorkflowArguments,
   ctx: McpToolContext,
 ): Promise<unknown> {
-  const workflowId = input.workflowId;
-  const args = (input.input ?? {}) as Record<string, unknown>;
-  const dryRun = "dryRun" in input ? input.dryRun : undefined;
-  const normalizedUpload = workflowId === "itemFiles.upload"
-    ? await normalizeUpload({
-      fileBase64: args["fileBase64"] as string,
-      fileName: args["fileName"] as string,
-      ...(args["contentType"] === undefined ? {} : { contentType: args["contentType"] as string }),
-    }, resolveMaxUploadBytes())
-    : undefined;
+  const { workflowId, input: args, dryRun } = input;
+  if (isMutationWorkflow(workflowId) && workflowDefinition(workflowId).destructive && !ctx.scopes.has("destructive")) {
+    throw new UsageError("This workflow requires destructive scope.");
+  }
+  if (isMutationWorkflow(workflowId) && dryRun !== false) return previewMutation({ workflowId, input: args }, ctx);
+  const normalizedUpload = await prepareUpload(workflowId, args);
   const resolvedArgs = isMutationWorkflow(workflowId)
     ? await resolveMutationInput(workflowId, args, ctx)
     : args;
-  if (isMutationWorkflow(workflowId) && dryRun !== false) {
-    return ctx.respond({ workflowId, dryRun: true, input: mutationPlanReceiptInput(workflowId, resolvedArgs, normalizedUpload) });
-  }
 
   switch (workflowId) {
     case "workspace.map":
@@ -92,44 +73,70 @@ export async function executeWorkflow(
     case "items.search": {
       const limit = (args["limit"] as number | undefined) ?? 200;
       const progress = createProgressReporter(ctx.progress, limit, "items scanned");
-      const result = await searchItemsDetailed(ctx.client, {
-        space: readRef(args, "space") as EntityRef,
-        board: readRef(args, "board") as EntityRef,
-        query: args["query"] as string,
-        limit,
-        cursor: args["cursor"] as { page: number; index: number } | undefined,
-        signal: ctx.signal,
-        onProgress: (scanned) => progress(scanned),
+      const result = await findItems(ctx, readRef(args, "space"), readRef(args, "board"),
+        args["query"] as string, limit, args["cursor"] as { page: number; index: number } | undefined, progress);
+      return ctx.respond(result, { compactKind: "item" });
+    }
+    case "items.getSubscriptions":
+      return ctx.respond(await readSubscriptions(await resolveEntityPath(args, true, ctx), ctx));
+    case "items.moveToGroup": {
+      const result = await ctx.attempt.mutate({
+        operation: workflowId,
+        targetIds: mutationTargetIds(resolvedArgs, "spaceId", "boardId", "itemId", "itemGroupId"),
+        run: options => ctx.client.items.moveToGroup({
+          ...itemIds(resolvedArgs),
+          body: { itemGroupId: readRef(resolvedArgs, "itemGroup") },
+        }, options),
       });
-      return ctx.respond(result);
+      return ctx.respond(mutationReceipt(workflowId, compactItem(result), ctx));
+    }
+    case "items.overrideSubscriptions": {
+      const body = { userIds: resolvedArgs["userIds"] as string[], teamIds: resolvedArgs["teamIds"] as string[] };
+      await ctx.attempt.mutate({
+        operation: workflowId,
+        targetIds: mutationTargetIds(resolvedArgs, "spaceId", "boardId", "itemId"),
+        run: options => ctx.client.items.overrideSubscriptions({ ...itemIds(resolvedArgs), body }, options),
+      });
+      return ctx.respond(mutationReceipt(workflowId, { ok: true, ...body }, ctx));
     }
     case "items.create": {
       const result = await ctx.attempt.mutate({
         operation: workflowId,
         targetIds: mutationTargetIds(resolvedArgs, "spaceId", "boardId"),
         createdIdKey: "itemId",
-        run: () => ctx.client.items.create({
+        run: options => ctx.client.items.create({
           spaceId: asSpaceId(readRef(resolvedArgs, "space")),
           boardId: asBoardId(readRef(resolvedArgs, "board")),
           body: resolvedArgs["body"] as ItemCreateBody,
-        }, { signal: ctx.signal }),
+        }, options),
       });
-      return ctx.respond(mutationReceipt(workflowId, resolvedArgs, result, ctx));
+      return ctx.respond(mutationReceipt(workflowId, result, ctx));
     }
-    case "items.updateFields":
-      {
+    case "items.bulkUpdate":
+    case "items.updateFields": {
       const updates = resolvedArgs["updates"] as Array<{ itemId: string | number; body: Record<string, unknown> }>;
       const progress = createProgressReporter(ctx.progress, updates.length, "items updated");
-      const receipts = await bulkUpdateItems(ctx.client, {
-        space: readRef(resolvedArgs, "space") as EntityRef,
-        board: readRef(resolvedArgs, "board") as EntityRef,
-        updates,
-        dryRun: false,
-        throwOnError: true,
-        signal: ctx.signal,
-        onProgress: (completed) => progress(completed),
-      });
-      ctx.attempt.record(receipts);
+      const targets = updates.map(update => ({
+        ...mutationTargetIds(resolvedArgs, "spaceId", "boardId"), itemId: String(update.itemId),
+      }));
+      ctx.attempt.record(targets.map((targetIds, index) => ({
+        operation: "items.updateFields", index, targetIds,
+        status: "planned", phase: "preflight", attempted: false, mayHaveCommitted: false,
+      })));
+      for (const [index, update] of updates.entries()) {
+        try {
+          await ctx.attempt.mutate({
+            operation: "items.updateFields", index, targetIds: targets[index]!,
+            run: options => ctx.client.items.updateFields({
+              spaceId: readRef(resolvedArgs, "space"), boardId: readRef(resolvedArgs, "board"), ...update,
+            }, options),
+          });
+          await progress(index + 1);
+        } catch (cause) {
+          throw new PlakyPartialMutationError("Bulk item update did not complete.", ctx.attempt.snapshot().receipts, { cause, failedIndex: index });
+        }
+      }
+      const receipts = ctx.attempt.snapshot().receipts;
       return ctx.respond({
         workflowId,
         status: "completed",
@@ -137,44 +144,44 @@ export async function executeWorkflow(
         receipts,
         result: receipts,
       });
-      }
+    }
     case "comments.add": {
       const result = await ctx.attempt.mutate({
         operation: workflowId,
         targetIds: mutationTargetIds(resolvedArgs, "spaceId", "boardId", "itemId"),
         createdIdKey: "commentId",
-        run: () => ctx.client.comments.create({
+        run: options => ctx.client.comments.create({
           spaceId: asSpaceId(readRef(resolvedArgs, "space")),
           boardId: asBoardId(readRef(resolvedArgs, "board")),
           itemId: asItemId(readRef(resolvedArgs, "item")),
           body: { text: resolvedArgs["text"] as string },
-        }, { signal: ctx.signal }),
+        }, options),
       });
-      return ctx.respond(mutationReceipt(workflowId, resolvedArgs, result, ctx));
+      return ctx.respond(mutationReceipt(workflowId, result, ctx));
     }
     case "itemGroups.create": {
       const result = await ctx.attempt.mutate({
         operation: workflowId,
         targetIds: mutationTargetIds(resolvedArgs, "spaceId", "boardId"),
         createdIdKey: "itemGroupId",
-        run: () => ctx.client.itemGroups.create({
+        run: options => ctx.client.itemGroups.create({
           spaceId: asSpaceId(readRef(resolvedArgs, "space")), boardId: asBoardId(readRef(resolvedArgs, "board")),
           body: resolvedArgs["body"] as { title: string; color: string; ranking?: string },
-        }, { signal: ctx.signal }),
+        }, options),
       });
-      return ctx.respond(mutationReceipt(workflowId, resolvedArgs, result, ctx));
+      return ctx.respond(mutationReceipt(workflowId, result, ctx));
     }
     case "itemGroups.update": {
       const result = await ctx.attempt.mutate({
         operation: workflowId,
         targetIds: mutationTargetIds(resolvedArgs, "spaceId", "boardId", "itemGroupId"),
-        run: () => ctx.client.itemGroups.update({
+        run: options => ctx.client.itemGroups.update({
           spaceId: asSpaceId(readRef(resolvedArgs, "space")), boardId: asBoardId(readRef(resolvedArgs, "board")),
           itemGroupId: readRef(resolvedArgs, "itemGroup"),
           body: resolvedArgs["body"] as { title: string; ranking: string; color: string },
-        }, { signal: ctx.signal }),
+        }, options),
       });
-      return ctx.respond(mutationReceipt(workflowId, resolvedArgs, result, ctx));
+      return ctx.respond(mutationReceipt(workflowId, result, ctx));
     }
     case "itemFiles.upload": {
       if (normalizedUpload === undefined) throw new Error("upload normalization was not prepared");
@@ -185,34 +192,35 @@ export async function executeWorkflow(
         operation: workflowId,
         targetIds: mutationTargetIds(resolvedArgs, "spaceId", "boardId", "itemId"),
         createdIdKey: "itemFileId",
-        run: () => ctx.client.itemFiles.upload({
+        run: options => ctx.client.itemFiles.upload({
           spaceId: asSpaceId(readRef(resolvedArgs, "space")), boardId: asBoardId(readRef(resolvedArgs, "board")),
           itemId: asItemId(readRef(resolvedArgs, "item")), file, fileName: resolvedArgs["fileName"] as string,
-        }, { signal: ctx.signal }),
+        }, options),
       });
-      return ctx.respond(mutationReceipt(workflowId, resolvedArgs, result, ctx));
+      return ctx.respond(mutationReceipt(workflowId, result, ctx));
     }
     case "itemFiles.update": {
       const result = await ctx.attempt.mutate({
         operation: workflowId,
         targetIds: mutationTargetIds(resolvedArgs, "spaceId", "boardId", "itemId", "itemFileId"),
-        run: () => ctx.client.itemFiles.update({
+        run: options => ctx.client.itemFiles.update({
           spaceId: asSpaceId(readRef(resolvedArgs, "space")), boardId: asBoardId(readRef(resolvedArgs, "board")),
           itemId: asItemId(readRef(resolvedArgs, "item")), itemFileId: readRef(resolvedArgs, "itemFile"),
           body: resolvedArgs["body"] as { name: string; description?: string },
-        }, { signal: ctx.signal }),
+        }, options),
       });
-      return ctx.respond(mutationReceipt(workflowId, resolvedArgs, result, ctx));
+      return ctx.respond(mutationReceipt(workflowId, result, ctx));
     }
     case "comments.thread": {
       const resolved = await resolveEntityPath(args, true, ctx);
-      const result = await ctx.client.comments.listAll({
+      const result = await ctx.client.comments.list({
         spaceId: asSpaceId(readRef(resolved, "space")),
         boardId: asBoardId(readRef(resolved, "board")),
         itemId: asItemId(readRef(resolved, "item")),
-        ...(args["limit"] !== undefined ? { limit: args["limit"] as number } : {}),
       }, { signal: ctx.signal });
-      return ctx.respond({ data: result, hasMore: false }, { compactKind: "comment" });
+      const data = result.data.slice(0, args["limit"] as number | undefined);
+      const truncated = data.length < result.data.length;
+      return ctx.respond({ data: data.map((comment) => compactComment(comment)), hasMore: truncated, truncated });
     }
     case "export.items": {
       const format = (args["format"] as "jsonl" | "csv" | undefined) ?? "jsonl";
@@ -220,9 +228,10 @@ export async function executeWorkflow(
         space: readRef(args, "space") as EntityRef,
         board: readRef(args, "board") as EntityRef,
         format,
+        csvSchema: args["csvSchema"] as ItemExportCsvSchema | undefined,
         signal: ctx.signal,
         maxItems: args["maxItems"] as number | undefined,
-        maxBytes: args["maxBytes"] as number | undefined,
+        maxBytes: Math.min((args["maxBytes"] as number | undefined) ?? EXPORT_CHUNK_BYTES, EXPORT_CHUNK_BYTES),
         cursor: args["cursor"] as { page: number; index: number } | undefined,
       });
       const continuation = result.nextCursor === undefined ? "complete" : `continue at page ${result.nextCursor.page}, index ${result.nextCursor.index}`;
@@ -231,12 +240,13 @@ export async function executeWorkflow(
   }
 }
 
-export async function resolveMutationInput(
+async function resolveMutationInput(
   workflowId: MutationWorkflowId,
   args: Record<string, unknown>,
   ctx: McpToolContext,
+  preview?: Record<string, unknown>,
 ): Promise<Record<string, unknown>> {
-  if (workflowId === "items.updateFields") {
+  if (workflowId === "items.updateFields" || workflowId === "items.bulkUpdate") {
     const resolved = await resolveEntityPath(args, false, ctx);
     const updates = args["updates"] as Array<{ itemId: EntityRef; body: Record<string, unknown> }>;
     const itemIds = updates.every((update) => entityId(update.itemId) !== undefined)
@@ -246,6 +256,7 @@ export async function resolveMutationInput(
         boardId: readRef(resolved, "board"),
         items: updates.map((update) => update.itemId),
       }, { signal: ctx.signal })).map((item) => exactId(item, "item"));
+    if (new Set(itemIds).size !== itemIds.length) throw new UsageError("Duplicate item IDs in updates.");
     const normalizedUpdates = updates.map((update, index) => {
       const itemId = itemIds[index]!;
       const normalized = normalizeItemUpdateFieldsPlan({
@@ -261,12 +272,19 @@ export async function resolveMutationInput(
       updates: normalizedUpdates,
     };
   }
-  if (workflowId === "itemGroups.update") {
-    const resolved = await resolveEntityPath(args, false, ctx);
+  if (workflowId === "itemGroups.update" || workflowId === "items.moveToGroup") {
+    const resolved = await resolveEntityPath(args, workflowId === "items.moveToGroup", ctx);
     const itemGroupRef = readRef(args, "itemGroup");
-    const itemGroupId = entityId(itemGroupRef) ?? exactId(await resolveItemGroupInBoard(ctx.client, {
+    const directGroupId = entityId(itemGroupRef);
+    const inspectDestination = workflowId === "items.moveToGroup" && preview !== undefined;
+    const group = directGroupId === undefined || inspectDestination ? await resolveItemGroupInBoard(ctx.client, {
       spaceId: readRef(resolved, "space"), boardId: readRef(resolved, "board"), itemGroup: itemGroupRef,
-    }, { signal: ctx.signal }), "item group");
+    }, { signal: ctx.signal }) : { id: directGroupId };
+    const itemGroupId = exactId(group, "item group");
+    if (workflowId === "items.moveToGroup") {
+      if (preview) preview["destination"] = { id: itemGroupId, ...(group.title === undefined ? {} : { title: group.title }) };
+      return { ...resolved, itemGroupId };
+    }
     const normalized = normalizeItemGroupUpdatePlan({
       spaceId: resolved["spaceId"] as string | number,
       boardId: resolved["boardId"] as string | number,
@@ -291,7 +309,21 @@ export async function resolveMutationInput(
     });
     return { ...resolved, itemFileId, body: normalized.body };
   }
-  const resolved = await resolveEntityPath(args, workflowId === "comments.add" || workflowId.startsWith("itemFiles."), ctx);
+  const resolved = await resolveEntityPath(args, workflowId === "comments.add" || workflowId === "items.overrideSubscriptions" || workflowId.startsWith("itemFiles."), ctx);
+  if (workflowId === "items.overrideSubscriptions" && preview) {
+    const { users, teams } = await readSubscriptions(resolved, ctx);
+    const current = {
+      ...(users && { userIds: users.map(user => user.id) }),
+      ...(teams && { teamIds: teams.map(team => team.id) }),
+    };
+    const desired = { userIds: args["userIds"] as string[], teamIds: args["teamIds"] as string[] };
+    Object.assign(preview, {
+      current, desired,
+      additions: subscriptionDifference(desired, current),
+      removals: subscriptionDifference(current, desired),
+      clearsAll: !desired.userIds.length && !desired.teamIds.length,
+    });
+  }
   if (workflowId === "items.create") {
     const sourceBody = args["body"] as Record<string, unknown>;
     let body: Record<string, unknown> = sourceBody;
@@ -333,14 +365,72 @@ export async function resolveMutationInput(
   return resolved;
 }
 
-export function mutationPlanReceiptInput(workflowId: MutationWorkflowId, args: Record<string, unknown>, normalizedUpload?: NormalizedUpload): Record<string, unknown> {
-  if (workflowId !== "itemFiles.upload") return args;
-  const { fileBase64, ...safe } = args;
-  return {
-    ...safe,
-    decodedBytes: normalizedUpload?.decodedBytes ?? estimateBase64DecodedBytes(fileBase64 as string),
-    ...(normalizedUpload === undefined ? {} : { mediaType: normalizedUpload.mediaType, sha256: normalizedUpload.sha256 }),
-  };
+type SubscriberIds = { userIds?: string[]; teamIds?: string[] };
+
+function subscriptionDifference(left: SubscriberIds, right: SubscriberIds): SubscriberIds {
+  const difference: SubscriberIds = {};
+  for (const key of ["userIds", "teamIds"] as const) {
+    if (left[key] && right[key]) {
+      const existing = new Set(right[key]);
+      difference[key] = left[key].filter(id => !existing.has(id));
+    }
+  }
+  return difference;
+}
+
+const subscriptions = z.object({
+  users: z.array(z.object({ id: int64Id, name: z.string().optional(), email: z.string().optional(), type: z.string().optional() })).optional(),
+  teams: z.array(z.object({ id: int64Id, title: z.string().optional(), allUsersTeam: z.boolean().optional() })).optional(),
+});
+
+function itemIds(args: Record<string, unknown>) {
+  return { spaceId: readRef(args, "space"), boardId: readRef(args, "board"), itemId: readRef(args, "item") };
+}
+
+async function readSubscriptions(args: Record<string, unknown>, ctx: McpToolContext) {
+  return subscriptions.parse(await ctx.client.items.getSubscriptions(itemIds(args), { signal: ctx.signal }));
+}
+
+async function prepareUpload(workflowId: WorkflowId, args: Record<string, unknown>) {
+  if (workflowId !== "itemFiles.upload") return undefined;
+  const upload = await normalizeUpload({
+    fileBase64: args["fileBase64"] as string,
+    fileName: args["fileName"] as string,
+    ...(args["contentType"] === undefined ? {} : { contentType: args["contentType"] as string }),
+  }, resolveMaxUploadBytes());
+  if (args["sha256"] !== undefined && args["sha256"] !== upload.sha256) {
+    throw new UsageError("Upload content SHA-256 digest differs from the plan.");
+  }
+  return upload;
+}
+
+export async function previewMutation(input: WorkflowArguments<MutationWorkflowId>, ctx: McpToolContext) {
+  const { workflowId } = input;
+  const upload = await prepareUpload(workflowId, input.input);
+  const preview: Record<string, unknown> = {};
+  const resolved = await resolveMutationInput(workflowId, input.input, ctx, preview);
+  if (upload) {
+    delete resolved["fileBase64"];
+    Object.assign(resolved, { fileName: upload.fileName, contentType: upload.mediaType, sha256: upload.sha256 });
+    Object.assign(preview, { decodedBytes: upload.decodedBytes, mediaType: upload.mediaType });
+  }
+  const serializedInput = JSON.stringify(resolved);
+  if (redact(serializedInput) !== serializedInput) throw new UsageError("Cannot return the exact plan input because it contains a credential.");
+  const writeCount = Array.isArray(resolved["updates"]) ? resolved["updates"].length : 1;
+  let note = "";
+  if (workflowId === "items.moveToGroup") note = " The item is appended to the end of the destination group.";
+  if (upload) note = " Reattach the original fileBase64 to the planned input to execute.";
+  const definition = workflowDefinition(workflowId);
+  return ctx.respond({
+    workflowId,
+    dryRun: true,
+    input: resolved,
+    ...(Object.keys(preview).length > 0 ? { preview } : {}),
+    writeCount,
+    destructive: definition.destructive,
+    requiredScopes: definition.scopes,
+    note: `Execution with dryRun=false performs ${writeCount} write${writeCount === 1 ? "" : "s"}.${note}`,
+  });
 }
 
 async function resolveEntityPath(
@@ -387,35 +477,29 @@ function withoutAliases(args: Record<string, unknown>): Record<string, unknown> 
 
 function exactId(value: { id?: string | number | undefined } | undefined, label: string): string {
   if (value?.id === undefined) throw new Error(`${label} resolver returned no ID`);
-  return String(value.id);
+  return int64Id.parse(value.id);
 }
 
 function entityId(value: EntityRef): string | undefined {
   const candidate = typeof value === "object" && value !== null ? (value as { id?: unknown }).id : value;
-  if (typeof candidate === "number") {
-    if (!Number.isSafeInteger(candidate) || candidate < 0) throw new TypeError("identifier must be a safe non-negative integer; pass larger identifiers as decimal strings");
-    return String(candidate);
+  if (typeof candidate === "number" || (typeof candidate === "string" && /^\d+$/.test(candidate))) {
+    return int64Id.parse(candidate);
   }
-  if (typeof candidate === "string" && /^(0|[1-9]\d*)$/.test(candidate)) {
-    if (BigInt(candidate) > 9_223_372_036_854_775_807n) throw new TypeError("identifier exceeds signed int64 range");
-    return candidate;
-  }
-  if (typeof candidate === "string" && /^\d+$/.test(candidate)) throw new TypeError("identifier must be a canonical non-negative decimal string");
   return undefined;
 }
 
 function mutationReceipt(
   workflowId: MutationWorkflowId,
-  resolved: Record<string, unknown>,
   result: unknown,
   ctx: McpToolContext,
 ): Record<string, unknown> {
   const receipts = ctx.attempt.snapshot().receipts;
   const receipt = receipts[0];
+  if (!receipt) throw new Error("Mutation completed without a receipt.");
   return {
     workflowId,
-    status: receipt?.status ?? "completed",
-    targetIds: receipt?.targetIds ?? mutationTargetIds(resolved, "spaceId", "boardId", "itemId", "itemGroupId", "itemFileId"),
+    status: receipt.status,
+    targetIds: receipt.targetIds,
     receipts,
     result,
   };

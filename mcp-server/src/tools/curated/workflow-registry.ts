@@ -1,6 +1,10 @@
 export type WorkflowScope = "read" | "write" | "destructive";
 
 export type WorkflowSchemaKey =
+  | "itemsGetSubscriptions"
+  | "itemsMoveToGroup"
+  | "itemsOverrideSubscriptions"
+  | "itemsBulkUpdate"
   | "workspaceMap"
   | "itemsSearch"
   | "commentsThread"
@@ -146,6 +150,50 @@ export const workflowRegistry = [
     openWorld: true,
     schemaKey: "itemFilesUpdate",
     docsText: "Updates one item-file record or returns a validated dry-run plan without writing.",
+  },
+  {
+    id: "items.getSubscriptions",
+    title: "List item subscribers",
+    description: "Read the short user and team records subscribed to one item.",
+    scopes: ["read"],
+    mutation: false,
+    destructive: false,
+    openWorld: true,
+    schemaKey: "itemsGetSubscriptions",
+    docsText: "Returns users and teams.",
+  },
+  {
+    id: "items.moveToGroup",
+    title: "Move an item to a group",
+    description: "Append one item to the end of a destination group on the same board.",
+    scopes: ["read", "write"],
+    mutation: true,
+    destructive: false,
+    openWorld: true,
+    schemaKey: "itemsMoveToGroup",
+    docsText: "The receipt identifies the item and destination group.",
+  },
+  {
+    id: "items.overrideSubscriptions",
+    title: "Replace item subscribers",
+    description: "Replace both subscriber sets. Empty user and team arrays clear all subscribers.",
+    scopes: ["read", "write", "destructive"],
+    mutation: true,
+    destructive: true,
+    openWorld: true,
+    schemaKey: "itemsOverrideSubscriptions",
+    docsText: "The plan lists additions and removals before replacement.",
+  },
+  {
+    id: "items.bulkUpdate",
+    title: "Bulk update item fields",
+    description: "Apply up to 100 field updates with one write per distinct item.",
+    scopes: ["read", "write"],
+    mutation: true,
+    destructive: false,
+    openWorld: true,
+    schemaKey: "itemsBulkUpdate",
+    docsText: "Each dispatched update has a separate receipt.",
   },
 ] as const satisfies readonly WorkflowDefinition[];
 

@@ -1,18 +1,18 @@
 // AUTO-GENERATED. Source: openapi/plaky115-operation-metadata.json operationId=replaceCommentReactions
-import { z } from "zod/v3";
+import { z } from "zod";
 import { request } from "plaky115/runtime/http.js";
 import { int64Id } from "../../runtime/ids.js";
 import type { McpToolDefinition } from "../../runtime/types.js";
 
-const args = z.object({
+const args = z.strictObject({
   spaceId: int64Id.describe("Represents unique space identifier across the system."),
   boardId: int64Id.describe("Represents unique board identifier across the system."),
   itemId: int64Id.describe("Represents unique item identifier across the system."),
   itemCommentId: int64Id.describe("Represents unique item comment identifier across the system."),
-  body: z.record(z.unknown()).superRefine((body, ctx) => { if (!Object.prototype.hasOwnProperty.call(body, "reactions")) ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["reactions"], message: "required" }); }).describe("JSON request body for Replace comment reactions."),
-}).strict();
-const output = z.object({}).passthrough();
-const rawOutput = z.object({}).passthrough();
+  body: z.looseObject({ reactions: z.unknown().nonoptional() }).describe("JSON request body for Replace comment reactions."),
+});
+const rawOutput = z.looseObject({});
+const output = rawOutput.extend({ receipts: z.array(z.unknown()) });
 
 export const replaceCommentReactionsTool: McpToolDefinition = {
   name: "plaky_replace_comment_reactions",
@@ -37,6 +37,7 @@ export const replaceCommentReactionsTool: McpToolDefinition = {
         const result = await request<Record<string, unknown>>({
           method: "PUT",
           path: `/v1/public/spaces/${encodeURIComponent(String(parsed.spaceId))}/boards/${encodeURIComponent(String(parsed.boardId))}/items/${encodeURIComponent(String(parsed.itemId))}/comments/${encodeURIComponent(String(parsed.itemCommentId))}/reactions`,
+          expectedStatuses: [200],
           body: parsed.body,
           operationId: "replaceCommentReactions",
         }, ctx.requestOptions);
@@ -44,6 +45,6 @@ export const replaceCommentReactionsTool: McpToolDefinition = {
         return result;
       },
     });
-    return ctx.respond(result, { compactKind: "raw" });
+    return ctx.respond(result, { compactKind: "raw", includeReceipts: true });
   },
 };

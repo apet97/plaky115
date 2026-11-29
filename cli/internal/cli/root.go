@@ -1,23 +1,20 @@
-// Package cli wires the plaky115 CLI root and curated commands.
 package cli
 
 import (
 	"bytes"
 	"fmt"
-	"io"
 	"os"
 	"strings"
 	"time"
 
 	"github.com/apet97/plaky115-cli/internal/cli/raw"
+	"github.com/apet97/plaky115-cli/internal/plakydx"
 	"github.com/apet97/plaky115-cli/internal/plakysdk"
 	"github.com/spf13/cobra"
 )
 
 type clientFactory func(*cobra.Command) (*plakysdk.Client, error)
 
-// Version and BuildTime are set from main() at startup, which receives them via
-// GoReleaser ldflags. They default to dev values for `go run`/`go build`.
 var (
 	Version   = "dev"
 	BuildTime = "unknown"
@@ -42,7 +39,8 @@ func NewRootCommand() (*cobra.Command, error) {
 	root.PersistentFlags().String("server-url", "", "Override Plaky API base URL (default: https://api.plaky.com)")
 	root.PersistentFlags().String("api-key", "", "Deprecated: Plaky API key in argv; prefer PLAKY115_API_KEY or --api-key-stdin")
 	root.PersistentFlags().Bool("api-key-stdin", false, "Read the Plaky API key as one line from stdin")
-	root.PersistentFlags().String("timeout", "", "HTTP timeout as a duration, for example 10s or 2m")
+	root.PersistentFlags().String("timeout", "", "HTTP timeout as a duration, for example 10s or 2m (0s uses the 30s default)")
+	root.PersistentFlags().Int("max-retries", plakysdk.DefaultMaxRetries, "Maximum retries for transient GET failures (0 disables retries)")
 	root.PersistentFlags().String("user-agent", "", "Override the User-Agent sent to Plaky")
 	root.PersistentFlags().Bool("json", false, "Emit errors as a JSON envelope on stderr")
 	root.PersistentPreRunE = validateStdinOwnership
@@ -52,11 +50,12 @@ func NewRootCommand() (*cobra.Command, error) {
 	}
 
 	root.AddCommand(raw.NewRawRoot(getClient))
-	root.AddCommand(newDoctorCommand(getClient))
+	root.AddCommand(newDoctorCommand())
 	root.AddCommand(newWorkspaceMapCommand(getClient))
 	root.AddCommand(newFindCommand(getClient))
 	root.AddCommand(newFieldsListCommand(getClient))
 	root.AddCommand(newItemsCreateSimpleCommand(getClient))
+	root.AddCommand(newItemsMoveToGroupCommand(getClient), newItemsGetSubscriptionsCommand(getClient), newItemsOverrideSubscriptionsCommand(getClient))
 	root.AddCommand(newItemGroupsListCommand(getClient))
 	root.AddCommand(newItemGroupsCreateCommand(getClient))
 	root.AddCommand(newItemGroupsArchiveCommand(getClient))
@@ -74,17 +73,28 @@ func NewRootCommand() (*cobra.Command, error) {
 }
 
 func buildClient(root *cobra.Command) (*plakysdk.Client, error) {
+	opts, err := clientOptions(root)
+	if err != nil {
+		return nil, err
+	}
+	if strings.TrimSpace(opts.APIKey) == "" {
+		return nil, fmt.Errorf("API key required: set PLAKY115_API_KEY or pass --api-key-stdin")
+	}
+	return plakysdk.New(opts)
+}
+
+func clientOptions(root *cobra.Command) (plakysdk.ClientOptions, error) {
 	apiKey, _ := root.PersistentFlags().GetString("api-key")
 	readStdin, _ := root.PersistentFlags().GetBool("api-key-stdin")
 	if root.PersistentFlags().Changed("api-key") {
 		if readStdin {
-			return nil, fmt.Errorf("--api-key and --api-key-stdin cannot be used together")
+			return plakysdk.ClientOptions{}, fmt.Errorf("--api-key and --api-key-stdin cannot be used together")
 		}
 		_, _ = fmt.Fprintln(root.ErrOrStderr(), "warning: --api-key exposes credentials through argv; prefer PLAKY115_API_KEY or --api-key-stdin")
 	} else if readStdin {
-		value, err := readAPIKey(root.InOrStdin())
+		value, err := readAPIKey(root)
 		if err != nil {
-			return nil, err
+			return plakysdk.ClientOptions{}, err
 		}
 		apiKey = value
 	} else {
@@ -103,29 +113,25 @@ func buildClient(root *cobra.Command) (*plakysdk.Client, error) {
 	if timeoutText != "" {
 		parsed, err := time.ParseDuration(timeoutText)
 		if err != nil {
-			return nil, fmt.Errorf("invalid --timeout: %w", err)
+			return plakysdk.ClientOptions{}, fmt.Errorf("invalid --timeout: %w", err)
 		}
 		if parsed < 0 {
-			return nil, fmt.Errorf("--timeout must be non-negative")
+			return plakysdk.ClientOptions{}, fmt.Errorf("--timeout must be non-negative")
 		}
 		timeout = parsed
 	}
 
-	// Allow client construction with an empty/placeholder key so doctor
-	// and --help still work without auth.
-	if apiKey == "" {
-		apiKey = "missing"
+	maxRetries, _ := root.PersistentFlags().GetInt("max-retries")
+	if maxRetries < 0 || maxRetries > plakysdk.MaxGETRetries {
+		return plakysdk.ClientOptions{}, fmt.Errorf("--max-retries must be between 0 and %d", plakysdk.MaxGETRetries)
 	}
-	return plakysdk.New(plakysdk.ClientOptions{APIKey: apiKey, ServerURL: serverURL, Timeout: timeout, UserAgent: userAgent})
+	return plakysdk.ClientOptions{APIKey: apiKey, ServerURL: serverURL, Timeout: timeout, UserAgent: userAgent, MaxRetries: &maxRetries}, nil
 }
 
-func readAPIKey(input io.Reader) (string, error) {
-	data, err := io.ReadAll(io.LimitReader(input, maxAPIKeyBytes+1))
+func readAPIKey(cmd *cobra.Command) (string, error) {
+	data, err := plakydx.ReadBoundedStdin(cmd, maxAPIKeyBytes, "--api-key-stdin")
 	if err != nil {
-		return "", fmt.Errorf("read --api-key-stdin: %w", err)
-	}
-	if len(data) > maxAPIKeyBytes {
-		return "", fmt.Errorf("--api-key-stdin exceeds the %d-byte limit", maxAPIKeyBytes)
+		return "", err
 	}
 	if newline := bytes.IndexByte(data, '\n'); newline >= 0 {
 		if newline != len(data)-1 {
@@ -186,21 +192,25 @@ func commandStdinConsumers(cmd *cobra.Command) map[string]bool {
 	return consumers
 }
 
-func newDoctorCommand(getClient clientFactory) *cobra.Command {
+func newDoctorCommand() *cobra.Command {
 	return &cobra.Command{
 		Use:   "doctor",
 		Short: "Print CLI configuration and basic status",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			c, err := getClient(cmd)
+			opts, err := clientOptions(cmd.Root())
+			if err != nil {
+				return err
+			}
+			serverURL, err := plakysdk.ParseServerURL(opts.ServerURL)
 			if err != nil {
 				return err
 			}
 			configured := "no"
-			if c.APIKey() != "" && c.APIKey() != "missing" {
+			if strings.TrimSpace(opts.APIKey) != "" {
 				configured = "yes"
 			}
-			_, err = fmt.Fprintf(cmd.OutOrStdout(), "plaky115 doctor\n  serverURL        : %s\n  apiKeyConfigured : %s\n", c.ServerURL(), configured)
+			_, err = fmt.Fprintf(cmd.OutOrStdout(), "plaky115 doctor\n  serverURL        : %s\n  apiKeyConfigured : %s\n", serverURL.String(), configured)
 			return err
 		},
 	}

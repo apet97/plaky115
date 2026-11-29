@@ -1,4 +1,3 @@
-// Curated CLI commands for curated helpers.
 package cli
 
 import (
@@ -13,10 +12,6 @@ import (
 	"github.com/spf13/cobra"
 )
 
-// markRequired marks the named flags required via Cobra's own mechanism, so
-// missing flags are reported uniformly (and before any handler/client work).
-// A failure means the flag was never defined (a programmer error), so we panic
-// to surface it immediately in tests rather than silently no-op.
 func markRequired(cmd *cobra.Command, names ...string) {
 	for _, name := range names {
 		if err := cmd.MarkFlagRequired(name); err != nil {
@@ -56,7 +51,6 @@ func newCompletionCommand(root *cobra.Command) *cobra.Command {
 	return cmd
 }
 
-// mustID returns the string form of a JSON id (number or string).
 func mustID(v any) (string, error) {
 	switch t := v.(type) {
 	case string:
@@ -64,7 +58,7 @@ func mustID(v any) (string, error) {
 	case json.Number:
 		return canonicalInt64(t.String())
 	case float64:
-		if math.IsNaN(t) || math.IsInf(t, 0) || math.Trunc(t) != t || math.Abs(t) > 1<<53-1 {
+		if math.IsNaN(t) || math.IsInf(t, 0) || math.Trunc(t) != t || math.Signbit(t) || t > 1<<53-1 {
 			return "", fmt.Errorf("invalid numeric id %v", t)
 		}
 		return strconv.FormatInt(int64(t), 10), nil

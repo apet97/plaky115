@@ -1,17 +1,17 @@
 // AUTO-GENERATED. Source: openapi/plaky115-operation-metadata.json operationId=updateItemGroup
-import { z } from "zod/v3";
+import { z } from "zod";
 import { request } from "plaky115/runtime/http.js";
 import { int64Id } from "../../runtime/ids.js";
 import type { McpToolDefinition } from "../../runtime/types.js";
 
-const args = z.object({
+const args = z.strictObject({
   spaceId: int64Id.describe("Represents unique space identifier across the system."),
   boardId: int64Id.describe("Represents unique board identifier across the system."),
   itemGroupId: int64Id.describe("Represents unique item group identifier across the system."),
-  body: z.record(z.unknown()).superRefine((body, ctx) => { if (!Object.prototype.hasOwnProperty.call(body, "title")) ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["title"], message: "required" }); if (!Object.prototype.hasOwnProperty.call(body, "ranking")) ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["ranking"], message: "required" }); if (!Object.prototype.hasOwnProperty.call(body, "color")) ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["color"], message: "required" }); }).describe("JSON request body for Update an item group."),
-}).strict();
-const output = z.object({}).passthrough();
-const rawOutput = z.object({}).passthrough();
+  body: z.looseObject({ title: z.string().min(1).max(255), ranking: z.string().min(1), color: z.string() }).describe("JSON request body for Update an item group."),
+});
+const rawOutput = z.looseObject({});
+const output = rawOutput.extend({ receipts: z.array(z.unknown()) });
 
 export const updateItemGroupTool: McpToolDefinition = {
   name: "plaky_update_item_group",
@@ -36,6 +36,7 @@ export const updateItemGroupTool: McpToolDefinition = {
         const result = await request<Record<string, unknown>>({
           method: "PUT",
           path: `/v1/public/spaces/${encodeURIComponent(String(parsed.spaceId))}/boards/${encodeURIComponent(String(parsed.boardId))}/item-groups/${encodeURIComponent(String(parsed.itemGroupId))}`,
+          expectedStatuses: [200],
           body: parsed.body,
           operationId: "updateItemGroup",
         }, ctx.requestOptions);
@@ -43,6 +44,6 @@ export const updateItemGroupTool: McpToolDefinition = {
         return result;
       },
     });
-    return ctx.respond(result, { compactKind: "itemGroup" });
+    return ctx.respond(result, { compactKind: "itemGroup", includeReceipts: true });
   },
 };

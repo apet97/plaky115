@@ -1,16 +1,16 @@
 // AUTO-GENERATED. Source: openapi/plaky115-operation-metadata.json operationId=deleteItemFile
-import { z } from "zod/v3";
+import { z } from "zod";
 import { request } from "plaky115/runtime/http.js";
 import { int64Id } from "../../runtime/ids.js";
 import type { McpToolDefinition } from "../../runtime/types.js";
 
-const args = z.object({
+const args = z.strictObject({
   spaceId: int64Id.describe("Represents unique space identifier across the system."),
   boardId: int64Id.describe("Unique identifier of the board."),
   itemId: int64Id.describe("Represents unique board identifier across the system."),
   itemFileId: int64Id.describe("Represents unique item file identifier across the system."),
-}).strict();
-const output = z.object({ ok: z.boolean() });
+});
+const output = z.object({ ok: z.boolean(), receipts: z.array(z.unknown()) });
 
 export const deleteItemFileTool: McpToolDefinition = {
   name: "plaky_delete_item_file",
@@ -35,11 +35,12 @@ export const deleteItemFileTool: McpToolDefinition = {
         await request<void>({
           method: "DELETE",
           path: `/v1/public/spaces/${encodeURIComponent(String(parsed.spaceId))}/boards/${encodeURIComponent(String(parsed.boardId))}/items/${encodeURIComponent(String(parsed.itemId))}/files/${encodeURIComponent(String(parsed.itemFileId))}`,
+          expectedStatuses: [200],
           responseType: "void",
           operationId: "deleteItemFile",
         }, ctx.requestOptions);
       },
     });
-    return ctx.respond({ ok: true }, { compactKind: "raw" });
+    return ctx.respond({ ok: true }, { compactKind: "raw", includeReceipts: true });
   },
 };

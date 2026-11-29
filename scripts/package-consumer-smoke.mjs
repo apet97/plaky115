@@ -2,6 +2,7 @@
 import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
+import { importMcpModule } from "./lib/mcp-protocol.mjs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { verifyDigestManifest } from "./lib/release-artifacts.mjs";
@@ -97,6 +98,23 @@ try {
   ], { cwd: consumer });
 
   run("node", ["node_modules/plaky115-mcp/bin/mcp-server.js", "--help"], { cwd: consumer });
+  const shim = join("node_modules/.bin", process.platform === "win32" ? "mcp.cmd" : "mcp");
+  run(shim, ["--help"], { cwd: consumer, shell: process.platform === "win32" });
+  const [{ Client }, { StdioClientTransport }] = await Promise.all([
+    importMcpModule("client"), importMcpModule("client", "./stdio"),
+  ]);
+  const client = new Client({ name: "package-smoke", version: "1" }, { versionNegotiation: { mode: { pin: "2026-07-28" } } });
+  const transport = new StdioClientTransport({
+    command: process.execPath, args: ["node_modules/plaky115-mcp/bin/mcp-server.js"], cwd: consumer,
+    env: { PLAKY115_API_KEY: "package-smoke-fixture" },
+  });
+  try {
+    await client.connect(transport);
+    const { contents } = await client.readResource({ uri: "plaky://docs/index" });
+    if (!JSON.parse(contents[0].text).some(entry => entry.name === "op:getSubscriptions")) throw new Error("installed docs index is incomplete");
+  } finally {
+    await client.close();
+  }
   console.log("package-consumer-smoke: OK");
 } finally {
   rmSync(tmp, { recursive: true, force: true });
@@ -114,6 +132,7 @@ function pack(pkg, tarDir) {
 function run(cmd, args, options = {}) {
   const result = spawnSync(cmd, args, {
     cwd: options.cwd ?? root,
+    shell: options.shell ?? false,
     encoding: "utf8",
     stdio: options.stdout === "pipe" ? ["ignore", "pipe", "pipe"] : "pipe",
   });

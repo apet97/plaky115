@@ -16,9 +16,6 @@ func FormatError(err error) string {
 	return plakysdk.SafeErrorText(err.Error())
 }
 
-// PrintError writes a redacted error to w. When asJSON is true it emits a
-// structured envelope ({"error":{...}}) on stderr; otherwise it emits one line
-// of redacted text.
 func PrintError(w io.Writer, err error, asJSON bool) {
 	if err == nil {
 		return
@@ -36,14 +33,37 @@ func printErrorJSON(w io.Writer, err error) {
 	if errors.As(err, &apiErr) {
 		envelope["category"] = "api"
 		envelope["status"] = apiErr.Status
-		if apiErr.RequestID != "" {
-			envelope["requestId"] = apiErr.RequestID
+		if apiErr.RetryAfterMs != nil {
+			envelope["retryAfterMs"] = *apiErr.RetryAfterMs
 		}
+		if apiErr.RequestID != "" {
+			envelope["requestId"] = plakysdk.SafeErrorText(apiErr.RequestID)
+		}
+	}
+	var decodeErr *plakysdk.DecodeError
+	if errors.As(err, &decodeErr) {
+		envelope["category"] = "decode"
+		envelope["status"] = decodeErr.Status
+		if decodeErr.RequestID != "" {
+			envelope["requestId"] = plakysdk.SafeErrorText(decodeErr.RequestID)
+		}
+	}
+	var unexpected *plakysdk.UnexpectedStatusError
+	if errors.As(err, &unexpected) {
+		envelope["category"] = "ambiguous"
+		envelope["status"] = unexpected.Status
+		envelope["attempted"] = true
+		envelope["mayHaveCommitted"] = true
+		if unexpected.RequestID != "" {
+			envelope["requestId"] = plakysdk.SafeErrorText(unexpected.RequestID)
+		}
+	}
+	var schema *csvSchemaChangeError
+	if errors.As(err, &schema) {
+		envelope["category"] = "schema-change"
+		envelope["continuation"] = map[string]int{"page": schema.Page, "index": schema.Index}
 	}
 	enc := json.NewEncoder(w)
 	enc.SetEscapeHTML(false)
-	if encErr := enc.Encode(map[string]any{"error": envelope}); encErr != nil {
-		// Fall back to text so a marshalling failure never swallows the error.
-		fmt.Fprintln(w, FormatError(err))
-	}
+	_ = enc.Encode(map[string]any{"error": envelope})
 }

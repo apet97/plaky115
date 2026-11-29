@@ -5,12 +5,12 @@ import { PlakyResponseContractError } from "plaky115";
 
 test("compactByKind preserves paged data for typed lists", () => {
   const compacted = compactByKind(
-    { data: [{ id: 1, title: "A", ignored: true }], hasMore: false },
+    { data: [{ id: 1, title: "A", group: { id: "9", title: "Doing" }, ignored: true }], hasMore: false },
     "item",
   );
 
   assert.deepEqual(compacted, {
-    data: [{ id: 1, title: "A" }],
+    data: [{ id: 1, title: "A", group: { id: "9", title: "Doing" } }],
     hasMore: false,
   });
 });
@@ -145,7 +145,6 @@ test("workspace compaction keeps IDs, titles, and board counts without raw paylo
     data: [{ id: 1, title: "Ops", boardCount: 1, boards: [{ id: 11, title: "Roadmap", fieldCount: 1, groupCount: 0 }] }],
     complete: true,
     truncated: false,
-    value: [{ id: 1, title: "Ops", boardCount: 1, boards: [{ id: 11, title: "Roadmap", fieldCount: 1, groupCount: 0 }] }],
   });
 });
 

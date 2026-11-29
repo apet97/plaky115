@@ -1,15 +1,14 @@
 // AUTO-GENERATED. Source: openapi/plaky115-operation-metadata.json
-// Regenerate: npm run generate:cli
 package plakydx
 
 import (
 	"context"
+	"fmt"
 
 	"github.com/apet97/plaky115-cli/internal/plakysdk"
 	"github.com/spf13/cobra"
 )
 
-// RunListSpaces reads raw flags and executes listSpaces.
 func RunListSpaces(ctx context.Context, cmd *cobra.Command, getClient func(*cobra.Command) (*plakysdk.Client, error)) error {
 	expand, err := optionalStringArrayFlag(cmd, "expand")
 	if err != nil {
@@ -39,7 +38,6 @@ func RunListSpaces(ctx context.Context, cmd *cobra.Command, getClient func(*cobr
 	return EmitJSON(cmd, out)
 }
 
-// RunGetSpace reads raw flags and executes getSpace.
 func RunGetSpace(ctx context.Context, cmd *cobra.Command, getClient func(*cobra.Command) (*plakysdk.Client, error)) error {
 	spaceId, err := requiredInt64IDFlag(cmd, "space-id")
 	if err != nil {
@@ -64,7 +62,6 @@ func RunGetSpace(ctx context.Context, cmd *cobra.Command, getClient func(*cobra.
 	return EmitJSON(cmd, out)
 }
 
-// RunListBoards reads raw flags and executes listBoards.
 func RunListBoards(ctx context.Context, cmd *cobra.Command, getClient func(*cobra.Command) (*plakysdk.Client, error)) error {
 	spaceId, err := requiredInt64IDFlag(cmd, "space-id")
 	if err != nil {
@@ -94,7 +91,6 @@ func RunListBoards(ctx context.Context, cmd *cobra.Command, getClient func(*cobr
 	return EmitJSON(cmd, out)
 }
 
-// RunGetBoard reads raw flags and executes getBoard.
 func RunGetBoard(ctx context.Context, cmd *cobra.Command, getClient func(*cobra.Command) (*plakysdk.Client, error)) error {
 	spaceId, err := requiredInt64IDFlag(cmd, "space-id")
 	if err != nil {
@@ -119,7 +115,6 @@ func RunGetBoard(ctx context.Context, cmd *cobra.Command, getClient func(*cobra.
 	return EmitJSON(cmd, out)
 }
 
-// RunListItemGroups reads raw flags and executes listItemGroups.
 func RunListItemGroups(ctx context.Context, cmd *cobra.Command, getClient func(*cobra.Command) (*plakysdk.Client, error)) error {
 	spaceId, err := requiredInt64IDFlag(cmd, "space-id")
 	if err != nil {
@@ -154,7 +149,6 @@ func RunListItemGroups(ctx context.Context, cmd *cobra.Command, getClient func(*
 	return EmitJSON(cmd, out)
 }
 
-// RunCreateItemGroup reads raw flags and executes createItemGroup.
 func RunCreateItemGroup(ctx context.Context, cmd *cobra.Command, getClient func(*cobra.Command) (*plakysdk.Client, error)) error {
 	spaceId, err := requiredInt64IDFlag(cmd, "space-id")
 	if err != nil {
@@ -189,7 +183,6 @@ func RunCreateItemGroup(ctx context.Context, cmd *cobra.Command, getClient func(
 	return EmitJSON(cmd, out)
 }
 
-// RunDeleteItemGroup reads raw flags and executes deleteItemGroup.
 func RunDeleteItemGroup(ctx context.Context, cmd *cobra.Command, getClient func(*cobra.Command) (*plakysdk.Client, error)) error {
 	if err := confirmationFlag(cmd); err != nil {
 		return err
@@ -221,7 +214,6 @@ func RunDeleteItemGroup(ctx context.Context, cmd *cobra.Command, getClient func(
 	return emitVoid(cmd)
 }
 
-// RunGetItemGroup reads raw flags and executes getItemGroup.
 func RunGetItemGroup(ctx context.Context, cmd *cobra.Command, getClient func(*cobra.Command) (*plakysdk.Client, error)) error {
 	spaceId, err := requiredInt64IDFlag(cmd, "space-id")
 	if err != nil {
@@ -251,7 +243,6 @@ func RunGetItemGroup(ctx context.Context, cmd *cobra.Command, getClient func(*co
 	return EmitJSON(cmd, out)
 }
 
-// RunUpdateItemGroup reads raw flags and executes updateItemGroup.
 func RunUpdateItemGroup(ctx context.Context, cmd *cobra.Command, getClient func(*cobra.Command) (*plakysdk.Client, error)) error {
 	spaceId, err := requiredInt64IDFlag(cmd, "space-id")
 	if err != nil {
@@ -291,7 +282,6 @@ func RunUpdateItemGroup(ctx context.Context, cmd *cobra.Command, getClient func(
 	return EmitJSON(cmd, out)
 }
 
-// RunArchiveItemGroup reads raw flags and executes archiveItemGroup.
 func RunArchiveItemGroup(ctx context.Context, cmd *cobra.Command, getClient func(*cobra.Command) (*plakysdk.Client, error)) error {
 	if err := confirmationFlag(cmd); err != nil {
 		return err
@@ -323,7 +313,6 @@ func RunArchiveItemGroup(ctx context.Context, cmd *cobra.Command, getClient func
 	return emitVoid(cmd)
 }
 
-// RunListItems reads raw flags and executes listItems.
 func RunListItems(ctx context.Context, cmd *cobra.Command, getClient func(*cobra.Command) (*plakysdk.Client, error)) error {
 	spaceId, err := requiredInt64IDFlag(cmd, "space-id")
 	if err != nil {
@@ -344,6 +333,13 @@ func RunListItems(ctx context.Context, cmd *cobra.Command, getClient func(*cobra
 	subitemsBehaviour, err := optionalStringFlag(cmd, "subitems-behaviour")
 	if err != nil {
 		return err
+	}
+	if cmd.Flags().Changed("subitems-behaviour") {
+		switch subitemsBehaviour {
+		case "INCLUDE", "EXCLUDE", "EMBED":
+		default:
+			return fmt.Errorf("invalid subitemsBehaviour")
+		}
 	}
 	expand, err := optionalStringArrayFlag(cmd, "expand")
 	if err != nil {
@@ -378,7 +374,6 @@ func RunListItems(ctx context.Context, cmd *cobra.Command, getClient func(*cobra
 	return EmitJSON(cmd, out)
 }
 
-// RunCreateItem reads raw flags and executes createItem.
 func RunCreateItem(ctx context.Context, cmd *cobra.Command, getClient func(*cobra.Command) (*plakysdk.Client, error)) error {
 	spaceId, err := requiredInt64IDFlag(cmd, "space-id")
 	if err != nil {
@@ -413,7 +408,6 @@ func RunCreateItem(ctx context.Context, cmd *cobra.Command, getClient func(*cobr
 	return EmitJSON(cmd, out)
 }
 
-// RunDeleteItem reads raw flags and executes deleteItem.
 func RunDeleteItem(ctx context.Context, cmd *cobra.Command, getClient func(*cobra.Command) (*plakysdk.Client, error)) error {
 	if err := confirmationFlag(cmd); err != nil {
 		return err
@@ -445,7 +439,6 @@ func RunDeleteItem(ctx context.Context, cmd *cobra.Command, getClient func(*cobr
 	return emitVoid(cmd)
 }
 
-// RunGetItem reads raw flags and executes getItem.
 func RunGetItem(ctx context.Context, cmd *cobra.Command, getClient func(*cobra.Command) (*plakysdk.Client, error)) error {
 	spaceId, err := requiredInt64IDFlag(cmd, "space-id")
 	if err != nil {
@@ -480,7 +473,6 @@ func RunGetItem(ctx context.Context, cmd *cobra.Command, getClient func(*cobra.C
 	return EmitJSON(cmd, out)
 }
 
-// RunListItemComments reads raw flags and executes listItemComments.
 func RunListItemComments(ctx context.Context, cmd *cobra.Command, getClient func(*cobra.Command) (*plakysdk.Client, error)) error {
 	spaceId, err := requiredInt64IDFlag(cmd, "space-id")
 	if err != nil {
@@ -510,7 +502,6 @@ func RunListItemComments(ctx context.Context, cmd *cobra.Command, getClient func
 	return EmitJSON(cmd, out)
 }
 
-// RunCreateItemComment reads raw flags and executes createItemComment.
 func RunCreateItemComment(ctx context.Context, cmd *cobra.Command, getClient func(*cobra.Command) (*plakysdk.Client, error)) error {
 	spaceId, err := requiredInt64IDFlag(cmd, "space-id")
 	if err != nil {
@@ -550,7 +541,6 @@ func RunCreateItemComment(ctx context.Context, cmd *cobra.Command, getClient fun
 	return EmitJSON(cmd, out)
 }
 
-// RunDeleteItemComment reads raw flags and executes deleteItemComment.
 func RunDeleteItemComment(ctx context.Context, cmd *cobra.Command, getClient func(*cobra.Command) (*plakysdk.Client, error)) error {
 	if err := confirmationFlag(cmd); err != nil {
 		return err
@@ -587,7 +577,6 @@ func RunDeleteItemComment(ctx context.Context, cmd *cobra.Command, getClient fun
 	return emitVoid(cmd)
 }
 
-// RunUpdateItemComment reads raw flags and executes updateItemComment.
 func RunUpdateItemComment(ctx context.Context, cmd *cobra.Command, getClient func(*cobra.Command) (*plakysdk.Client, error)) error {
 	spaceId, err := requiredInt64IDFlag(cmd, "space-id")
 	if err != nil {
@@ -632,7 +621,6 @@ func RunUpdateItemComment(ctx context.Context, cmd *cobra.Command, getClient fun
 	return EmitJSON(cmd, out)
 }
 
-// RunReplaceCommentReactions reads raw flags and executes replaceCommentReactions.
 func RunReplaceCommentReactions(ctx context.Context, cmd *cobra.Command, getClient func(*cobra.Command) (*plakysdk.Client, error)) error {
 	spaceId, err := requiredInt64IDFlag(cmd, "space-id")
 	if err != nil {
@@ -677,7 +665,6 @@ func RunReplaceCommentReactions(ctx context.Context, cmd *cobra.Command, getClie
 	return EmitJSON(cmd, out)
 }
 
-// RunUpdateItemFields reads raw flags and executes updateItemFields.
 func RunUpdateItemFields(ctx context.Context, cmd *cobra.Command, getClient func(*cobra.Command) (*plakysdk.Client, error)) error {
 	spaceId, err := requiredInt64IDFlag(cmd, "space-id")
 	if err != nil {
@@ -717,7 +704,6 @@ func RunUpdateItemFields(ctx context.Context, cmd *cobra.Command, getClient func
 	return EmitJSON(cmd, out)
 }
 
-// RunUpdateItemField reads raw flags and executes updateItemField.
 func RunUpdateItemField(ctx context.Context, cmd *cobra.Command, getClient func(*cobra.Command) (*plakysdk.Client, error)) error {
 	spaceId, err := requiredInt64IDFlag(cmd, "space-id")
 	if err != nil {
@@ -762,7 +748,6 @@ func RunUpdateItemField(ctx context.Context, cmd *cobra.Command, getClient func(
 	return EmitJSON(cmd, out)
 }
 
-// RunListItemFiles reads raw flags and executes listItemFiles.
 func RunListItemFiles(ctx context.Context, cmd *cobra.Command, getClient func(*cobra.Command) (*plakysdk.Client, error)) error {
 	spaceId, err := requiredInt64IDFlag(cmd, "space-id")
 	if err != nil {
@@ -792,7 +777,6 @@ func RunListItemFiles(ctx context.Context, cmd *cobra.Command, getClient func(*c
 	return EmitJSON(cmd, out)
 }
 
-// RunUploadItemFile reads raw flags and executes uploadItemFile.
 func RunUploadItemFile(ctx context.Context, cmd *cobra.Command, getClient func(*cobra.Command) (*plakysdk.Client, error)) error {
 	spaceId, err := requiredInt64IDFlag(cmd, "space-id")
 	if err != nil {
@@ -837,7 +821,6 @@ func RunUploadItemFile(ctx context.Context, cmd *cobra.Command, getClient func(*
 	return EmitJSON(cmd, out)
 }
 
-// RunDeleteItemFile reads raw flags and executes deleteItemFile.
 func RunDeleteItemFile(ctx context.Context, cmd *cobra.Command, getClient func(*cobra.Command) (*plakysdk.Client, error)) error {
 	if err := confirmationFlag(cmd); err != nil {
 		return err
@@ -874,7 +857,6 @@ func RunDeleteItemFile(ctx context.Context, cmd *cobra.Command, getClient func(*
 	return emitVoid(cmd)
 }
 
-// RunGetItemFile reads raw flags and executes getItemFile.
 func RunGetItemFile(ctx context.Context, cmd *cobra.Command, getClient func(*cobra.Command) (*plakysdk.Client, error)) error {
 	spaceId, err := requiredInt64IDFlag(cmd, "space-id")
 	if err != nil {
@@ -909,7 +891,6 @@ func RunGetItemFile(ctx context.Context, cmd *cobra.Command, getClient func(*cob
 	return EmitJSON(cmd, out)
 }
 
-// RunUpdateItemFile reads raw flags and executes updateItemFile.
 func RunUpdateItemFile(ctx context.Context, cmd *cobra.Command, getClient func(*cobra.Command) (*plakysdk.Client, error)) error {
 	spaceId, err := requiredInt64IDFlag(cmd, "space-id")
 	if err != nil {
@@ -954,7 +935,6 @@ func RunUpdateItemFile(ctx context.Context, cmd *cobra.Command, getClient func(*
 	return EmitJSON(cmd, out)
 }
 
-// RunGetItemFileDownload reads raw flags and executes getItemFileDownload.
 func RunGetItemFileDownload(ctx context.Context, cmd *cobra.Command, getClient func(*cobra.Command) (*plakysdk.Client, error)) error {
 	spaceId, err := requiredInt64IDFlag(cmd, "space-id")
 	if err != nil {
@@ -989,7 +969,45 @@ func RunGetItemFileDownload(ctx context.Context, cmd *cobra.Command, getClient f
 	return EmitJSON(cmd, out)
 }
 
-// RunListSubitems reads raw flags and executes listSubitems.
+func RunMoveItemToGroup(ctx context.Context, cmd *cobra.Command, getClient func(*cobra.Command) (*plakysdk.Client, error)) error {
+	spaceId, err := requiredInt64IDFlag(cmd, "space-id")
+	if err != nil {
+		return err
+	}
+	boardId, err := requiredInt64IDFlag(cmd, "board-id")
+	if err != nil {
+		return err
+	}
+	itemId, err := requiredInt64IDFlag(cmd, "item-id")
+	if err != nil {
+		return err
+	}
+	jsonBody, err := jsonBodyFlag(cmd, true, "itemGroupId")
+	if err != nil {
+		return err
+	}
+	idempotencyKey, err := optionalStringFlag(cmd, "idempotency-key")
+	if err != nil {
+		return err
+	}
+	c, err := getClient(cmd)
+	if err != nil {
+		return err
+	}
+	opts := plakysdk.MoveItemToGroupOptions{
+		SpaceId:        spaceId,
+		BoardId:        boardId,
+		ItemId:         itemId,
+		JSONBody:       jsonBody,
+		IdempotencyKey: idempotencyKey,
+	}
+	out, err := c.MoveItemToGroup(ctx, opts)
+	if err != nil {
+		return err
+	}
+	return EmitJSON(cmd, out)
+}
+
 func RunListSubitems(ctx context.Context, cmd *cobra.Command, getClient func(*cobra.Command) (*plakysdk.Client, error)) error {
 	spaceId, err := requiredInt64IDFlag(cmd, "space-id")
 	if err != nil {
@@ -1034,7 +1052,76 @@ func RunListSubitems(ctx context.Context, cmd *cobra.Command, getClient func(*co
 	return EmitJSON(cmd, out)
 }
 
-// RunListTeams reads raw flags and executes listTeams.
+func RunGetSubscriptions(ctx context.Context, cmd *cobra.Command, getClient func(*cobra.Command) (*plakysdk.Client, error)) error {
+	spaceId, err := requiredInt64IDFlag(cmd, "space-id")
+	if err != nil {
+		return err
+	}
+	boardId, err := requiredInt64IDFlag(cmd, "board-id")
+	if err != nil {
+		return err
+	}
+	itemId, err := requiredInt64IDFlag(cmd, "item-id")
+	if err != nil {
+		return err
+	}
+	c, err := getClient(cmd)
+	if err != nil {
+		return err
+	}
+	opts := plakysdk.GetSubscriptionsOptions{
+		SpaceId: spaceId,
+		BoardId: boardId,
+		ItemId:  itemId,
+	}
+	out, err := c.GetSubscriptions(ctx, opts)
+	if err != nil {
+		return err
+	}
+	return EmitJSON(cmd, out)
+}
+
+func RunOverrideSubscriptions(ctx context.Context, cmd *cobra.Command, getClient func(*cobra.Command) (*plakysdk.Client, error)) error {
+	if err := confirmationFlag(cmd); err != nil {
+		return err
+	}
+	spaceId, err := requiredInt64IDFlag(cmd, "space-id")
+	if err != nil {
+		return err
+	}
+	boardId, err := requiredInt64IDFlag(cmd, "board-id")
+	if err != nil {
+		return err
+	}
+	itemId, err := requiredInt64IDFlag(cmd, "item-id")
+	if err != nil {
+		return err
+	}
+	jsonBody, err := jsonBodyFlag(cmd, true)
+	if err != nil {
+		return err
+	}
+	idempotencyKey, err := optionalStringFlag(cmd, "idempotency-key")
+	if err != nil {
+		return err
+	}
+	c, err := getClient(cmd)
+	if err != nil {
+		return err
+	}
+	opts := plakysdk.OverrideSubscriptionsOptions{
+		SpaceId:        spaceId,
+		BoardId:        boardId,
+		ItemId:         itemId,
+		JSONBody:       jsonBody,
+		IdempotencyKey: idempotencyKey,
+	}
+	if err := c.OverrideSubscriptions(ctx, opts); err != nil {
+		return err
+	}
+	return emitVoid(cmd)
+}
+
 func RunListTeams(ctx context.Context, cmd *cobra.Command, getClient func(*cobra.Command) (*plakysdk.Client, error)) error {
 	page, err := optionalIntFlag(cmd, "page", 1, 2147483647)
 	if err != nil {
@@ -1059,7 +1146,6 @@ func RunListTeams(ctx context.Context, cmd *cobra.Command, getClient func(*cobra
 	return EmitJSON(cmd, out)
 }
 
-// RunGetTeam reads raw flags and executes getTeam.
 func RunGetTeam(ctx context.Context, cmd *cobra.Command, getClient func(*cobra.Command) (*plakysdk.Client, error)) error {
 	teamId, err := requiredInt64IDFlag(cmd, "team-id")
 	if err != nil {
@@ -1079,19 +1165,41 @@ func RunGetTeam(ctx context.Context, cmd *cobra.Command, getClient func(*cobra.C
 	return EmitJSON(cmd, out)
 }
 
-// RunListUsers reads raw flags and executes listUsers.
 func RunListUsers(ctx context.Context, cmd *cobra.Command, getClient func(*cobra.Command) (*plakysdk.Client, error)) error {
 	emails, err := optionalStringArrayFlag(cmd, "emails")
 	if err != nil {
 		return err
 	}
+	if cmd.Flags().Changed("emails") {
+		seenEmails := map[string]bool{}
+		for _, value := range emails {
+			if seenEmails[value] {
+				return fmt.Errorf("emails must contain unique values")
+			}
+			seenEmails[value] = true
+		}
+	}
 	status, err := optionalStringFlag(cmd, "status")
 	if err != nil {
 		return err
 	}
+	if cmd.Flags().Changed("status") {
+		switch status {
+		case "ACTIVE", "PENDING", "INACTIVE":
+		default:
+			return fmt.Errorf("invalid status")
+		}
+	}
 	typeValue, err := optionalStringFlag(cmd, "type")
 	if err != nil {
 		return err
+	}
+	if cmd.Flags().Changed("type") {
+		switch typeValue {
+		case "OWNER", "ADMIN", "MEMBER", "VIEWER":
+		default:
+			return fmt.Errorf("invalid type")
+		}
 	}
 	page, err := optionalIntFlag(cmd, "page", 1, 2147483647)
 	if err != nil {
@@ -1119,7 +1227,6 @@ func RunListUsers(ctx context.Context, cmd *cobra.Command, getClient func(*cobra
 	return EmitJSON(cmd, out)
 }
 
-// RunGetCurrentUser reads raw flags and executes getCurrentUser.
 func RunGetCurrentUser(ctx context.Context, cmd *cobra.Command, getClient func(*cobra.Command) (*plakysdk.Client, error)) error {
 	c, err := getClient(cmd)
 	if err != nil {

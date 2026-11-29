@@ -255,7 +255,11 @@ def apply_overlay!(spec, overlay)
       resolved = reference.fetch(:value)
       raise ArgumentError, "target is not an object: #{target}" unless resolved.is_a?(Hash)
 
-      deep_merge!(resolved, action.fetch("update"))
+      update = action.fetch("update")
+      if target == "$.info" && resolved["description"] && update["description"]
+        update = update.merge("description" => [resolved["description"].rstrip, update["description"]].join("\n\n"))
+      end
+      deep_merge!(resolved, update)
     end
   end
 end

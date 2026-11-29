@@ -139,8 +139,7 @@ async function resolveToolVersions(cwd, signal) {
     ["node", ["--version"]],
     [npmCommand(), ["--version"]],
     ["ruby", ["--version"]],
-    ["go", ["version"], { env: { GOTOOLCHAIN: "go1.26.6" } }],
-    ["bun", ["--version"]],
+    ["go", ["version"], { env: { GOTOOLCHAIN: "go1.26.11" } }],
     ["goreleaser", ["--version"]],
   ];
   const versions = {};

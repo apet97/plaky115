@@ -1,6 +1,10 @@
 import { PlakyAbortError, PlakyConnectionError, PlakyError, PlakyTimeoutError } from "../errors.js";
 import type { FetchLike } from "../types.js";
 
+export const onDispatchPhase = Symbol("onDispatchPhase");
+
+export const requestFailures = new WeakMap<object, { method: string; status?: number }>();
+
 export type AttemptDeadline = {
   readonly signal: AbortSignal;
   readonly cause: () => "abort" | "timeout" | undefined;
@@ -33,7 +37,7 @@ export function createAttemptDeadline(userSignal: AbortSignal | undefined, timeo
     : undefined;
 
   return {
-    signal: controller.signal,
+    signal: userSignal ? AbortSignal.any([controller.signal, userSignal]) : controller.signal,
     cause: () => reason,
     dispose() {
       if (disposed) return;
@@ -53,9 +57,6 @@ export function attemptError(deadline: AttemptDeadline, error: unknown): PlakyEr
 
 export async function withAttemptDeadline<T>(deadline: AttemptDeadline, operation: PromiseLike<T>): Promise<T> {
   if (deadline.signal.aborted) {
-    // The promise is already created by the caller. Attach a rejection handler
-    // before returning so an abort cannot turn a late fetch rejection into an
-    // unhandled rejection.
     void Promise.resolve(operation).catch(() => undefined);
     throw attemptError(deadline, new DOMException("The operation was aborted.", "AbortError"));
   }
@@ -99,7 +100,8 @@ export async function doFetch(
     ? createAttemptDeadline(init.signal as AbortSignal | undefined, timeoutOrDeadline)
     : timeoutOrDeadline;
   try {
-    return await withAttemptDeadline(deadline, Promise.resolve().then(() => fetchFn(url, { ...init, signal: deadline.signal })));
+    deadline.signal.throwIfAborted();
+    return await withAttemptDeadline(deadline, fetchFn(url, { ...init, signal: deadline.signal }));
   } catch (error) {
     throw attemptError(deadline, error);
   } finally {
