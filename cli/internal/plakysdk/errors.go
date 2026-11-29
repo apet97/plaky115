@@ -113,11 +113,11 @@ func parseRetryAfter(raw string, now time.Time) *int64 {
 	}
 	var ms int64
 	if strings.Trim(raw, "0123456789") == "" {
-		seconds, err := strconv.ParseUint(raw, 10, 64)
+		seconds, err := strconv.ParseInt(raw, 10, 64)
 		if err != nil {
 			return nil
 		}
-		ms = int64(min(seconds, 60)) * 1000
+		ms = min(seconds, 60) * 1000
 	} else {
 		deadline, err := http.ParseTime(raw)
 		if err != nil {
