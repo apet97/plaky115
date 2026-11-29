@@ -23,6 +23,11 @@ type WithBrandedId<T, Id> = Omit<T, "id"> & { id?: Id | undefined };
 // pass their own optional values straight through.
 export type OptionalInput<T> = { [K in keyof T]: {} extends Pick<T, K> ? T[K] | undefined : T[K] };
 
+// A response-position enum: the values the contract lists, which editors still
+// complete, plus any other string. The SDK does not validate responses, so a
+// value Plaky adds later must type-check instead of being ruled out.
+type OpenEnum<T extends string> = T | (string & {});
+
 export type PagedResult<T> = {
   data?: T[] | undefined;
   hasMore?: boolean | undefined;
@@ -60,10 +65,18 @@ type DefinitionVariant<D> = D extends { readonly type: infer K; readonly configu
   ? { type: K; configuration?: (C & Record<string, unknown>) | undefined }
   : never;
 
-// A board field definition. Unlike the open `FieldShape`, every variant names
-// its attribute type, so `field.type === "STATUS"` narrows `configuration` to
-// the configuration the contract declares for that type.
-type BoardFieldShape = FieldBase & DefinitionVariant<AttributeDefinition>;
+type KnownConfiguration<D> = D extends { readonly configuration?: infer C } ? (unknown extends C ? never : C) : never;
+type Intersection<U> = (U extends unknown ? (member: U) => void : never) extends (member: infer I) => void ? I : never;
+
+// A board field definition. `field.type === "STATUS"` narrows `configuration`
+// to the configuration the contract declares for that type. The last variant
+// accepts any other `type`, including a hand-built `FieldShape`. TypeScript
+// cannot drop it when a known type is tested, so its configuration is the
+// intersection of the known ones and leaves their property types as narrowed.
+type BoardFieldShape = FieldBase & (
+  | DefinitionVariant<AttributeDefinition>
+  | { type?: string | undefined; configuration?: (Record<string, unknown> & Intersection<KnownConfiguration<AttributeDefinition>>) | undefined }
+);
 
 type BoardDefaultValuesShape = Omit<Schemas["BoardDefaultValues"], "groupId" | "subscribedTeamIds" | "subscribedUserIds"> & {
   readonly groupId?: ExactId;
@@ -125,13 +138,13 @@ export type ShortUserShape = {
   id?: UserId | undefined;
   name?: string | undefined;
   email?: string | undefined;
-  type?: Schemas["ShortUserResponse"]["type"] | undefined;
+  type?: OpenEnum<NonNullable<Schemas["ShortUserResponse"]["type"]>> | undefined;
   avatarUrl?: string | null | undefined;
 };
 
 export type UserShape = ShortUserShape & {
   photoUrl?: string | null | undefined;
-  status?: Schemas["UserResponse"]["status"] | undefined;
+  status?: OpenEnum<NonNullable<Schemas["UserResponse"]["status"]>> | undefined;
   details?: (Schemas["UserDetails"] & Record<string, unknown>) | undefined;
   role?: string | undefined;
   timezone?: string | undefined;

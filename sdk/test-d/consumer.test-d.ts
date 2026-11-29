@@ -1,7 +1,7 @@
 // Consumer-style checks: everything here must compile without `as`, `!` or a
 // manual guard, under the `strict` + `exactOptionalPropertyTypes` settings this
 // package is built and type-tested with.
-import { expectType } from "tsd";
+import { expectAssignable, expectError, expectType } from "tsd";
 import {
   PlakyClient,
   RateLimitSink,
@@ -13,6 +13,7 @@ import {
   type BoardShape,
   type CommentShape,
   type ExactId,
+  type FieldShape,
   type FolderShape,
   type ItemFieldShape,
   type ItemFileDownloadShape,
@@ -30,6 +31,8 @@ import {
   type TeamShape,
   type TeamShortShape,
   type UserShape,
+  type UserStatus,
+  type UserType,
 } from "plaky115";
 
 declare const client: PlakyClient;
@@ -73,20 +76,40 @@ const board = await client.boards.get({ spaceId: 1, boardId: 2 });
 expectType<ExactId | undefined>(board.defaultValues?.groupId);
 for (const field of board.fields ?? []) {
   if (field.type === "STATUS") {
-    expectType<readonly Schemas["StatusLabelDefinition"][] | undefined>(field.configuration?.values);
+    expectAssignable<readonly Schemas["StatusLabelDefinition"][] | undefined>(field.configuration?.values);
+    expectType<boolean | undefined>(field.configuration?.values?.[0]?.isFinal);
     expectType<string | undefined>(field.configuration?.defaultValue);
   }
-  if (field.type === "TAG") expectType<readonly Schemas["TagLabelDefinition"][] | undefined>(field.configuration?.values);
+  if (field.type === "TAG") {
+    expectAssignable<readonly Schemas["TagLabelDefinition"][] | undefined>(field.configuration?.values);
+    expectType<string | undefined>(field.configuration?.values?.[0]?.title);
+  }
   if (field.type === "NUMBER") expectType<string | null | undefined>(field.configuration?.customUnitValue);
   if (field.type === "PERSON") expectType<"ONE" | "TWO" | "THREE" | "UNLIMITED" | undefined>(field.configuration?.limit);
   if (field.type === "DATE_TIME") expectType<boolean | undefined>(field.configuration?.showWeekNumbers);
   if (field.type === "TIMELINE") expectType<boolean | undefined>(field.configuration?.showTime);
 }
 
-// A returned user feeds the `listUsers` filters, and its details are typed.
+// A returned user has typed details. Response shapes stay open; request filters stay closed.
 const me = await client.users.me();
 expectType<string | null | undefined>(me.details?.title);
-await client.users.list({ status: me.status, type: me.type });
+
+type BoardField = NonNullable<BoardShape["fields"]>[number];
+declare const handBuiltFields: FieldShape[];
+expectAssignable<BoardField>({ type: "FORMULA", configuration: { expression: "1 + 1" } });
+expectAssignable<BoardField>({ key: "untyped-1" });
+expectAssignable<BoardShape>({ fields: handBuiltFields });
+expectAssignable<UserShape>({ status: "SUSPENDED", type: "GUEST" });
+expectAssignable<ShortUserShape>({ type: "GUEST" });
+expectType<UserStatus>({} as Extract<Exclude<UserShape["status"], undefined>, UserStatus>);
+expectType<UserType>({} as Extract<Exclude<UserShape["type"], undefined>, UserType>);
+expectType<UserType>({} as Extract<Exclude<ShortUserShape["type"], undefined>, UserType>);
+expectError(client.users.list({ status: me.status }));
+expectError(client.users.list({ type: me.type }));
+expectError(client.users.list({ status: "SUSPENDED" }));
+expectError(client.users.list({ type: "GUEST" }));
+expectError(client.items.list({ spaceId: 1, boardId: 2, expand: ["formula"] }));
+expectError(client.items.list({ spaceId: 1, boardId: 2, subitemsBehaviour: "FLATTEN" }));
 
 // Optional inputs accept a value that may be undefined, so wrappers can pass
 // their own optional arguments straight through.
