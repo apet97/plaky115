@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"fmt"
 	"os"
+	"slices"
 	"strings"
 	"time"
 
@@ -11,6 +12,7 @@ import (
 	"github.com/apet97/plaky115-cli/internal/plakydx"
 	"github.com/apet97/plaky115-cli/internal/plakysdk"
 	"github.com/spf13/cobra"
+	"github.com/spf13/pflag"
 )
 
 type clientFactory func(*cobra.Command) (*plakysdk.Client, error)
@@ -52,6 +54,9 @@ func newRootCommand(onWriteDispatch func()) (*cobra.Command, error) {
 	root.PersistentFlags().Bool("json", false, "Emit errors as a JSON envelope on stderr")
 	root.PersistentPreRunE = func(cmd *cobra.Command, args []string) error {
 		if err := validateStdinOwnership(cmd, args); err != nil {
+			return err
+		}
+		if err := validateRepeatedFlags(cmd); err != nil {
 			return err
 		}
 		return validateIdempotencyKeyFlag(cmd)
@@ -175,6 +180,21 @@ func validateIdempotencyKeyFlag(cmd *cobra.Command) error {
 		return fmt.Errorf("--idempotency-key must use printable ASCII only")
 	}
 	return nil
+}
+
+// validateRepeatedFlags runs before every command, raw or curated, and refuses
+// an empty entry of any flag that takes a list. pflag reads a list holding one
+// empty string back as an empty list, so a value from an unset shell variable
+// would otherwise drop a filter or stand for "no subscribers".
+func validateRepeatedFlags(cmd *cobra.Command) error {
+	var err error
+	cmd.Flags().VisitAll(func(flag *pflag.Flag) {
+		list, repeated := flag.Value.(pflag.SliceValue)
+		if err == nil && repeated && slices.Contains(list.GetSlice(), "") {
+			err = fmt.Errorf("--%s: an empty value is not allowed", flag.Name)
+		}
+	})
+	return err
 }
 
 func validateStdinOwnership(cmd *cobra.Command, _ []string) error {
