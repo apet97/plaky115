@@ -29,8 +29,7 @@ export function normalizeItemCreatePlan(input: {
   boardId: string | number;
   body: unknown;
 }): NormalizedMutationPlan {
-  const source = plainBody(input.body, "body");
-  const body: Record<string, unknown> = { ...source };
+  const body: Record<string, unknown> = { ...jsonBody(input.body) };
   const groupId = body["groupId"];
   const groupTitle = body["groupTitle"];
   if (groupId !== undefined && groupTitle !== undefined) throw conflict("body.groupId", "body.groupTitle");
@@ -53,7 +52,7 @@ function normalizeIdArrays(body: Record<string, unknown>, keys: readonly string[
     const values = body[key];
     if (values === undefined) continue;
     if (!Array.isArray(values)) throw new TypeError(`body.${key} must be an array`);
-    body[key] = Array.from(values, (id) => canonicalIdValue(id, `body.${key}`));
+    body[key] = Object.freeze(Array.from(values, (id) => canonicalIdValue(id, `body.${key}`)));
   }
 }
 
@@ -66,12 +65,12 @@ function itemTargets(input: ItemMutationInput) {
 }
 
 export function normalizeMoveToGroupPlan(input: ItemMutationInput): NormalizedMutationPlan {
-  const body = plainBody(input.body, "body");
+  const body = jsonBody(input.body);
   return plan("moveItemToGroup", itemTargets(input), { itemGroupId: canonicalIdValue(body["itemGroupId"], "body.itemGroupId") });
 }
 
 export function normalizeOverrideSubscriptionsPlan(input: ItemMutationInput): NormalizedMutationPlan {
-  const body = { ...plainBody(input.body, "body") };
+  const body = { ...jsonBody(input.body) };
   // The API reads an omitted array as an empty one and removes those subscribers.
   if (body["userIds"] === undefined) throw new TypeError("body.userIds is required; pass an empty array to remove every subscribed user");
   if (body["teamIds"] === undefined) throw new TypeError("body.teamIds is required; pass an empty array to remove every subscribed team");
@@ -80,7 +79,7 @@ export function normalizeOverrideSubscriptionsPlan(input: ItemMutationInput): No
 }
 
 export function normalizeItemUpdateFieldsPlan(input: ItemMutationInput): NormalizedMutationPlan {
-  return plan("updateItemFields", itemTargets(input), plainBody(input.body, "body"));
+  return plan("updateItemFields", itemTargets(input), jsonBody(input.body));
 }
 
 export function normalizeItemGroupCreatePlan(input: {
@@ -88,7 +87,7 @@ export function normalizeItemGroupCreatePlan(input: {
   boardId: string | number;
   body: unknown;
 }): NormalizedMutationPlan {
-  const body = plainBody(input.body, "body");
+  const body = jsonBody(input.body);
   requireString(body, "title");
   requireColor(body);
   optionalString(body, "ranking");
@@ -104,7 +103,7 @@ export function normalizeItemGroupUpdatePlan(input: {
   itemGroupId: string | number;
   body: unknown;
 }): NormalizedMutationPlan {
-  const body = plainBody(input.body, "body");
+  const body = jsonBody(input.body);
   requireString(body, "title");
   requireString(body, "ranking");
   requireColor(body);
@@ -123,7 +122,7 @@ export function normalizeCommentPlan(input: {
   itemCommentId?: string | number | undefined;
   body: unknown;
 }): NormalizedMutationPlan {
-  const body = plainBody(input.body, "body");
+  const body = jsonBody(input.body);
   requireString(body, "text");
   const normalized = { ...body };
   if (normalized["repliesToId"] !== undefined) normalized["repliesToId"] = canonicalIdValue(normalized["repliesToId"], "body.repliesToId");
@@ -142,7 +141,7 @@ export function normalizeItemFileUpdatePlan(input: {
   itemFileId: string | number;
   body: unknown;
 }): NormalizedMutationPlan {
-  const body = plainBody(input.body, "body");
+  const body = jsonBody(input.body);
   validateUploadFileName(body["name"]);
   return plan("updateItemFile", {
     spaceId: canonicalId(input.spaceId, "spaceId"),
@@ -194,10 +193,12 @@ export type NormalizedUploadPlan = Readonly<{
   upload: NormalizedUpload;
 }>;
 
+// `body` is JSON data this module owns: a snapshot from jsonBody, or a copy of
+// one whose changed members are canonical ID strings.
 function plan(
   operationId: string,
   targetIds: Record<string, string>,
-  body: Record<string, unknown>,
+  body: Readonly<Record<string, unknown>>,
   requiresLiveResolution = false,
   upload?: Pick<NormalizedUpload, "fileName" | "mediaType" | "decodedBytes" | "sha256">,
 ): NormalizedMutationPlan {
@@ -205,7 +206,7 @@ function plan(
     version: 1 as const,
     operationId,
     targetIds: Object.freeze({ ...targetIds }),
-    body: snapshotBody(body),
+    body: Object.freeze(body),
     writeCount: 1,
     requiresLiveResolution,
     ...(upload === undefined ? {} : {
@@ -264,8 +265,21 @@ function conflict(left: string, right: string): TypeError {
   return new TypeError(`${left} and ${right} cannot both be provided`);
 }
 
+// The caller's body is serialized once, here. Every guard reads the frozen copy
+// and the copy is what is sent, so a getter, a toJSON method or a proxy that
+// answers differently the next time it is read cannot pass a guard with one
+// value and reach the API with another.
+function jsonBody(value: unknown): Readonly<Record<string, unknown>> {
+  return snapshotBody(plainBody(value, "body"));
+}
+
 export function snapshotBody(body: Record<string, unknown>): Readonly<Record<string, unknown>> {
-  const copy: unknown = JSON.parse(stringifyJsonBody(body), (_key, value: unknown) =>
-    value !== null && typeof value === "object" ? Object.freeze(value) : value);
-  return plainBody(copy, "body");
+  return plainBody(snapshotJson(body), "body");
+}
+
+/** A deeply frozen JSON copy of `value`, or `undefined` when JSON has nothing to send for it. */
+export function snapshotJson(value: unknown): unknown {
+  const json: string | undefined = stringifyJsonBody(value);
+  return json === undefined ? undefined : JSON.parse(json, (_key, member: unknown) =>
+    member !== null && typeof member === "object" ? Object.freeze(member) : member);
 }

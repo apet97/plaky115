@@ -7,7 +7,7 @@ import type { ResourceRequestOverrides } from "../runtime/types.js";
 import type { SpaceId, BoardId, ItemId, FieldKey } from "../runtime/ids.js";
 import type { StrictPagedResult, ItemShape, ExactId, ItemSubscriptionShape, OptionalInput } from "./shapes.js";
 import type { components } from "../generated/types.js";
-import { normalizeItemCreatePlan, normalizeItemUpdateFieldsPlan, normalizeMoveToGroupPlan, normalizeOverrideSubscriptionsPlan } from "../workflows/mutation-plans.js";
+import { normalizeItemCreatePlan, normalizeItemUpdateFieldsPlan, normalizeMoveToGroupPlan, normalizeOverrideSubscriptionsPlan, snapshotJson } from "../workflows/mutation-plans.js";
 
 export type ItemCreateBody = OptionalInput<Omit<components["schemas"]["ItemCreateRequest"],
   "parentId" | "groupId" | "subscribedUserIds" | "subscribedTeamIds">> & {
@@ -276,14 +276,14 @@ export class ItemsResource {
    * any request. Pass `{ value: null }` to clear the field deliberately.
    */
   async updateField(params: ItemUpdateFieldParams, options?: ResourceRequestOverrides): Promise<ItemShape> {
-    assertFieldValueBody(params.body);
+    const body = fieldValueBody(params.body);
     const idempotencyKey = resolveExplicitIdempotencyKey(params, options);
     return requestObject<ItemShape>(
       this.client,
       {
         method: "PATCH",
         path: `${itemPath(params)}/fields/${pathSegment(params.itemFieldKey)}`,
-        body: params.body,
+        body,
         operationId: "updateItemField",
         expectedStatuses: [200],
       },
@@ -353,12 +353,13 @@ function planMutation(normalized: {
 
 // Decided on the serialized form, because that is what the API reads: an
 // undefined, function or symbol `value` and an inherited one are all dropped.
-function assertFieldValueBody(body: unknown): void {
-  const json = body !== null && typeof body === "object" ? JSON.stringify(body) : undefined;
-  const wire: unknown = json === undefined ? undefined : JSON.parse(json);
+// The body is serialized once and the copy that was judged is the one sent.
+function fieldValueBody(body: unknown): object {
+  const wire = body !== null && typeof body === "object" ? snapshotJson(body) : undefined;
   if (wire === null || typeof wire !== "object" || Array.isArray(wire) || !Object.hasOwn(wire, "value")) {
     throw new TypeError("body.value is required; pass { value: null } to clear the field");
   }
+  return wire;
 }
 
 function itemPath(params: ItemSubscriptionsParams): string {

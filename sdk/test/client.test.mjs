@@ -775,7 +775,8 @@ test("a JSON body string or property name with an unpaired surrogate is refused 
       () => client.request({ ...echo, operationId: "createItemComment", body: { text: "hi", [text]: 1 } }, options),
     ];
     for (const [index, run] of names.entries()) await assert.rejects(async () => run(), unpairedName, `name ${index}`);
-    await assert.rejects(async () => client.itemFiles.update({ ...scope, itemFileId: 6, body: { name: `${text}.txt` } }, options), badFileName);
+    // The body is checked as JSON when it is copied, before the file-name rules read the copy.
+    await assert.rejects(client.itemFiles.update({ ...scope, itemFileId: 6, body: { name: `${text}.txt` } }, options), unpairedString);
   }
   assert.deepEqual(seen, { fetch: [], interceptor: 0, dispatch: 0 });
 });
@@ -856,4 +857,48 @@ test("bulkUpdateItems reports an unpaired surrogate as failed and unattempted an
     assert.deepEqual(shape(preview).map(([status, attempted]) => [status, attempted]), [["planned", false], ["failed", false], ["planned", false]]);
     assert.equal(writes.length, 1);
   }
+});
+
+// Answers `first` the first time it is read and `later` every time after.
+const flips = (first, later) => { let reads = 0; return () => (reads++ === 0 ? first : later); };
+
+test("a guard judges the one serialization that is sent, whatever a getter or toJSON answers the next time", async () => {
+  const { client, seen, options } = countingClient();
+  const getter = (name, first, later, rest = {}) => Object.defineProperty({ ...rest }, name, { enumerable: true, get: flips(first, later) });
+  const group = { spaceId: 1, boardId: 2 };
+  const sent = [
+    [() => client.items.updateField({ ...scope, itemFieldKey: "f", body: getter("value", "first", undefined) }, options), '{"value":"first"}'],
+    [() => client.items.updateField({ ...scope, itemFieldKey: "f", body: { toJSON: flips({ value: 1 }, {}) } }, options), '{"value":1}'],
+    [() => client.items.updateField({ ...scope, itemFieldKey: "f", body: { value: { toJSON: flips("kept", undefined) } } }, options), '{"value":"kept"}'],
+    [() => client.itemGroups.create({ ...group, body: getter("title", "Title", undefined, { color: "#112233" }) }, options), '{"color":"#112233","title":"Title"}'],
+    [() => client.itemGroups.update({ ...group, itemGroupId: 4, body: getter("ranking", "a", undefined, { title: "T", color: "#112233" }) }, options),
+      '{"title":"T","color":"#112233","ranking":"a"}'],
+    [() => client.comments.create({ ...scope, body: getter("text", "hello", undefined) }, options), '{"text":"hello"}'],
+    [() => client.comments.update({ ...scope, itemCommentId: 5, body: getter("text", "hello", "") }, options), '{"text":"hello"}'],
+    [() => client.itemFiles.update({ ...scope, itemFileId: 6, body: getter("name", "a.txt", "../a.txt") }, options), '{"name":"a.txt"}'],
+    [() => client.items.overrideSubscriptions({ ...scope, body: getter("userIds", [1], undefined, { teamIds: [2] }) }, options), '{"teamIds":[2],"userIds":[1]}'],
+  ];
+  for (const [index, [run, wire]] of sent.entries()) {
+    // The fixture answers every POST with 201 and a comment is created with 200; only the request matters here.
+    await run().catch(error => { if (!(error instanceof PlakyUnexpectedStatusError)) throw error; });
+    assert.equal(seen.fetch.at(-1)[1], wire, `call ${index}`);
+  }
+  const writes = seen.fetch.length;
+  assert.equal(writes, sent.length);
+
+  const refused = [
+    [() => client.items.overrideSubscriptions({ ...scope, body: { userIds: [1], teamIds: [2], toJSON: () => ({}) } }, options), /body\.userIds is required/],
+    [() => client.items.overrideSubscriptions({ ...scope, dryRun: true, body: { userIds: [1], teamIds: [2], toJSON: () => ({ userIds: [1] }) } }, options),
+      /body\.teamIds is required/],
+    [() => client.items.create({ ...group, body: { title: "t", toJSON: () => ({ title: "t", groupId: 1, groupTitle: "G" }) } }, options), /cannot both be provided/],
+    [() => client.itemGroups.create({ ...group, body: { title: "T", color: "#112233", toJSON: () => ({ color: "#112233" }) } }, options), /body\.title must be/],
+    [() => client.comments.create({ ...scope, body: { text: "hello", toJSON: () => ({}) } }, options), /body\.text must be/],
+    [() => client.itemFiles.update({ ...scope, itemFileId: 6, body: { name: "a.txt", toJSON: () => ({ name: "../a.txt" }) } }, options), /fileName/],
+    [() => client.items.updateFields({ ...scope, body: { toJSON: () => undefined } }, options), /body must be a plain object/],
+  ];
+  for (const [index, [run, message]] of refused.entries()) {
+    await assert.rejects(run(), error => (error instanceof TypeError || error.name === "UploadValidationError") && message.test(error.message), `refusal ${index}`);
+  }
+  assert.equal(seen.fetch.length, writes);
+  assert.equal(seen.dispatch, writes);
 });
