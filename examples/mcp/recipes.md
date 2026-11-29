@@ -106,3 +106,48 @@ Mutation examples require `--scope write`; archive/delete additionally require
 
 MCP upload accepts base64 only, with no local path input. The SDK uses `Blob`
 and the CLI streams a file or stdin instead.
+
+## HTTP transport
+
+The server can listen on loopback HTTP instead of stdio. The bearer token is a
+separate secret from the API key; keep both in the environment.
+
+```bash
+export PLAKY115_API_KEY=...
+export PLAKY115_MCP_HTTP_TOKEN="$(openssl rand -hex 32)"
+npx --yes plaky115-mcp --transport http
+```
+
+The server prints `http://127.0.0.1:3115/mcp mode=curated scopes=read` on
+stderr. From a second shell with the same token, list the mounted tools. Each
+request is a self-contained `POST` that repeats the protocol revision and
+method in headers; a `tools/call` request also needs `Mcp-Name: <tool name>`.
+
+```bash
+curl --silent --show-error http://127.0.0.1:3115/mcp \
+  -H "Authorization: Bearer $PLAKY115_MCP_HTTP_TOKEN" \
+  -H "Content-Type: application/json" \
+  -H "Accept: application/json, text/event-stream" \
+  -H "MCP-Protocol-Version: 2026-07-28" \
+  -H "Mcp-Method: tools/list" \
+  --data '{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientInfo":{"name":"curl","version":"1"},"io.modelcontextprotocol/clientCapabilities":{}}}}'
+```
+
+A Node.js client built on `@modelcontextprotocol/client` sends those headers
+itself:
+
+```js
+import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
+
+const client = new Client({ name: "example", version: "1" }, { versionNegotiation: { mode: { pin: "2026-07-28" } } });
+await client.connect(new StreamableHTTPClientTransport(new URL("http://127.0.0.1:3115/mcp"), {
+  requestInit: { headers: { authorization: `Bearer ${process.env.PLAKY115_MCP_HTTP_TOKEN}` } },
+}));
+console.log((await client.listTools()).tools.map(tool => tool.name));
+await client.close();
+```
+
+Over HTTP a request body is limited to 4 MiB, so a base64 upload is limited to
+about 3 MiB of decoded content. Limits, remote binding and the trust boundary
+are in the [MCP guide](../../mcp-server/README.md#http-transport) and
+[SECURITY.md](../../SECURITY.md#mcp-http-transport).

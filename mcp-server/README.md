@@ -27,7 +27,8 @@ Use `--mode curated`, `--mode generated`, or `--mode all` to choose the tool
 surface. Use repeated `--scope read`, `--scope write`, or `--scope destructive`
 flags to mount the required behavior surface. When omitted, mode defaults to `curated` and scope defaults to `read`;
 typos and unknown arguments exit with a usage error instead of broadening
-access.
+access. A literal `--help` argument prints usage and exits 0 before any other
+argument is checked; it reads no credential and starts no transport.
 
 Request the prior broad surface explicitly:
 
@@ -116,6 +117,199 @@ The limit is configurable only up to the 25 MiB hard ceiling. File listing
 returns the documented structured `data` envelope.
 The download tool returns a short-lived signed URL only in the requested result;
 the server does not follow, persist, or log it.
+
+## HTTP transport
+
+stdio is the default transport. `--transport http` serves the same tools,
+resources and skills over the stateless Streamable HTTP binding of protocol
+revision `2026-07-28`: one endpoint that accepts `POST`, a fresh server instance
+per request, no session IDs and no 2025-era `initialize` handshake.
+
+One process serves one Plaky API key, one mode and one scope set, all fixed at
+startup. Every caller that presents the bearer token acts with that key and
+those scopes. The transport has no OAuth, no per-caller identity or scopes, no
+tenant separation and no TLS. See the
+[HTTP trust boundary](https://github.com/apet97/plaky115/blob/main/SECURITY.md#mcp-http-transport).
+
+```bash
+export PLAKY115_API_KEY=...
+export PLAKY115_MCP_HTTP_TOKEN="$(openssl rand -hex 32)"
+npx --yes plaky115-mcp --transport http
+```
+
+After binding, the server writes one line to stderr with the endpoint URL, mode
+and scopes. Neither the token nor the API key appears in it.
+
+```text
+http://127.0.0.1:3115/mcp mode=curated scopes=read
+```
+
+### Flags and environment
+
+HTTP flags are rejected with a usage error (exit 2) unless `--transport http`
+is present. A missing, short or malformed token, or a token equal to the API
+key, stops startup with exit 1 before the port is bound.
+
+| Flag or variable | Default | Behavior |
+| --- | --- | --- |
+| `--transport stdio\|http` | `stdio` | Selects the transport. Any other value is a usage error. |
+| `--host <addr>` | `127.0.0.1` | Bind address. Anything other than `127.0.0.1`, `::1` or `localhost` is a remote bind. |
+| `--port <num>` | `3115` | Integer from 0 to 65535. `0` picks a free port, shown in the startup line. |
+| `--path <path>` | `/mcp` | Absolute, already-normalized endpoint path without query, fragment, backslash, whitespace or `..`. |
+| `--allowed-host <hostname>` | `localhost`, `127.0.0.1`, `[::1]` | Repeatable. Hostnames accepted in the `Host` header; the port is ignored. Passing the flag replaces the defaults. |
+| `--allowed-origin <origin>` | `localhost`, `127.0.0.1`, `[::1]` | Repeatable. Accepted `Origin` values. Passing the flag replaces the defaults. |
+| `--allow-remote-bind` | off | Required, with `--allowed-host` and a 32-character token, for a remote bind. |
+| `PLAKY115_MCP_HTTP_TOKEN` | none (required) | Shared bearer secret. At least 16 printable ASCII characters with no space or comma, and different from the API key. |
+
+The command line always uses the static bearer token, the `auto` response mode
+and the 4 MiB request body limit. The token verifier, unauthenticated loopback
+mode, response mode and body limit are options of the programmatic API only.
+
+### Request checks
+
+Each request passes these checks in order. A failure answers immediately with
+the status shown and a `{"error":"..."}` JSON body; later steps answer with
+JSON-RPC errors.
+
+1. The request target must equal the endpoint path exactly. A query string, a
+   trailing slash or any other path returns `404`.
+2. `Host` must be present and well-formed, otherwise `403`.
+3. A declared `Content-Length` above the body limit returns `413`. `TRACE`
+   returns `405`. `GET` or `HEAD` with a body returns `400`.
+4. `Host` must name an allowed hostname, otherwise `403`. This is the
+   DNS-rebinding defense.
+5. `Origin`, when present, must be a serialized `http` or `https` origin
+   (`scheme://host[:port]`), otherwise `403`. An entry written as a full origin
+   matches that exact scheme, host and port. An entry written as a bare
+   hostname matches any scheme and port on that host, so the defaults accept a
+   page served from any local port. `null` and browser-extension origins are
+   always refused. A request without `Origin` proceeds.
+6. `Authorization: Bearer <token>` must carry the configured token, otherwise
+   `401` with `WWW-Authenticate: Bearer`. The comparison is constant-time over
+   SHA-256 digests. Repeated `Authorization` headers are refused.
+7. The MCP handler then requires `POST` (`405` with `Allow: POST` otherwise),
+   `Content-Type: application/json` (`415`), a body within the limit (`413`),
+   valid JSON (`400`), protocol revision `2026-07-28` (`400`) and the
+   `MCP-Protocol-Version`, `Mcp-Method` and `Mcp-Name` headers matching the
+   body (`400`).
+
+Every response carries `Cache-Control: no-store`,
+`X-Content-Type-Options: nosniff` and `Referrer-Policy: no-referrer`. No CORS
+headers are sent and a preflight `OPTIONS` without the token gets `401`, so
+browser JavaScript on another origin cannot complete an authenticated call,
+even from an allowed origin. The `Origin` allowlist only refuses requests; it
+does not grant browser access.
+
+### Remote bind
+
+Binding to anything other than `127.0.0.1`, `::1` or `localhost` fails at
+startup unless all of the following hold: `--allow-remote-bind` is set, at
+least one `--allowed-host` names the hostname clients will send, and the token
+has at least 32 characters. The listener speaks plain HTTP. Put a
+TLS-terminating reverse proxy in front of it and forward the original `Host`;
+without one the bearer token and all workspace data cross the network in
+clear text. The server applies no rate limit and no connection cap.
+
+```bash
+npx --yes plaky115-mcp --transport http --host 0.0.0.0 \
+  --allow-remote-bind --allowed-host mcp.example.internal
+```
+
+### Responses, limits and lifecycle
+
+- **Response mode.** In `auto` a request is answered with one JSON object
+  unless the tool emits a notification first (for example progress), in which
+  case the response is an SSE stream that ends with the result. `sse` always
+  streams. `json` never streams and drops progress notifications.
+- **Body limit.** A request body may not exceed 4 MiB (`4194304` bytes). The
+  programmatic `maxRequestBodySize` accepts 1 byte to 35 MiB (`36700160`).
+  The limit is enforced while the body arrives, before anything is parsed or
+  dispatched; an oversized chunked body returns `413` and no Plaky request.
+- **Uploads.** Base64 grows content by one third, so the 4 MiB default admits
+  a decoded upload of about 3 MiB. The 25 MiB upload ceiling is reachable over
+  HTTP only by raising `maxRequestBodySize` programmatically; the command line
+  has no flag for it.
+- **Timeouts.** Request headers must arrive within 15 seconds and the whole
+  request within 120 seconds. Idle keep-alive connections close after 5
+  seconds.
+- **Cancellation.** Closing the connection before the response completes
+  cancels that request. An in-flight Plaky read is aborted and a write that
+  has not been dispatched is not sent. A write that was already dispatched
+  has an unknown outcome and its receipt cannot be delivered; read the target
+  back before trying again.
+- **Shutdown.** On the first `SIGINT` or `SIGTERM` the server stops accepting
+  connections and waits up to 10 seconds for in-flight requests, so a
+  dispatched write still returns its receipt. Open `subscriptions/listen`
+  streams do not extend the wait. Requests still running at the deadline are
+  aborted, with the same unknown outcome as a cancelled write. Repeating the
+  same signal terminates the process immediately.
+
+### Programmatic use
+
+The package entry point exports the same transport for embedding in a Node.js
+process. `apiKey`, `mode` and `scopes` are required, and exactly one
+authentication option must be set.
+
+```js
+import { startPlakyHttpServer } from "plaky115-mcp";
+
+const server = await startPlakyHttpServer({
+  apiKey: process.env.PLAKY115_API_KEY,
+  authToken: process.env.PLAKY115_MCP_HTTP_TOKEN,
+  mode: "curated",
+  scopes: ["read"],
+});
+console.error(server.url);
+process.once("SIGTERM", () => void server.close());
+```
+
+`startPlakyHttpServer(options)` resolves to `{ url, host, port, path, close }`
+and applies every check and limit above. `createPlakyHttpHandler(options)`
+returns `{ fetch, close }`, a `(request: Request) => Promise<Response>` handler
+for a listener you run yourself. The handler validates the `Host` header it is
+given but cannot see the bind address, the transport timeouts or shutdown, so
+those remain the caller's responsibility.
+
+| Option | Applies to | Meaning |
+| --- | --- | --- |
+| `apiKey`, `mode`, `scopes`, `serverURL` | both | The same values as the command line. |
+| `path`, `allowedHostnames`, `allowedOrigins` | both | As `--path`, `--allowed-host` and `--allowed-origin`. An IPv6 entry in `allowedHostnames` may be given with or without brackets. |
+| `authToken` | both | Static bearer secret with the `PLAKY115_MCP_HTTP_TOKEN` rules. |
+| `tokenVerifier(token, request)` | both | Async callback returning an `AuthInfo` object to accept the bearer or `undefined` to refuse it. A thrown error is a `401`. |
+| `allowUnauthenticatedLocalhost` | both | `true` disables authentication. Accepted only with loopback allowed hostnames and refused for a remote bind. |
+| `maxRequestBodySize`, `responseMode` | both | See the limits above. Defaults are `4194304` and `"auto"`. |
+| `host`, `port`, `allowRemoteBind` | server | As `--host`, `--port` and `--allow-remote-bind`. A remote bind accepts `tokenVerifier` or an `authToken` of 32 characters or more. |
+
+Setting none or more than one of `authToken`, `tokenVerifier` and
+`allowUnauthenticatedLocalhost` throws before any listener exists.
+
+`tokenVerifier` authenticates and nothing more. The `scopes` in the `AuthInfo`
+it returns neither narrow nor widen the tools: every accepted bearer gets the
+startup `scopes`. Unauthenticated mode relies on the `Host` check, which stops
+a browser but not a direct client that forges the header, so use it only on a
+listener bound to loopback.
+
+`DEFAULT_MCP_HTTP_MAX_BODY_BYTES`, `MAX_MCP_HTTP_BODY_BYTES` and
+`MCP_HTTP_SHUTDOWN_GRACE_MS` export the limits above.
+
+## Skills
+
+In `curated` and `all` modes the server implements the SEP-2640 skills
+extension (`io.modelcontextprotocol/skills`) on both transports. It serves two
+static skills bundled with the package; they contain no workspace data.
+
+| Skill | Manifest | Reference file |
+| --- | --- | --- |
+| `plaky-workspace-discovery` | `skill://plaky115/plaky-workspace-discovery/SKILL.md` | `references/workflows.md` |
+| `plaky-safe-mutations` | `skill://plaky115/plaky-safe-mutations/SKILL.md` | `references/receipts.md` |
+
+The discovery skill covers `plaky_workspace_context`, `plaky_find`, the read
+workflows, cursors and identifier rules. The mutation skill covers
+`plaky_plan_mutation`, the dry-run default, required scopes, upload digests and
+how to read receipts after a partial or ambiguous result. Listings carry a
+five-minute public cache hint, and each file is published with its size and
+SHA-256 digest. `generated` mode mounts none of the curated tools the skills
+name, so it does not advertise the extension.
 
 ## License
 

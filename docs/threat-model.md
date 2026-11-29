@@ -21,6 +21,8 @@ or ambiguous human-readable entity references.
 - MCP starts curated/read-only. Write and destructive scopes are opt-in;
   replacing item subscribers requires destructive scope. Uploads accept validated
   base64 and names, never local paths, and upload plans bind execution by digest.
+- MCP skills are static text bundled with the package and served only with the
+  curated tools they name. They carry no workspace data and grant no scope.
 - Plaky applies board field permissions to reads and writes. Hidden field
   definitions are omitted from board details and visible read-only fields
   can retain a board default on create.
@@ -39,6 +41,38 @@ or ambiguous human-readable entity references.
   digest manifest.
 - npm publication is OIDC-only and tag-bound. Checkout HEAD, peeled tag commit,
   workflow ref, package versions, registry digest, and provenance must agree.
+
+## MCP HTTP listener
+
+The optional `--transport http` listener adds one inbound boundary. stdio, the
+default, has none. The listener trusts the operator who starts it, the holder
+of the bearer token, and, for a remote bind, the TLS-terminating proxy in front
+of it. It does not trust the `Host` or `Origin` header, the request body, its
+size or its timing.
+
+- One process serves one Plaky API key and one scope set chosen at startup.
+  The bearer token is a separate shared secret, refused if equal to the API
+  key, and every holder gets the whole startup scope set. There is no OAuth,
+  no per-caller scope, no tenant isolation and no hosted control plane. A
+  programmatic `tokenVerifier` only admits or refuses a bearer; scopes in its
+  result are ignored.
+- DNS rebinding and cross-site requests: `Host` must name an allowed hostname
+  and a present `Origin` must be allowed, both before authentication; no CORS
+  headers are emitted.
+- Network exposure: the bind is loopback unless remote bind, allowed hostnames
+  and a token of 32 characters or more are all supplied. The listener is plain
+  HTTP, so a remote bind without a TLS proxy exposes the token.
+- Token guessing: comparison is constant-time over SHA-256 digests. There is
+  no rate limit or lockout, so the token must be high-entropy and the port
+  restricted.
+- Resource exhaustion: bodies are bounded during receipt (4 MiB default,
+  35 MiB maximum) and header, request and keep-alive timeouts are fixed. There
+  is no connection cap.
+- Lost receipts: shutdown drains in-flight requests for up to 10 seconds. A
+  client disconnect after dispatch, or a write that outlives the grace period,
+  leaves an outcome the caller must read back.
+- Residual risk: any local process that can read the token and reach the port
+  acts with the startup scopes.
 
 Custom transports are inside the caller's trust boundary: a custom `fetch` or
 `http.Client` must preserve TLS, no-redirect credential handling, cancellation,

@@ -17,6 +17,8 @@ a minimal reproduction, and the observed versus expected behavior.
 
 This project ships client code; it does not run a hosted service. The security
 surface is local credential handling, transport, and the request/response path.
+The MCP server can also listen on HTTP for a single operator; see
+[MCP HTTP transport](#mcp-http-transport).
 
 ### API key handling
 
@@ -99,6 +101,65 @@ host which calls warrant confirmation. CLI destructive commands require
 Plaky enforces field permissions for the credential used on every surface.
 Hidden fields are omitted from board metadata and item reads. See the
 [create, update and search behavior](docs/api-behavior.md#field-permissions).
+
+## MCP HTTP transport
+
+`plaky115-mcp --transport http` is an optional listener for one operator. stdio
+remains the default. The flags, limits and status codes are in the
+[MCP guide](mcp-server/README.md#http-transport).
+
+Trust boundary:
+
+- One process holds one Plaky API key, one mode and one scope set, all fixed at
+  startup. Every accepted caller acts with that key and those scopes. There is
+  no per-caller identity, no tenant separation and no way to change scopes at
+  run time.
+- The bearer token (`PLAKY115_MCP_HTTP_TOKEN`) is a shared secret that admits a
+  caller to the listener. It is not the Plaky API key, startup refuses a token
+  equal to the key, and it is never sent to Plaky. Anyone who holds it has the
+  full startup scope set, so store and rotate it like the API key. Changing it
+  requires a restart.
+- The transport implements no OAuth, no authorization-server metadata and no
+  token issuance. A programmatic `tokenVerifier` can accept bearers checked
+  elsewhere, but its result only admits or refuses the request. The scopes it
+  returns are not used to narrow or widen tools. Do not use it to give
+  different callers different privileges.
+- It is not multi-tenant and not a hosted control plane. Run one process per
+  API key and per privilege level.
+
+Controls:
+
+- The default bind is `127.0.0.1`. A non-loopback bind fails at startup unless
+  remote bind is explicitly enabled, at least one allowed hostname is named,
+  unauthenticated mode is off and the static token has 32 characters or more.
+- The token is at least 16 printable ASCII characters and is compared in
+  constant time over SHA-256 digests. Exactly one authentication mode can be
+  configured; zero or several fail before the listener exists. Unauthenticated
+  mode is programmatic only and limited to loopback hostnames.
+- `Host` is checked against the allowed hostnames on every request
+  (DNS-rebinding defense). `Origin`, when present, must be an allowed `http` or
+  `https` origin; `null` and extension origins are refused. No CORS headers are
+  emitted. Both checks run before authentication.
+- Request bodies are limited to 4 MiB by default (35 MiB maximum,
+  programmatic) while they are received and before any tool runs. Header,
+  request and keep-alive timeouts are 15, 120 and 5 seconds.
+- Rejections are fixed strings. Responses, the startup line and errors never
+  contain the token or the API key, and every response is `no-store`.
+- Shutdown waits up to 10 seconds for in-flight requests so a dispatched write
+  can return its receipt.
+
+Operator responsibilities:
+
+- The listener is plain HTTP. For any non-loopback use, terminate TLS in a
+  reverse proxy that forwards the original `Host`, and restrict network access
+  to it. Without TLS the token and workspace data are readable on the network.
+- There is no rate limiting, connection cap or lockout after failed tokens.
+  Apply those at the proxy or firewall.
+- Any local process or user that can read the token and reach the port has the
+  startup scopes. On a shared machine prefer stdio.
+- A client that disconnects after a write was dispatched, or a write still
+  running when the shutdown grace period ends, leaves an unknown outcome with
+  no delivered receipt. Read the target back before another write.
 
 ## Supported surfaces
 
