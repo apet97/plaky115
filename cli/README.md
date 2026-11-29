@@ -212,7 +212,16 @@ anything shaped like a Plaky API key with `[REDACTED_PLAKY_API_KEY]`. It also
 replaces the exact configured key, whatever its shape, by the rule the SDK
 uses: the key is trimmed, and it is matched as written and as JSON escapes it
 when it is at least 8 characters long. Successful response data on stdout is
-printed as received.
+never redacted.
+
+Response data is decoded and written again, not copied byte for byte. JSON
+output sorts object keys, keeps the last of a repeated key, and writes `<`, `>`
+and `&` inside strings as `<`, `>` and `&`; a string escape that
+is not a valid surrogate pair is read as U+FFFD. A number keeps the spelling
+the API sent (`1.50`, `1E2`, `-0`), with one exception: an integer outside
+−(2^53−1)…2^53−1, which a JSON reader that uses doubles would round, is printed
+as a string of its exact digits (`"id": "9007199254740993"`). A CSV cell prints
+such an integer as its exact digits, unquoted.
 
 With `--json`, every line on stderr is one JSON object. A warning is an object
 with the single key `warning`, printed before any request; the only warning
