@@ -89,3 +89,17 @@ func TestCanceledStdinConsumers(t *testing.T) {
 		})
 	}
 }
+
+func TestRunRejectsUnknownRawSubcommand(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+	code := Run([]string{"raw", "get-curent-user"}, &stdout, &stderr)
+	if code == 0 || stdout.Len() != 0 || !strings.Contains(stderr.String(), `unknown command "get-curent-user" for "plaky115 raw"`) {
+		t.Fatalf("exit %d, stdout %q, stderr %q", code, &stdout, &stderr)
+	}
+
+	stdout.Reset()
+	stderr.Reset()
+	if code := Run([]string{"raw"}, &stdout, &stderr); code != 0 || stderr.Len() != 0 || !strings.Contains(stdout.String(), "list-spaces") {
+		t.Fatalf("bare raw: exit %d, stdout %q, stderr %q", code, &stdout, &stderr)
+	}
+}
