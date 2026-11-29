@@ -27,6 +27,9 @@ func (c *Client) ListSpaces(ctx context.Context, opts ListSpacesOptions) (any, e
 	if opts.PageSize != 0 && opts.PageSize < 1 {
 		return nil, fmt.Errorf("listSpaces: pageSize must be at least 1")
 	}
+	if opts.PageSize > 2147483647 {
+		return nil, fmt.Errorf("listSpaces: pageSize must be at most 2147483647")
+	}
 	path := "/v1/public/spaces"
 	query := url.Values{}
 	if len(opts.Expand) > 0 {
@@ -111,6 +114,9 @@ func (c *Client) ListBoards(ctx context.Context, opts ListBoardsOptions) (any, e
 	if opts.PageSize != 0 && opts.PageSize < 1 {
 		return nil, fmt.Errorf("listBoards: pageSize must be at least 1")
 	}
+	if opts.PageSize > 2147483647 {
+		return nil, fmt.Errorf("listBoards: pageSize must be at most 2147483647")
+	}
 	path := strings.ReplaceAll("/v1/public/spaces/{spaceId}/boards", "{spaceId}", url.PathEscape(opts.SpaceId))
 	query := url.Values{}
 	if opts.Page != 0 {
@@ -183,6 +189,9 @@ func (c *Client) ListItemGroups(ctx context.Context, opts ListItemGroupsOptions)
 	}
 	if opts.PageSize != 0 && opts.PageSize < 1 {
 		return nil, fmt.Errorf("listItemGroups: pageSize must be at least 1")
+	}
+	if opts.PageSize > 2147483647 {
+		return nil, fmt.Errorf("listItemGroups: pageSize must be at most 2147483647")
 	}
 	path := strings.ReplaceAll(strings.ReplaceAll("/v1/public/spaces/{spaceId}/boards/{boardId}/item-groups", "{spaceId}", url.PathEscape(opts.SpaceId)), "{boardId}", url.PathEscape(opts.BoardId))
 	query := url.Values{}
@@ -378,6 +387,9 @@ func (c *Client) ListItems(ctx context.Context, opts ListItemsOptions) (any, err
 	}
 	if opts.PageSize != 0 && opts.PageSize < 1 {
 		return nil, fmt.Errorf("listItems: pageSize must be at least 1")
+	}
+	if opts.PageSize > 2147483647 {
+		return nil, fmt.Errorf("listItems: pageSize must be at most 2147483647")
 	}
 	path := strings.ReplaceAll(strings.ReplaceAll("/v1/public/spaces/{spaceId}/boards/{boardId}/items", "{spaceId}", url.PathEscape(opts.SpaceId)), "{boardId}", url.PathEscape(opts.BoardId))
 	query := url.Values{}
@@ -1066,6 +1078,9 @@ func (c *Client) ListSubitems(ctx context.Context, opts ListSubitemsOptions) (an
 	if opts.PageSize != 0 && opts.PageSize < 1 {
 		return nil, fmt.Errorf("listSubitems: pageSize must be at least 1")
 	}
+	if opts.PageSize > 2147483647 {
+		return nil, fmt.Errorf("listSubitems: pageSize must be at most 2147483647")
+	}
 	path := strings.ReplaceAll(strings.ReplaceAll(strings.ReplaceAll("/v1/public/spaces/{spaceId}/boards/{boardId}/items/{itemId}/sub-items", "{spaceId}", url.PathEscape(opts.SpaceId)), "{boardId}", url.PathEscape(opts.BoardId)), "{itemId}", url.PathEscape(opts.ItemId))
 	query := url.Values{}
 	if len(opts.Expand) > 0 {
@@ -1172,6 +1187,9 @@ func (c *Client) ListTeams(ctx context.Context, opts ListTeamsOptions) (any, err
 	if opts.PageSize != 0 && opts.PageSize < 1 {
 		return nil, fmt.Errorf("listTeams: pageSize must be at least 1")
 	}
+	if opts.PageSize > 2147483647 {
+		return nil, fmt.Errorf("listTeams: pageSize must be at most 2147483647")
+	}
 	path := "/v1/public/teams"
 	query := url.Values{}
 	if opts.Page != 0 {
@@ -1250,6 +1268,9 @@ func (c *Client) ListUsers(ctx context.Context, opts ListUsersOptions) (any, err
 	}
 	if opts.PageSize != 0 && opts.PageSize < 1 {
 		return nil, fmt.Errorf("listUsers: pageSize must be at least 1")
+	}
+	if opts.PageSize > 2147483647 {
+		return nil, fmt.Errorf("listUsers: pageSize must be at most 2147483647")
 	}
 	path := "/v1/public/users"
 	query := url.Values{}

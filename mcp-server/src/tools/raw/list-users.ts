@@ -8,7 +8,7 @@ const args = z.strictObject({
   status: z.enum(["ACTIVE","PENDING","INACTIVE"]).describe("If provided, you will get list of users filtered for the provided status").optional(),
   type: z.enum(["OWNER","ADMIN","MEMBER","VIEWER"]).describe("If provided, you will get list of users filtered for the provided type").optional(),
   page: z.number().int().min(1).max(2147483647).describe("Page number.").optional(),
-  pageSize: z.number().int().min(1).describe("Page size.").optional(),
+  pageSize: z.number().int().min(1).max(2147483647).describe("Page size.").optional(),
 });
 const rawOutput = z.looseObject({ data: z.array(z.unknown()), hasMore: z.boolean() });
 const output = rawOutput;

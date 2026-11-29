@@ -12,7 +12,7 @@ const args = z.strictObject({
   subitemsBehaviour: z.enum(["INCLUDE","EXCLUDE","EMBED"]).describe("Indicates how subitems are treated in the response. By default subitems will be included. This flag is not applicable when **parentId** is set. **Options:** * **INCLUDE**: Includes subitems in the top level response. * **EXCLUDE**: Excludes subitems from the top level response. * **EMBED**: Excludes from top level and embeds into each parent with sorts and filters applied.").optional(),
   expand: z.array(z.enum(["space","board","group","createdBy","parent","subscriptions","fields"])).describe("Comma-separated list of relationships to expand into full objects instead of IDs.").optional(),
   page: z.number().int().min(1).max(2147483647).describe("Page number.").optional(),
-  pageSize: z.number().int().min(1).describe("Page size.").optional(),
+  pageSize: z.number().int().min(1).max(2147483647).describe("Page size.").optional(),
 });
 const rawOutput = z.looseObject({ data: z.array(z.unknown()), hasMore: z.boolean() });
 const output = rawOutput;

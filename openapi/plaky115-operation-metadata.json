@@ -87,7 +87,8 @@
               "type": "integer",
               "format": "int32",
               "default": 50,
-              "minimum": 1
+              "minimum": 1,
+              "maximum": 2147483647
             },
             "style": "form",
             "explode": true
@@ -278,7 +279,8 @@
               "type": "integer",
               "format": "int32",
               "default": 50,
-              "minimum": 1
+              "minimum": 1,
+              "maximum": 2147483647
             },
             "style": "form",
             "explode": true
@@ -439,7 +441,8 @@
               "type": "integer",
               "format": "int32",
               "default": 50,
-              "minimum": 1
+              "minimum": 1,
+              "maximum": 2147483647
             },
             "style": "form",
             "explode": true
@@ -976,7 +979,8 @@
               "type": "integer",
               "format": "int32",
               "default": 50,
-              "minimum": 1
+              "minimum": 1,
+              "maximum": 2147483647
             },
             "style": "form",
             "explode": true
@@ -2614,7 +2618,8 @@
               "type": "integer",
               "format": "int32",
               "default": 50,
-              "minimum": 1
+              "minimum": 1,
+              "maximum": 2147483647
             },
             "style": "form",
             "explode": true
@@ -2858,7 +2863,8 @@
               "type": "integer",
               "format": "int32",
               "default": 50,
-              "minimum": 1
+              "minimum": 1,
+              "maximum": 2147483647
             },
             "style": "form",
             "explode": true
@@ -3030,7 +3036,8 @@
               "type": "integer",
               "format": "int32",
               "default": 50,
-              "minimum": 1
+              "minimum": 1,
+              "maximum": 2147483647
             },
             "style": "form",
             "explode": true

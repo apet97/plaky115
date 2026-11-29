@@ -20,6 +20,10 @@ PARAMETER_SCHEMA_KEYS = %w[
   minLength maxLength pattern minItems maxItems uniqueItems multipleOf
 ].freeze
 
+# OpenAPI int32 is a range, not only a label. Stating it as explicit bounds lets
+# the CLI and MCP generators enforce it without interpreting formats themselves.
+INT32_BOUNDS = { "minimum" => -2_147_483_648, "maximum" => 2_147_483_647 }.freeze
+
 def load_yaml(path)
   YAML.safe_load(File.read(path), aliases: true)
 end
@@ -342,9 +346,11 @@ def parameter_schema(schema, spec, parameter_name)
   supported = %w[string integer number boolean array]
   raise ArgumentError, "unsupported parameter #{parameter_name} schema type #{type.inspect}" unless supported.include?(type)
 
+  implied = type == "integer" && resolved["format"] == "int32" ? INT32_BOUNDS : {}
   output = {}
   PARAMETER_SCHEMA_KEYS.each do |key|
-    output[key] = resolved[key] if resolved.key?(key)
+    value = resolved.fetch(key) { implied[key] }
+    output[key] = value unless value.nil?
   end
   output["items"] = parameter_schema(resolved["items"], spec, parameter_name) if type == "array"
   output

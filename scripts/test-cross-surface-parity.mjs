@@ -484,12 +484,14 @@ test("metadata operation set is unique and drives the parity matrix", () => {
 });
 
 // Values outside the documented query schema: expand entries that are not in
-// the operation's item enum.
+// the operation's item enum, and a page size above the documented int32 format.
 const UNDOCUMENTED_QUERY_VALUES = [
   ["listItems", "expand", ["subitems"]],
   ["getItem", "expand", ["group", "subitems"]],
   ["getItem", "expand", ["group,subitems"]],
   ["getSpace", "expand", ["items"]],
+  ["listItems", "pageSize", 2147483648],
+  ["listUsers", "pageSize", 2147483648],
 ];
 
 async function rejectsBeforeDispatch(surface, op, name, value) {

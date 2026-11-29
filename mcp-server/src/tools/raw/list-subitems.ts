@@ -10,7 +10,7 @@ const args = z.strictObject({
   itemId: int64Id.describe("Represents unique item identifier across the system."),
   expand: z.array(z.enum(["space","board","group","createdBy","parent","subscriptions","fields"])).describe("Comma-separated list of relationships to expand into full objects instead of IDs.").optional(),
   page: z.number().int().min(1).max(2147483647).describe("Page number.").optional(),
-  pageSize: z.number().int().min(1).describe("Page size.").optional(),
+  pageSize: z.number().int().min(1).max(2147483647).describe("Page size.").optional(),
 });
 const rawOutput = z.looseObject({ data: z.array(z.unknown()), hasMore: z.boolean() });
 const output = rawOutput;

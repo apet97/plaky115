@@ -391,18 +391,31 @@ class OperationMetadataV2Test < Minitest::Test
       "name" => "page",
       "in" => "query",
       "required" => false,
-      "schema" => { "type" => "integer", "format" => "int32", "default" => 1 },
+      "schema" => { "type" => "integer", "format" => "int32", "default" => 1, "minimum" => -2147483648, "maximum" => 2147483647 },
       "style" => "form",
       "explode" => true,
       }, {
         "name" => "pageSize",
         "in" => "query",
         "required" => false,
-        "schema" => { "type" => "integer", "format" => "int32", "default" => 50 },
+        "schema" => { "type" => "integer", "format" => "int32", "default" => 50, "minimum" => -2147483648, "maximum" => 2147483647 },
         "style" => "form",
         "explode" => true,
       }],
     }, generated.fetch("pagination"))
+  end
+
+  def test_parameter_int32_format_bounds_are_explicit_for_every_accepted_operation
+    metadata = generate(File.join(ROOT, "openapi/plaky115-dx.openapi.yaml"))
+    int32 = metadata.fetch("operations").flat_map do |operation|
+      (Array(operation["parameters"]) + Array(operation.dig("pagination", "inputs")))
+        .select { |parameter| parameter.dig("schema", "format") == "int32" }
+        .map { |parameter| [operation.fetch("operationId"), parameter.fetch("name"), parameter.fetch("schema")] }
+    end
+    assert_equal 14, int32.length
+    int32.each do |id, name, schema|
+      assert_equal [1, 2147483647], schema.values_at("minimum", "maximum"), "#{id}.#{name}"
+    end
   end
 
   def test_parameter_local_refs_unescape_json_pointer_and_detect_cycles

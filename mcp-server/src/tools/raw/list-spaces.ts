@@ -6,7 +6,7 @@ import type { McpToolDefinition } from "../../runtime/types.js";
 const args = z.strictObject({
   expand: z.array(z.enum(["board"])).describe("Comma-separated list of relationships to be expanded into full objects.").optional(),
   page: z.number().int().min(1).max(2147483647).describe("Page number.").optional(),
-  pageSize: z.number().int().min(1).describe("Page size.").optional(),
+  pageSize: z.number().int().min(1).max(2147483647).describe("Page size.").optional(),
 });
 const rawOutput = z.looseObject({ data: z.array(z.unknown()), hasMore: z.boolean() });
 const output = rawOutput;

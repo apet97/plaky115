@@ -30,7 +30,7 @@ func RunListSpaces(ctx context.Context, cmd *cobra.Command, getClient func(*cobr
 	if err != nil {
 		return err
 	}
-	pageSize, err := optionalIntFlag(cmd, "page-size", 1)
+	pageSize, err := optionalIntFlag(cmd, "page-size", 1, 2147483647)
 	if err != nil {
 		return err
 	}
@@ -94,7 +94,7 @@ func RunListBoards(ctx context.Context, cmd *cobra.Command, getClient func(*cobr
 	if err != nil {
 		return err
 	}
-	pageSize, err := optionalIntFlag(cmd, "page-size", 1)
+	pageSize, err := optionalIntFlag(cmd, "page-size", 1, 2147483647)
 	if err != nil {
 		return err
 	}
@@ -151,7 +151,7 @@ func RunListItemGroups(ctx context.Context, cmd *cobra.Command, getClient func(*
 	if err != nil {
 		return err
 	}
-	pageSize, err := optionalIntFlag(cmd, "page-size", 1)
+	pageSize, err := optionalIntFlag(cmd, "page-size", 1, 2147483647)
 	if err != nil {
 		return err
 	}
@@ -383,7 +383,7 @@ func RunListItems(ctx context.Context, cmd *cobra.Command, getClient func(*cobra
 	if err != nil {
 		return err
 	}
-	pageSize, err := optionalIntFlag(cmd, "page-size", 1)
+	pageSize, err := optionalIntFlag(cmd, "page-size", 1, 2147483647)
 	if err != nil {
 		return err
 	}
@@ -1085,7 +1085,7 @@ func RunListSubitems(ctx context.Context, cmd *cobra.Command, getClient func(*co
 	if err != nil {
 		return err
 	}
-	pageSize, err := optionalIntFlag(cmd, "page-size", 1)
+	pageSize, err := optionalIntFlag(cmd, "page-size", 1, 2147483647)
 	if err != nil {
 		return err
 	}
@@ -1183,7 +1183,7 @@ func RunListTeams(ctx context.Context, cmd *cobra.Command, getClient func(*cobra
 	if err != nil {
 		return err
 	}
-	pageSize, err := optionalIntFlag(cmd, "page-size", 1)
+	pageSize, err := optionalIntFlag(cmd, "page-size", 1, 2147483647)
 	if err != nil {
 		return err
 	}
@@ -1261,7 +1261,7 @@ func RunListUsers(ctx context.Context, cmd *cobra.Command, getClient func(*cobra
 	if err != nil {
 		return err
 	}
-	pageSize, err := optionalIntFlag(cmd, "page-size", 1)
+	pageSize, err := optionalIntFlag(cmd, "page-size", 1, 2147483647)
 	if err != nil {
 		return err
 	}

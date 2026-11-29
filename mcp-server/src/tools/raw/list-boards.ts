@@ -7,7 +7,7 @@ import type { McpToolDefinition } from "../../runtime/types.js";
 const args = z.strictObject({
   spaceId: int64Id.describe("Represents unique space identifier across the system."),
   page: z.number().int().min(1).max(2147483647).describe("Page number.").optional(),
-  pageSize: z.number().int().min(1).describe("Page size.").optional(),
+  pageSize: z.number().int().min(1).max(2147483647).describe("Page size.").optional(),
 });
 const rawOutput = z.looseObject({ data: z.array(z.unknown()), hasMore: z.boolean() });
 const output = rawOutput;
