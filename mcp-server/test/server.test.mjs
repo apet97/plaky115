@@ -311,6 +311,19 @@ test("help succeeds without an API key and documents safe defaults", () => {
   assert.match(result.stdout, /Scopes default to read/i);
 });
 
+test("help wins over invalid, unknown and conflicting flags without a key", () => {
+  for (const args of [["--help", "--mode", "typo"], ["--scope", "typo", "--help"], ["--help", "--unknown"],
+    ["--port", "1", "--help"], ["--transport", "sse", "--help"], ["--server-url", "--help"]]) {
+    const result = runBin(args);
+    assert.equal(result.status, 0, `${args.join(" ")}\n${result.stderr}`);
+    assert.match(result.stdout, /^plaky115-mcp .*\n\n[^]*Usage: mcp /);
+    assert.equal(result.stderr, "");
+  }
+  const result = runBin(["--help=1"]);
+  assert.equal(result.status, 2);
+  assert.match(result.stderr, /--help/);
+});
+
 for (const [label, args] of [
   ["invalid mode", ["--mode", "typo"]],
   ["invalid scope", ["--scope", "typo"]],

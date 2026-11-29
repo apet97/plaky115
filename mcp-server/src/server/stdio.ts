@@ -31,6 +31,10 @@ function cliOptions() {
 }
 
 async function main(): Promise<void> {
+  if (process.argv.slice(2).includes("--help")) {
+    process.stdout.write(helpText());
+    return;
+  }
   const values = cliOptions();
   const transport = values.transport;
   if (transport !== "stdio" && transport !== "http") throw new UsageError("--transport must be stdio or http.");
@@ -48,11 +52,6 @@ async function main(): Promise<void> {
     values["server-url"],
     process.env,
   );
-
-  if (values["help"] === true) {
-    process.stdout.write(helpText());
-    return;
-  }
 
   const apiKey = process.env["PLAKY115_API_KEY"] ?? process.env["PLAKY115_API_KEY_AUTH"] ?? "";
   if (!apiKey) {
