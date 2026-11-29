@@ -15,7 +15,8 @@ Every statement below carries one of these tags.
 | `[live June 2026]` | Observed during the June 2026 workspace sweep and not observed again since, unless a second tag says so. No receipt for that sweep is tracked in this repository. |
 | `[inferred]` | Follows from documented or observed behavior but was not itself documented or observed. |
 | `[not exposed]` | The contract declares no such operation, parameter or guarantee. |
-| `[toolkit]` | Behavior of the SDK, CLI or MCP server, not of the Plaky API. The backing test is named where one exists. |
+| `[unsupported]` | The live API rejects the request and says the feature is not available through the public API. |
+| `[toolkit]` | Behavior of the SDK, CLI or MCP server, not of the Plaky API. The backing test is named where one exists; where none is named, no tracked test asserts the statement. |
 | `[unverified]` | No contract clause, tracked test or live observation supports the statement. |
 
 Statements that only a live result can settle are collected under
@@ -33,7 +34,9 @@ says what it does today.
 | `updateItemField` | The body has no required property. `[documented]` | `{}` returns 200 and clears the value. Omitting `value` equals `{"value": null}`. `[live 2026-11-29]` | All three surfaces send `{}` unchanged. `[toolkit]` |
 | `overrideSubscriptions` | Neither array is required. `[documented]` | An omitted array behaves as an empty array. `{}` returns 200 and removes every subscriber. `[live 2026-11-29]` | All three surfaces send `{}` unchanged. `[toolkit]` |
 | `deleteItemGroup` | "Delete item group", with no stated effect on its items. `[documented]` | Deleting a group deletes the items in it. A second delete returns 400 `ITEM_GROUP_ALREADY_DELETED`, not 404. `[live 2026-11-29]` | Requires confirmation as a destructive operation. The cascade is not described in tool or command help. `[toolkit]` |
-| `createItemComment`, `updateItemComment` | `text` is required with no minimum length. `[documented]` | Empty `text` returns 200. Missing `text` returns 400. `[live 2026-11-29]` | The SDK and raw MCP reject empty `text` before dispatch. The raw CLI sends it. `[toolkit]` |
+| `createItemComment` | `text` is required with no minimum length. `[documented]` | Empty `text` returns 200. Missing `text` returns 400. `[live 2026-11-29]` Not observed for `updateItemComment`. | The SDK and raw MCP reject empty `text` on create and update before dispatch. The raw CLI sends it. `[toolkit]` |
+| Item responses | `ItemFieldResponse.type` lists nine field types and omits `DEPENDENCY`. `[documented]` | Items on a board with a dependency field report `fields[*].type: "DEPENDENCY"`. `[live 2026-11-29]` | The overlay adds `DEPENDENCY` to the item-side enum. `[toolkit]` (`scripts/test-overlay-application.rb`, `scripts/test-live-read-sweep.mjs`) |
+| Comment responses | `CommentResponse.updatedAt` is a non-nullable string. `[documented]` | A comment or reply that was never edited returns `updatedAt: null`. `[live 2026-11-29]` | The overlay widens it to `[string, "null"]`. `[toolkit]` (`scripts/test-overlay-application.rb`, `scripts/test-live-read-sweep.mjs`) |
 | Any write | No `Idempotency-Key` header. `[not exposed]` | The server ignores the header. Two `createItemComment` requests with one key created two comments. `[live 2026-11-29]` | See [Retries and idempotency keys](#retries-and-idempotency-keys). |
 
 ## Item groups and subscribers
@@ -49,9 +52,9 @@ On create, `ItemCreateRequest` accepts `subscribedUserIds` and
 template defaults. `[documented]` With the field omitted the creator was
 subscribed, and with `[]` nobody was. `[live 2026-11-29]` An explicit empty
 array is transmitted as supplied. `[toolkit]` (`sdk/test/client.test.mjs`,
-`scripts/test-cross-surface-parity.mjs`)
+`mcp-server/test/protocol.test.mjs`)
 
-Archiving and deleting a group are different operations. After
+Archiving and deleting a group are different operations. `[documented]` After
 `archiveItemGroup` the group returns 404 `ITEM_GROUP_NOT_FOUND`, is no longer
 listed, a second archive returns 400 `ITEM_GROUP_ALREADY_ARCHIVED`, and an
 update returns 403 `FORBIDDEN`. An archived group can still be deleted.
@@ -108,7 +111,7 @@ an invalid key and a valid key sent as `Authorization: Bearer` all return 401
 The SDK and Go CLI retry transient `GET` failures only. `POST`, `PUT`, `PATCH`, and
 `DELETE` requests are attempted once, even when `maxRetries` and an explicit
 idempotency key are present. `[toolkit]` (`sdk/test/idempotency.test.mjs`,
-`sdk/test/retries.test.mjs`) Plaky's public contract does not document write
+`sdk/test/retries.test.mjs`, `cli/internal/plakysdk/client_test.go`) Plaky's public contract does not document write
 deduplication, so the SDK does not infer that a key makes a mutation safe to
 repeat. `[not exposed]` The server did not deduplicate two writes that carried
 the same key. `[live 2026-11-29]`
@@ -129,6 +132,8 @@ was seen. `[live 2026-11-29]`
 `[toolkit]` for this whole section (`sdk/test/http.test.mjs`,
 `sdk/test/interceptors.test.mjs`, `sdk/test/client.test.mjs`,
 `cli/internal/plakysdk/client_test.go`, `mcp-server/test/server.test.mjs`).
+The tests exercise explicit response limits and the Go 64 MiB ceiling; no
+tracked test asserts the 16 MiB default or the SDK ceiling value.
 
 Remote base URLs require HTTPS; only literal loopback hosts may use HTTP for
 local development. Base URLs cannot contain credentials, a query, or a
@@ -187,6 +192,13 @@ non-nullable strings: `[live June 2026]`
 `[string, "null"]` so schema validation (`npm run live:read`) and generated
 TypeScript types match actual API payloads. `[toolkit]`
 
+`CommentResponse.updatedAt` is `null` on a comment or reply that was never
+edited and a date-time string after `updateItemComment`. `[live 2026-11-29]`
+The overlay widens it to `[string, "null"]`. `[toolkit]`
+(`scripts/test-overlay-application.rb`, `scripts/test-live-read-sweep.mjs`)
+Unset `STRING`, `RICH_TEXT` and `DEPENDENCY` field values read as `null`.
+`[live 2026-11-29]`
+
 The overlay also widens twelve more response properties to accept `null`:
 `SpaceResponse.iconUrl`, `TeamResponse.iconUrl`, `BoardResponse.defaultBoard`,
 `defaultValues`, `description` and `folder`, and `ItemResponse.deleted`,
@@ -195,7 +207,8 @@ The overlay also widens twelve more response properties to accept `null`:
 
 ## Pagination
 
-The API is strictly page-based.
+The API is strictly page-based: the contract declares `page` and `pageSize`
+and no other paging parameter. `[documented]`
 
 - `page` is 1-indexed and list pages return `{ data, hasMore }`. `[documented]`
 - `page` and `pageSize` are honored. `pageSize=2` returns 2 items with
@@ -220,6 +233,7 @@ the documented `int32` range before dispatch. `[toolkit]`
 The SDK iterators expose a `limit` option, but it is a client-side cap on the
 total number of items yielded. It is not sent to the server. `[toolkit]`
 (`sdk/test/pagination.test.mjs`) There is no server-side `offset`.
+`[not exposed]`
 
 ```ts
 // Walk pages; stop after 500 items client-side.
@@ -297,13 +311,13 @@ A subitem of a subitem is rejected with 400 `INVALID_CONSTRAINT`.
 ## Field values
 
 `[live 2026-11-29]` for this whole section, on a board with `DATE_TIME`,
-`PERSON`, `STATUS`, `TAG`, `LINK`, `NUMBER` and `TIMELINE` fields. `STRING` and
-`RICH_TEXT` values were not exercised then; the `string-2` examples under
-[Real request/response payloads](#real-requestresponse-payloads) are from June
-2026.
+`PERSON`, `STATUS`, `TAG`, `LINK`, `NUMBER`, `TIMELINE`, `STRING`, `RICH_TEXT`
+and `DEPENDENCY` fields.
 
 | Type | Accepted input | Stored value | `null` |
 | --- | --- | --- | --- |
+| `STRING` | A string, stored exactly, including the empty string and a 70,000-character value. A number or boolean is stored as its string form. An object or array returns 400 `ILLEGAL_ATTRIBUTE_VALUE`. | String | Clears to `null` |
+| `RICH_TEXT` | A string. Plain text, Markdown-looking text, newlines and simple HTML (`<p>`, `<b>`, `<a href>`) are stored and returned verbatim. A value containing `<script>` and an `onerror` attribute returns 400 `INVALID_CONSTRAINT`. A number is stored as its string form. An object returns 400. | String, in both the short and expanded forms | Clears to `null` |
 | `NUMBER` | A number or a numeric string. A non-numeric value returns 400 `ILLEGAL_ATTRIBUTE_VALUE`. `9007199254740993` is stored and returned exactly. | Number | Clears to `null` |
 | `DATE_TIME` | A full ISO date-time. A date without a time returns 400. | Date-time | Clears to `null` |
 | `STATUS` | An option key or title. An unknown option returns 400. | The key string, or `{key, label, color}` when fields are expanded | 400 |
@@ -319,6 +333,14 @@ valid fields in the same body are not applied. `{}` returns 200 and changes
 nothing. On `createItem`, an unknown field returns 400 `UNKNOWN_ATTRIBUTE`, and
 `groupId` and `groupTitle` both place the item; an unknown `groupTitle` returns
 400 `INVALID_ARGUMENT`.
+
+`DEPENDENCY` values cannot be written. Every value shape tried on
+`updateItemField`, `updateItemFields` and `createItem`, including `[]`, `{}`
+and `null`, returned 400 `ILLEGAL_ATTRIBUTE_VALUE` with the message "Dependency
+attribute values are not supported via the public API". `[unsupported]`
+`[live 2026-11-29]` An unset dependency reads as `null` in both forms. The
+field definition carries `{linkedAttributeKey, mode}`; the one observed named a
+`TIMELINE` field with `mode: "STRICT"`. `[documented]` `[live 2026-11-29]`
 
 ## CSV export
 
@@ -483,7 +505,10 @@ statements above as their tags say.
   [Live-verified nullable wire fields](#live-verified-nullable-wire-fields).
 - **Restricted fields.** Everything under
   [Field permissions](#field-permissions), which needs a second user.
-- **`STRING` and `RICH_TEXT` field values.** Not exercised on 2026-11-29.
+- **`DEPENDENCY` value shape.** The value of a dependency set in the Plaky UI
+  has not been observed; only the unset `null` has.
+- **Empty `text` on `updateItemComment`.** Observed for `createItemComment`
+  only.
 - **IDs above 2^53 as real entity IDs.** A `NUMBER` field value above 2^53
   round-trips exactly, but no real entity ID that large has been seen.
 - **Rate limiting.** The 429 body and any `Retry-After` header.
