@@ -17,6 +17,7 @@ import {
   validateRetries,
   validateTimeout,
 } from "../runtime/internal/validation.js";
+import { rememberApiKey } from "../runtime/internal/secrets.js";
 import { SpacesResource } from "./spaces.js";
 import { BoardsResource } from "./boards.js";
 import { ItemsResource } from "./items.js";
@@ -67,7 +68,10 @@ export class PlakyClient {
   readonly itemFiles: ItemFilesResource;
 
   constructor(opts: PlakyClientOptions) {
-    if (typeof opts.apiKey === "string") assertApiKey(opts.apiKey);
+    if (typeof opts.apiKey === "string") {
+      assertApiKey(opts.apiKey);
+      rememberApiKey(opts.apiKey);
+    }
     const resolved: Resolved = {
       apiKey: opts.apiKey,
       serverURL: normalizeServerURL(opts.serverURL ?? DEFAULT_SERVER_URL),

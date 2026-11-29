@@ -1,6 +1,7 @@
 import { redact, redactRecord } from "./redact.js";
 
 const MAX_PRESENTATION_MESSAGE_LENGTH = 1_024;
+const MAX_CAUSE_DEPTH = 8;
 
 export class PlakyError extends Error {
   override readonly name: string;
@@ -12,11 +13,36 @@ export class PlakyError extends Error {
       Object.defineProperty(this, "cause", {
         configurable: true,
         enumerable: false,
-        value: options.cause,
+        value: redactCause(options.cause, 0),
         writable: true,
       });
     }
   }
+}
+
+// A cause is foreign: a fetch implementation or parser may quote a credential
+// in it. A cause that redaction would not change is kept as the same object.
+// Otherwise it is replaced by a copy with the same prototype that carries only
+// the redacted name, message, stack, code and cause. A chain is cut after
+// MAX_CAUSE_DEPTH nested causes.
+function redactCause(cause: unknown, depth: number): unknown {
+  if (typeof cause === "string") return redact(cause);
+  if (!(cause instanceof Error)) return cause;
+
+  const message = redact(cause.message);
+  const stack = cause.stack === undefined ? undefined : redact(cause.stack);
+  const nested = depth < MAX_CAUSE_DEPTH ? redactCause(cause.cause, depth + 1) : undefined;
+  if (message === cause.message && stack === cause.stack && nested === cause.cause) return cause;
+
+  const safe: Error & { code?: unknown } = new Error(message, nested === undefined ? undefined : { cause: nested });
+  Object.setPrototypeOf(safe, Object.getPrototypeOf(cause) as object);
+  if (Object.hasOwn(cause, "name")) Object.defineProperty(safe, "name", { configurable: true, value: redact(cause.name), writable: true });
+  if (stack === undefined) delete safe.stack;
+  else safe.stack = stack;
+  const code = (cause as { code?: unknown }).code;
+  if (typeof code === "string") safe.code = redact(code);
+  else if (typeof code === "number") safe.code = code;
+  return safe;
 }
 
 export class PlakyConnectionError extends PlakyError {}

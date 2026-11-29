@@ -1,6 +1,7 @@
 import type { ResponseType } from "../types.js";
 import { idPathSegment } from "../../client/path.js";
 import { PlakyResponseContractError, PlakyResponseTooLargeError } from "../errors.js";
+import { redact } from "../redact.js";
 import { DEFAULT_MAX_RESPONSE_BYTES } from "./validation.js";
 
 export async function parseResponse<T>(response: Response, responseType: ResponseType, limit = DEFAULT_MAX_RESPONSE_BYTES, signal?: AbortSignal): Promise<T> {
@@ -18,7 +19,15 @@ export async function parseResponse<T>(response: Response, responseType: Respons
   const text = new TextDecoder().decode(bytes);
   if (responseType === "text") return text as T;
 
-  return text ? (parseJSONPreservingInt64(text) as T) : (undefined as T);
+  if (!text) return undefined as T;
+  try {
+    return parseJSONPreservingInt64(text) as T;
+  } catch (error) {
+    // The parser's message quotes a fragment of the body, which can be part of
+    // a credential that redaction would only recognize whole.
+    if (redact(text) === text) throw error;
+    throw new SyntaxError("Response body is not valid JSON.");
+  }
 }
 
 export async function parseErrorBody(response: Response, limit = DEFAULT_MAX_RESPONSE_BYTES, signal?: AbortSignal): Promise<unknown> {
@@ -159,5 +168,6 @@ async function readChunk(reader: ReadableStreamDefaultReader<Uint8Array>, signal
 }
 
 export function getRequestId(headers: Headers): string | undefined {
-  return headers.get("x-request-id") ?? headers.get("request-id") ?? headers.get("x-correlation-id") ?? undefined;
+  const requestId = headers.get("x-request-id") ?? headers.get("request-id") ?? headers.get("x-correlation-id");
+  return requestId === null ? undefined : redact(requestId);
 }

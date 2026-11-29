@@ -1,5 +1,6 @@
 import { idPathSegment } from "../../client/path.js";
 import { buildUserAgent } from "../user-agent.js";
+import { rememberApiKey } from "./secrets.js";
 import type { PlakyRequestOptions, RawRequest } from "../http.js";
 import type { HeaderProvider, QueryParams } from "../types.js";
 
@@ -113,6 +114,7 @@ async function resolveApiKey(apiKey: PlakyRequestOptions["apiKey"]): Promise<str
   if (typeof resolved !== "string" || resolved.trim() === "") {
     throw new Error(INVALID_API_KEY);
   }
+  rememberApiKey(resolved);
   return resolved;
 }
 

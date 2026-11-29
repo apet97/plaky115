@@ -1,8 +1,7 @@
-const PLAKY_API_KEY_PATTERN = /plk_[A-Za-z0-9_-]+/g;
-const PLAKY_API_KEY_REDACTION_MARKER = "[REDACTED_PLAKY_API_KEY]";
+import { redactSecrets } from "./internal/secrets.js";
 
 export function redact(value: string): string {
-  return value.replace(PLAKY_API_KEY_PATTERN, PLAKY_API_KEY_REDACTION_MARKER);
+  return redactSecrets(value);
 }
 
 export function redactRecord<T>(value: T): T {

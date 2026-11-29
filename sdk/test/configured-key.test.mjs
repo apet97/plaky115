@@ -1,0 +1,203 @@
+import assert from "node:assert/strict";
+import { createServer } from "node:http";
+import { after, before, test } from "node:test";
+import { inspect } from "node:util";
+import * as sdk from "../esm/index.js";
+import { request, requestWithResponse } from "../esm/runtime/http.js";
+import * as redaction from "../esm/runtime/redact.js";
+
+const { PlakyApiError, PlakyClient, PlakyConnectionError, PlakyDecodeError, redact, redactRecord } = sdk;
+
+const MARKER = "[REDACTED_PLAKY_API_KEY]";
+let serial = 0;
+const opaqueKey = (label) => ["opaque", label, String(++serial).padStart(4, "0"), "0123456789abcdef"].join("-");
+
+let server;
+let serverURL;
+
+before(async () => {
+  server = createServer((req, res) => {
+    const key = String(req.headers["x-api-key"]);
+    const route = new URL(req.url, "http://127.0.0.1").pathname;
+    if (route === "/json") {
+      res.writeHead(400, { "content-type": "application/json", "x-request-id": `req-${key}` });
+      res.end(JSON.stringify({ errorCode: key, errorLabel: `LABEL ${key}`, message: `Key ${key} was rejected.`, status: 400 }));
+    } else if (route === "/violations") {
+      res.writeHead(400, { "content-type": "application/json" });
+      res.end(JSON.stringify({ errorCode: 1, errorLabel: "INVALID_ARGUMENT", violations: [{ fieldName: key, message: `bad ${key}` }] }));
+    } else if (route === "/problem") {
+      res.writeHead(404, { "content-type": "application/problem+json" });
+      res.end(JSON.stringify({ title: key, detail: `No route for ${key}`, instance: `/keys/${key}`, type: key, status: 404 }));
+    } else if (route === "/text") {
+      res.writeHead(502, { "content-type": "text/plain" });
+      res.end(`upstream proxy rejected credential ${key}`);
+    } else if (route === "/header") {
+      res.writeHead(404, { "x-request-id": key });
+      res.end();
+    } else if (route === "/ok-text") {
+      res.writeHead(200, { "content-type": "text/plain" });
+      res.end(`${key} is not JSON`);
+    } else {
+      res.writeHead(200, { "content-type": "application/json", "x-request-id": key });
+      res.end("{}");
+    }
+  });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  serverURL = `http://127.0.0.1:${server.address().port}`;
+});
+
+after(async () => {
+  await new Promise((resolve) => server.close(resolve));
+});
+
+function presentations(error) {
+  const texts = [];
+  for (let current = error, depth = 0; current !== undefined && current !== null && depth < 8; current = current.cause, depth++) {
+    texts.push(String(current), inspect(current, { depth: 8 }));
+    if (current instanceof Error) texts.push(current.message, String(current.stack), JSON.stringify(current));
+    if (current instanceof PlakyApiError) {
+      texts.push(JSON.stringify(current.problem), String(current.requestId), String(current.code), current.url);
+    }
+  }
+  return texts;
+}
+
+function assertNeverPresented(error, key) {
+  for (const text of presentations(error)) {
+    assert.ok(!text.includes(key), `configured key was presented in: ${text.replaceAll(key, "<KEY>")}`);
+  }
+}
+
+async function failure(promise) {
+  try {
+    await promise;
+  } catch (error) {
+    return error;
+  }
+  throw new Error("expected the request to fail");
+}
+
+test("a reflected key of any format is absent from API error presentations", async () => {
+  for (const route of ["/json", "/violations", "/problem", "/text", "/header"]) {
+    const key = opaqueKey("reflected");
+    const client = new PlakyClient({ apiKey: key, serverURL, maxRetries: 0 });
+    const error = await failure(client.request({ method: "GET", path: route, operationId: "reflect" }));
+    assert.ok(error instanceof PlakyApiError, route);
+    assertNeverPresented(error, key);
+    if (route === "/json") {
+      assert.equal(error.message, `Key ${MARKER} was rejected.`);
+      assert.equal(error.requestId, `req-${MARKER}`);
+      assert.equal(error.code, MARKER);
+      assert.equal(error.problem.label, `LABEL ${MARKER}`);
+    }
+    if (route === "/violations") assert.deepEqual(error.problem.violations, [{ fieldName: MARKER, message: `bad ${MARKER}` }]);
+    if (route === "/text") assert.equal(error.message, `upstream proxy rejected credential ${MARKER}`);
+    if (route === "/header") assert.equal(error.requestId, MARKER);
+  }
+});
+
+test("a key that needs JSON escaping is redacted in records and serialized text", async () => {
+  const key = `tenant\\7 "quoted" ${opaqueKey("escaped")}`;
+  const client = new PlakyClient({ apiKey: key, serverURL, maxRetries: 0 });
+  const error = await failure(client.request({ method: "GET", path: "/violations", operationId: "reflect" }));
+  assertNeverPresented(error, key);
+  assert.deepEqual(error.problem.violations, [{ fieldName: MARKER, message: `bad ${MARKER}` }]);
+  assert.deepEqual(redactRecord({ nested: [key, `x${key}y`] }), { nested: [MARKER, `x${MARKER}y`] });
+  assert.equal(redact(JSON.stringify({ key })), JSON.stringify({ key: MARKER }));
+});
+
+test("a reflected key is absent from decode errors, their causes and success metadata", async () => {
+  const key = opaqueKey("decode");
+  const client = new PlakyClient({ apiKey: key, serverURL, maxRetries: 0 });
+  const error = await failure(client.request({ method: "GET", path: "/ok-text", operationId: "reflect" }));
+  assert.ok(error instanceof PlakyDecodeError);
+  assert.ok(error.cause instanceof SyntaxError);
+  assertNeverPresented(error, key);
+  assertNeverPresented(error, key.slice(0, 8));
+
+  const response = await client.requestWithResponse({ method: "GET", path: "/ok", operationId: "reflect" });
+  assert.equal(response.requestId, MARKER);
+});
+
+test("a transport failure that quotes the key keeps its type but not the key", async () => {
+  const key = opaqueKey("transport");
+  const inner = new RangeError(`socket closed while sending ${key}`);
+  const outer = new TypeError(`fetch failed for X-API-Key ${key}`, { cause: inner });
+  outer.code = "UND_ERR_SOCKET";
+  const error = await failure(request(
+    { method: "GET", path: "/v1/public/spaces" },
+    { apiKey: key, serverURL: "https://example.test", fetch: async () => { throw outer; } },
+  ));
+  assert.ok(error instanceof PlakyConnectionError);
+  assertNeverPresented(error, key);
+  assert.ok(error.cause instanceof TypeError);
+  assert.equal(error.cause.message, `fetch failed for X-API-Key ${MARKER}`);
+  assert.equal(error.cause.code, "UND_ERR_SOCKET");
+  assert.ok(error.cause.cause instanceof RangeError);
+  assert.equal(outer.message, `fetch failed for X-API-Key ${key}`);
+
+  const plain = new TypeError("fetch failed");
+  const untouched = await failure(request(
+    { method: "GET", path: "/v1/public/spaces" },
+    { apiKey: key, serverURL: "https://example.test", fetch: async () => { throw plain; } },
+  ));
+  assert.equal(untouched.cause, plain);
+});
+
+test("every key an API key provider returns is redacted, including after rotation", async () => {
+  const keys = [opaqueKey("rotation"), opaqueKey("rotation")];
+  let calls = 0;
+  const options = { apiKey: async () => keys[calls++ % keys.length], serverURL, maxRetries: 0 };
+  assert.equal(redact(keys[0]), keys[0]);
+  const first = await failure(requestWithResponse({ method: "GET", path: "/text" }, options));
+  const second = await failure(requestWithResponse({ method: "GET", path: "/text" }, options));
+  for (const error of [first, second]) for (const key of keys) assertNeverPresented(error, key);
+  assert.equal(redact(`a ${keys[0]} b ${keys[1]} c`), `a ${MARKER} b ${MARKER} c`);
+});
+
+test("short configured values do not mangle ordinary text", () => {
+  for (const apiKey of ["test", "key", "abc1234", "  abc1234  "]) {
+    new PlakyClient({ apiKey });
+    const text = `a ${apiKey.trim()} of testing keys abc12345`;
+    assert.equal(redact(text), text);
+  }
+});
+
+test("a well-formed key is redacted by the pattern exactly as before", () => {
+  const wellFormed = ["pl", "k_", "Ab09-configured_value"].join("");
+  const before = [redact(`${wellFormed}`), redact(`${wellFormed}TAIL`), redact(`x ${wellFormed}.rest`)];
+  new PlakyClient({ apiKey: wellFormed });
+  assert.deepEqual([redact(`${wellFormed}`), redact(`${wellFormed}TAIL`), redact(`x ${wellFormed}.rest`)], before);
+  assert.deepEqual(before, [MARKER, MARKER, `x ${MARKER}.rest`]);
+
+  const extended = `${wellFormed}.signature+tail==`;
+  new PlakyClient({ apiKey: extended });
+  assert.equal(redact(`key=${extended};`), `key=${MARKER};`);
+});
+
+test("remembered keys are bounded and the most recently configured ones are kept", () => {
+  const oldest = opaqueKey("bounded");
+  const reused = opaqueKey("bounded");
+  new PlakyClient({ apiKey: oldest });
+  new PlakyClient({ apiKey: reused });
+  let newest;
+  for (let index = 0; index < 500; index++) {
+    newest = opaqueKey("bounded");
+    new PlakyClient({ apiKey: newest });
+    if (index % 10 === 0) new PlakyClient({ apiKey: reused });
+  }
+  assert.equal(redact(newest), MARKER);
+  assert.equal(redact(reused), MARKER);
+  assert.equal(redact(oldest), oldest);
+});
+
+test("the remembered keys are not reachable from the public surface", () => {
+  assert.deepEqual(Object.keys(redaction).sort(), ["redact", "redactRecord"]);
+  assert.deepEqual(Object.keys(sdk).filter((name) => /secret|remember|apikey/i.test(name)), []);
+  const key = opaqueKey("surface");
+  new PlakyClient({ apiKey: key });
+  assert.equal(redact(key), MARKER);
+  for (const [name, value] of Object.entries({ ...sdk, ...redaction })) {
+    assert.ok(!inspect(value, { depth: 6, showHidden: true }).includes(key), name);
+  }
+});
