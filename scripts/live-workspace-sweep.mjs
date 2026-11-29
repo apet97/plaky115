@@ -14,7 +14,9 @@ import {
   cleanupOwnedArtifacts, collectPages, createCleanupCoordinator, createShutdownCoordinator,
   executeWithCleanup, isOwnedArtifact, verifyDeleteOutcome, waitForAbsent,
 } from "./live/cleanup.mjs";
-import { redact, serializeLiveFailure, serializeLiveSummary } from "./live/safe-output.mjs";
+import {
+  redact, serializeLiveFailure, serializeLiveSummary, SKIP_PREREQUISITE, SKIP_UNSUPPORTED,
+} from "./live/safe-output.mjs";
 import {
   assertBareFileList, assertVoidResult, createFixtureFormData, createTextFixture,
   normalizePlakyBaseURL, preflightLiveSweep, summarizeDownloadLink,
@@ -41,7 +43,13 @@ const allowArchive = process.env["PLAKY115_SMOKE_ALLOW_ARCHIVE"] === "1";
 
 const runMarker = createRunMarker(randomUUID());
 const ledger = createArtifactLedger(runMarker);
-const attemptedMutations = { ...createMutationAttemptLedger(), moveItemToGroup: new Set(), overrideSubscriptions: new Set() };
+const attemptedMutations = {
+  ...createMutationAttemptLedger(),
+  ...Object.fromEntries([
+    "moveItemToGroup", "overrideSubscriptions", "updateItemField", "updateItemFields", "updateItemFieldsRejected",
+    "updateItemFieldsCurated", "updateItemComment", "replaceCommentReactionsSet", "replaceCommentReactionsClear",
+  ].map((family) => [family, new Set()])),
+};
 const summary = [];
 let liveBuilds = {};
 let activeSweep;
@@ -51,8 +59,12 @@ function assertDispatchAllowed() {
 }
 const transportFetch = globalThis.fetch;
 const pendingFetches = new Set();
+let writeDispatches = 0;
 function probeFetch(...args) {
   assertDispatchAllowed();
+  const [input, init] = args;
+  const method = init?.method ?? (input instanceof Request ? input.method : "GET");
+  if (String(method).toUpperCase() !== "GET") writeDispatches++;
   const request = transportFetch(...args);
   pendingFetches.add(request);
   return request.finally(() => pendingFetches.delete(request));
@@ -125,8 +137,14 @@ function smokeText(prefix) {
   return `${runMarker}${prefix}`;
 }
 
-function record(area, name, detail = {}) {
-  summary.push({ area, name, detail });
+function record(area, name, detail = {}, status) {
+  summary.push({ area, name, detail, status });
+}
+
+async function countWrites(run) {
+  const before = writeDispatches;
+  const result = await run();
+  return { result, writes: writeDispatches - before };
 }
 
 function trackCreatedComment(itemId, commentId, surface, operation, content) {
@@ -180,11 +198,8 @@ function attemptProbeMutation(family, id, mutate) {
 }
 
 async function probeItemWorkflows(surface, itemId, groupId, { move, clear, read, remove }) {
-  for (const [family, id] of [["items", itemId], ["groups", groupId]]) {
-    if (!ledger[family].some(entry => entry.id === String(id) && entry.surface === surface && isOwnedArtifact(entry, runMarker))) {
-      throw new Error(`Missing run-owned ${family} target for ${surface}`);
-    }
-  }
+  assertRunOwned(surface, "items", itemId);
+  assertRunOwned(surface, "groups", groupId);
   const moved = await attemptProbeMutation("moveItemToGroup", itemId, move);
   if (String(moved?.id) !== String(itemId) || String(moved.group?.id ?? moved.group) !== String(groupId)) {
     throw new Error(`${surface} move returned an unexpected item or group`);
@@ -201,6 +216,126 @@ async function probeItemWorkflows(surface, itemId, groupId, { move, clear, read,
   forgetArtifact("items", itemId);
   forgetCreatedCommentsForItem(itemId);
   record(surface, "deleteItem", { itemId });
+}
+
+function assertRunOwned(surface, family, id) {
+  if (!ledger[family].some(entry => entry.id === String(id) && entry.surface === surface && isOwnedArtifact(entry, runMarker))) {
+    throw new Error(`Missing run-owned ${family} target for ${surface}`);
+  }
+}
+
+function selectProbeField(fields) {
+  if (fields !== undefined && !Array.isArray(fields)) throw new Error("board fields must be an array");
+  for (const type of ["NUMBER", "STRING", "RICH_TEXT"]) {
+    const field = (fields ?? []).find(entry => entry?.type === type && typeof entry.key === "string" && entry.key !== "");
+    if (field) return { key: field.key, type };
+  }
+  return undefined;
+}
+
+async function expectRejection(run, isExpected) {
+  try {
+    await run();
+  } catch (error) {
+    if (isExpected(error)) return;
+    throw error;
+  }
+  throw new Error("an update with an unknown field key was accepted");
+}
+
+async function probeItemWrites(surface, itemId, commentId, adapter) {
+  for (const hook of [
+    "readBoardFields", "readItem", "updateField", "updateFields", "rejectFields",
+    "updateComment", "readComments", "replaceReactions", "deleteComment",
+  ]) {
+    if (typeof adapter[hook] !== "function") throw new Error(`${surface} item write probe is missing ${hook}`);
+  }
+  if (typeof adapter.observesCommentUpdatedAt !== "boolean" || typeof adapter.observesEmptyDeleteBody !== "boolean"
+    || (surface !== "api" && !adapter.curated)) {
+    throw new Error(`${surface} item write probe is incomplete`);
+  }
+  assertRunOwned(surface, "items", itemId);
+  assertRunOwned(surface, "comments", commentId);
+
+  const curated = adapter.curated;
+  const field = selectProbeField(await adapter.readBoardFields());
+  if (!field) {
+    const skipped = ["updateItemField", "updateItemFields", "updateItemFields.rejected"];
+    if (curated) skipped.push(curated.dryRunName, curated.executeName);
+    for (const operation of skipped) record(surface, operation, {}, SKIP_PREREQUISITE);
+  } else {
+    const [first, second, rejected, bulk] = field.type === "NUMBER"
+      ? [7, 11, 13, 17]
+      : ["field", "fields", "rejected", "curated"].map(step => smokeText(`${surface}-${step}`));
+    const expectFieldValue = async (expected, step) => {
+      const fields = (await adapter.readItem())?.fields;
+      if (!Array.isArray(fields)) throw new Error(`${surface} item read-back is missing its fields`);
+      if (!Object.is(fields.find(entry => entry?.key === field.key)?.value, expected)) {
+        throw new Error(`${surface} item read-back after ${step} does not hold the expected field value`);
+      }
+    };
+    await attemptProbeMutation("updateItemField", itemId, () => adapter.updateField(field.key, { value: first }));
+    await expectFieldValue(first, "updateItemField");
+    record(surface, "updateItemField", { itemId });
+    await attemptProbeMutation("updateItemFields", itemId, () => adapter.updateFields({ [field.key]: second }));
+    await expectFieldValue(second, "updateItemFields");
+    record(surface, "updateItemFields", { itemId });
+    await attemptProbeMutation("updateItemFieldsRejected", itemId, () => adapter.rejectFields({
+      [field.key]: rejected,
+      [smokeText("unknown-field")]: rejected,
+    }));
+    await expectFieldValue(second, "the rejected updateItemFields");
+    record(surface, "updateItemFields.rejected", { itemId, httpStatus: 400, applied: false });
+    if (curated) {
+      const body = { [field.key]: bulk };
+      const preview = await curated.preview(body);
+      await expectFieldValue(second, "the curated dry run");
+      record(surface, curated.dryRunName, { itemId, ...preview });
+      const executed = await attemptProbeMutation("updateItemFieldsCurated", itemId, () => curated.execute(body));
+      await expectFieldValue(bulk, "the curated execution");
+      record(surface, curated.executeName, { itemId, ...executed });
+    }
+  }
+
+  const findComment = async () => {
+    const comments = await adapter.readComments();
+    if (!Array.isArray(comments)) throw new Error(`${surface} comment thread must be an array`);
+    return comments.find(entry => String(entry?.id) === String(commentId));
+  };
+  const text = smokeText(`${surface}-comment-updated`);
+  await attemptProbeMutation("updateItemComment", commentId, () => adapter.updateComment(text));
+  const updated = await findComment();
+  if (updated?.content !== text) throw new Error(`${surface} updateItemComment was not reflected by the thread`);
+  if (adapter.observesCommentUpdatedAt && (typeof updated.updatedAt !== "string" || updated.updatedAt === "")) {
+    throw new Error(`${surface} updateItemComment did not set updatedAt`);
+  }
+  record(surface, "updateItemComment", { commentId });
+  if (!adapter.observesCommentUpdatedAt) record(surface, "updateItemComment.updatedAt", { commentId }, SKIP_UNSUPPORTED);
+
+  const reactionMap = (response) => {
+    const reactions = response?.reactions;
+    if (!reactions || typeof reactions !== "object" || Array.isArray(reactions)) {
+      throw new Error(`${surface} replaceCommentReactions must return a reactions map`);
+    }
+    return reactions;
+  };
+  const added = reactionMap(await attemptProbeMutation(
+    "replaceCommentReactionsSet", commentId, () => adapter.replaceReactions([{ value: "1f44d" }]),
+  ));
+  if (Object.keys(added).join() !== "1f44d" || !Array.isArray(added["1f44d"]) || added["1f44d"].length !== 1) {
+    throw new Error(`${surface} replaceCommentReactions did not return exactly one reaction`);
+  }
+  const cleared = reactionMap(await attemptProbeMutation(
+    "replaceCommentReactionsClear", commentId, () => adapter.replaceReactions([]),
+  ));
+  if (Object.keys(cleared).length !== 0) throw new Error(`${surface} replaceCommentReactions did not clear the reactions`);
+  record(surface, "replaceCommentReactions", { commentId, reactions: 1, cleared: true });
+
+  await attemptProbeMutation("comments", commentId, () => adapter.deleteComment());
+  if (await findComment()) throw new Error(`${surface} deleted comment is still in the thread`);
+  forgetArtifact("comments", commentId);
+  record(surface, "deleteItemComment", { commentId });
+  if (!adapter.observesEmptyDeleteBody) record(surface, "deleteItemComment.emptyBody", { commentId }, SKIP_UNSUPPORTED);
 }
 
 async function deleteItemGroupWithVerification(itemGroupId, remove) {
@@ -258,6 +393,7 @@ async function directAPISweep() {
   trackCreatedComment(newId, cId, "api", "createItemComment", content);
   record("api", "createItemComment", { commentId: cId });
   await directAPIItemFileSweep(newId);
+  await directAPIItemWriteSweep(newId, cId);
 
   await directAPIItemGroupSweep(newId);
 
@@ -316,6 +452,27 @@ async function directAPIItemGroupSweep(itemId) {
   }
 }
 
+async function directAPIItemWriteSweep(itemId, commentId) {
+  const boardPath = `/v1/public/spaces/${spaceId}/boards/${boardId}`;
+  const itemPath = `${boardPath}/items/${itemId}`;
+  const commentPath = `${itemPath}/comments/${commentId}`;
+  await probeItemWrites("api", itemId, commentId, {
+    observesCommentUpdatedAt: true,
+    observesEmptyDeleteBody: true,
+    readBoardFields: async () => (await api("GET", boardPath))?.fields,
+    readItem: () => api("GET", itemPath),
+    updateField: (key, body) => api("PATCH", `${itemPath}/fields/${encodeURIComponent(key)}`, body),
+    updateFields: (body) => api("PATCH", `${itemPath}/fields`, body),
+    rejectFields: (body) => expectRejection(() => api("PATCH", `${itemPath}/fields`, body), error => error?.status === 400),
+    updateComment: (text) => api("PUT", commentPath, { text }),
+    readComments: () => api("GET", `${itemPath}/comments`),
+    replaceReactions: (reactions) => api("PUT", `${commentPath}/reactions`, { reactions }),
+    deleteComment: async () => {
+      assertVoidResult(await api("DELETE", commentPath, undefined, { responseType: "void" }), "api comment delete");
+    },
+  });
+}
+
 async function directAPIItemFileSweep(itemId) {
   const path = `/v1/public/spaces/${spaceId}/boards/${boardId}/items/${itemId}/files`;
   const fixture = createTextFixture(runMarker, "api");
@@ -349,7 +506,7 @@ async function sdkSweep() {
   if (!built) {
     throw new Error("SDK build missing. Run `npm --prefix sdk run build` before live sweep.");
   }
-  const { PlakyClient, SpaceId, BoardId, ItemId } = await import(`${root}sdk/esm/index.js`);
+  const { PlakyClient, PlakyApiError, SpaceId, BoardId, ItemId, bulkUpdateItems } = await import(`${root}sdk/esm/index.js`);
   const client = new PlakyClient({ apiKey, serverURL: baseURL, fetch: probeFetch });
 
   const spaces = await client.spaces.list({ page: 1, pageSize: 10 });
@@ -385,6 +542,7 @@ async function sdkSweep() {
   trackCreatedComment(newId, cId, "sdk", "comments.create", content);
   record("sdk", "client.comments.create", { commentId: cId });
   await sdkItemFileSweep(client, { SpaceId, BoardId, ItemId }, newId);
+  await sdkItemWriteSweep(client, { SpaceId, BoardId, ItemId, PlakyApiError, bulkUpdateItems }, newId, cId);
 
   await sdkItemGroupSweep(client, { SpaceId, BoardId }, newId);
 
@@ -444,6 +602,47 @@ async function sdkItemGroupSweep(client, ids, itemId) {
   }
 }
 
+async function sdkItemWriteSweep(client, sdk, itemId, commentId) {
+  const scope = { spaceId: sdk.SpaceId(spaceId), boardId: sdk.BoardId(boardId) };
+  const item = { ...scope, itemId: sdk.ItemId(itemId) };
+  const comment = { ...item, itemCommentId: commentId };
+  const bulkUpdate = async (body, dryRun, status, expectedWrites) => {
+    const { result: receipts, writes } = await countWrites(() => sdk.bulkUpdateItems(client, {
+      space: spaceId, board: boardId, updates: [{ itemId, body }], dryRun,
+    }));
+    const [receipt] = receipts;
+    if (receipts.length !== 1 || receipt.status !== status || receipt.attempted !== !dryRun || receipt.mayHaveCommitted
+      || receipt.targetIds?.itemId !== String(itemId) || writes !== expectedWrites) {
+      throw new Error(`sdk bulkUpdateItems did not return one ${status} receipt with ${expectedWrites} writes`);
+    }
+    return { receipts: receipts.length, writes };
+  };
+  await probeItemWrites("sdk", itemId, commentId, {
+    observesCommentUpdatedAt: true,
+    observesEmptyDeleteBody: false,
+    readBoardFields: async () => (await client.boards.get(scope)).fields,
+    readItem: () => client.items.get(item),
+    updateField: (key, body) => client.items.updateField({ ...item, itemFieldKey: key, body }),
+    updateFields: (body) => client.items.updateFields({ ...item, body }),
+    rejectFields: (body) => expectRejection(
+      () => client.items.updateFields({ ...item, body }),
+      error => error instanceof sdk.PlakyApiError && error.status === 400,
+    ),
+    updateComment: (text) => client.comments.update({ ...comment, body: { text } }),
+    readComments: async () => (await client.comments.list(item)).data,
+    replaceReactions: (reactions) => client.reactions.replace({ ...comment, body: { reactions } }),
+    deleteComment: async () => {
+      assertVoidResult(await client.comments.delete(comment), "sdk comment delete");
+    },
+    curated: {
+      dryRunName: "bulkUpdateItems dryRun",
+      executeName: "bulkUpdateItems",
+      preview: (body) => bulkUpdate(body, true, "planned", 0),
+      execute: (body) => bulkUpdate(body, false, "completed", 1),
+    },
+  });
+}
+
 async function sdkItemFileSweep(client, ids, itemId) {
   const scope = { spaceId: ids.SpaceId(spaceId), boardId: ids.BoardId(boardId), itemId: ids.ItemId(itemId) };
   const fixture = createTextFixture(runMarker, "sdk");
@@ -487,14 +686,19 @@ async function cliSweep() {
   record("cli", "raw list-boards", await runCLI(bin, ["raw", "list-boards", "--space-id", spaceId, "--page-size", "5"], env, { jsonHead: true }));
   record("cli", "fields-list", await runCLI(bin, ["fields-list", "--space-id", spaceId, "--board-id", boardId], env, { jsonHead: true }));
   record("cli", "items-create-simple --dry-run", await runCLI(bin, ["items-create-simple", "--space-id", spaceId, "--board-id", boardId, "--title", smokeTitle("cli-dry"), "--dry-run"], env));
-  record("cli", "items-bulk-update --dry-run", await runCLIWithFile(bin, ["items-bulk-update", "--file", "{file}", "--dry-run"], env, JSON.stringify([{ spaceId, boardId, itemId: "0", body: { Status: "Done" } }])));
   const title = smokeTitle("cli-item");
   const itemId = idOf(await runCLIParsed(bin, ["items-create-simple", "--space-id", spaceId, "--board-id", boardId, "--title", title], env));
   if (itemId === undefined) throw new Error("cli item create response is missing an ID");
   trackArtifact(ledger, "items", { id: String(itemId), title, surface: "cli", operation: "createItem" });
   await cliItemFileSweep(bin, env, itemId);
+  const content = smokeText("cli-comment");
+  const commentId = idOf(await runCLIParsed(bin, ["comments-add", "--space-id", spaceId, "--board-id", boardId, "--item-id", String(itemId), "--text", content], env));
+  if (commentId === undefined) throw new Error("cli comment create response is missing an ID");
+  trackCreatedComment(itemId, commentId, "cli", "comments-add", content);
+  record("cli", "comments-add", { commentId });
   record("cli", "comments-thread", await runCLI(bin, ["comments-thread", "--space-id", spaceId, "--board-id", boardId, "--item-id", itemId], env, { jsonHead: true }));
-  record("cli", "reactions-replace --dry-run", await runCLI(bin, ["reactions-replace", "--space-id", spaceId, "--board-id", boardId, "--item-id", itemId, "--comment-id", "0", "--body", "{\"reactions\":[{\"value\":\"1f44d\"}]}", "--dry-run"], env));
+  record("cli", "reactions-replace --dry-run", await runCLI(bin, ["reactions-replace", "--space-id", spaceId, "--board-id", boardId, "--item-id", itemId, "--comment-id", String(commentId), "--body", "{\"reactions\":[{\"value\":\"1f44d\"}]}", "--dry-run"], env));
+  await cliItemWriteSweep(bin, env, itemId, commentId);
   await cliItemGroupSweep(bin, env, itemId);
 }
 
@@ -548,6 +752,64 @@ async function cliItemGroupSweep(bin, env, itemId) {
     forgetArtifact("groups", archiveId);
   } catch (error) {
     throw archivedGroupDeletionError(archiveId, error);
+  }
+}
+
+async function cliItemWriteSweep(bin, env, itemId, commentId) {
+  const base = ["--space-id", spaceId, "--board-id", boardId];
+  const item = [...base, "--item-id", String(itemId)];
+  const comment = [...item, "--item-comment-id", String(commentId)];
+  const dir = mkdtempSync(join(tmpdir(), "plaky-sweep-"));
+  const file = join(dir, "input.json");
+  const bulkUpdate = async (flags, status, attempted) => {
+    const rows = await runCLIParsed(bin, ["items-bulk-update", "--file", file, ...flags], env);
+    const [row] = Array.isArray(rows) ? rows : [];
+    if (rows.length !== 1 || row.status !== status || row.attempted !== attempted || row.mayHaveCommitted !== false
+      || String(row.itemId) !== String(itemId)) {
+      throw new Error(`cli items-bulk-update did not return one ${status} row`);
+    }
+    return { receipts: rows.length };
+  };
+  try {
+    await probeItemWrites("cli", itemId, commentId, {
+      observesCommentUpdatedAt: true,
+      observesEmptyDeleteBody: false,
+      readBoardFields: async () => (await runCLIParsed(bin, ["raw", "get-board", ...base], env))?.fields,
+      readItem: () => runCLIParsed(bin, ["raw", "get-item", ...item], env),
+      updateField: (key, body) => runCLIParsed(bin, ["raw", "update-item-field", ...item, "--item-field-key", key, "--body", JSON.stringify(body)], env),
+      updateFields: (body) => runCLIParsed(bin, ["raw", "update-item-fields", ...item, "--body", JSON.stringify(body)], env),
+      rejectFields: async (body) => {
+        const result = await dispatchCLI(bin, ["raw", "update-item-fields", ...item, "--body", JSON.stringify(body), "--json"], env);
+        let failure;
+        try { failure = parseLiveJSON(result.stderr ?? "")?.error; } catch { failure = undefined; }
+        if (result.status === 0 || failure?.category !== "api" || failure.status !== 400) {
+          throw new Error("cli did not report the rejected field update as a machine-readable HTTP 400");
+        }
+      },
+      updateComment: (text) => runCLIParsed(bin, ["raw", "update-item-comment", ...comment, "--body", JSON.stringify({ text })], env),
+      readComments: () => runCLIParsed(bin, ["comments-thread", ...item], env),
+      replaceReactions: async (reactions) => {
+        const body = JSON.stringify({ reactions });
+        if (reactions.length === 0) return runCLIParsed(bin, ["raw", "replace-comment-reactions", ...comment, "--body", body], env);
+        const replaced = await runCLIParsed(bin, ["reactions-replace", ...item, "--comment-id", String(commentId), "--body", body], env);
+        record("cli", "reactions-replace", { commentId });
+        return replaced;
+      },
+      deleteComment: async () => {
+        assertOkReceipt(await runCLIParsed(bin, ["raw", "delete-item-comment", ...comment, "--confirm", "--json"], env), "cli comment delete");
+      },
+      curated: {
+        dryRunName: "items-bulk-update --dry-run",
+        executeName: "items-bulk-update",
+        preview: (body) => {
+          writeFileSync(file, JSON.stringify([{ spaceId, boardId, itemId: String(itemId), body }]));
+          return bulkUpdate(["--dry-run"], "dry-run", false);
+        },
+        execute: () => bulkUpdate([], "completed", true),
+      },
+    });
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
   }
 }
 
@@ -686,6 +948,7 @@ async function probeMcp(client) {
   record("mcp", "tool plaky_list_item_comments", { count: comments?.data?.length ?? 0 });
 
   await mcpItemFileSweep(client, itemId);
+  await mcpItemWriteSweep(client, itemId, itemTitle, commentId);
 
   await mcpItemGroupSweep(client, itemId);
 }
@@ -750,6 +1013,88 @@ async function mcpItemGroupSweep(client, itemId) {
   } catch (error) {
     throw archivedGroupDeletionError(archiveId, error);
   }
+}
+
+async function mcpItemWriteSweep(client, itemId, itemTitle, commentId) {
+  const boardPath = `/v1/public/spaces/${spaceId}/boards/${boardId}`;
+  const item = { spaceId, boardId, itemId };
+  const comment = { ...item, itemCommentId: commentId };
+  const workflowId = "items.updateFields";
+  const assertPlan = (plan) => {
+    const updates = plan?.input?.updates;
+    if (plan?.dryRun !== true || plan.writeCount !== 1 || !Array.isArray(updates) || updates.length !== 1
+      || String(updates[0]?.itemId) !== String(itemId)) {
+      throw new Error("mcp items.updateFields did not return a one-write plan for the exact item");
+    }
+    return plan.input;
+  };
+  let plannedInput;
+  let findsItemFields;
+  await probeItemWrites("mcp", itemId, commentId, {
+    observesCommentUpdatedAt: false,
+    observesEmptyDeleteBody: false,
+    readBoardFields: async () => {
+      record("mcp", "tool plaky_get_board fields", {}, SKIP_UNSUPPORTED);
+      return (await api("GET", boardPath))?.fields;
+    },
+    readItem: async () => {
+      if (findsItemFields !== false) {
+        const found = await invokeMcpTool(client, "plaky_find", {
+          type: "item", spaceId, boardId, query: itemTitle, limit: 1000, includeRaw: true,
+        });
+        const raw = Array.isArray(found?.raw?.data) ? found.raw.data.find(entry => String(entry?.id) === String(itemId)) : undefined;
+        const available = Array.isArray(raw?.fields);
+        if (findsItemFields === undefined) record("mcp", "tool plaky_find item fields", {}, available ? undefined : SKIP_UNSUPPORTED);
+        findsItemFields = available;
+        if (available) return raw;
+      }
+      return api("GET", `${boardPath}/items/${itemId}`);
+    },
+    updateField: (key, body) => invokeMcpTool(client, "plaky_update_item_field", { ...item, itemFieldKey: key, body }),
+    updateFields: (body) => invokeMcpTool(client, "plaky_update_item_fields", { ...item, body }),
+    rejectFields: async (body) => {
+      assertDispatchAllowed();
+      const result = await client.callTool({ name: "plaky_update_item_fields", arguments: { ...item, body } });
+      const failure = result.structuredContent?.error;
+      const receipts = Array.isArray(failure?.receipts) ? failure.receipts : [];
+      if (result.isError !== true || failure?.status !== 400 || failure.retryable !== false || failure.attempted !== true
+        || failure.mayHaveCommitted !== false || receipts.length !== 1 || receipts[0].status !== "failed"
+        || receipts[0].attempted !== true || receipts[0].mayHaveCommitted !== false) {
+        throw new Error("mcp did not report the rejected field update as a failed, attempted, non-retryable receipt");
+      }
+    },
+    updateComment: (text) => invokeMcpTool(client, "plaky_update_item_comment", { ...comment, body: { text } }),
+    readComments: async () => (await invokeMcpTool(client, "plaky_list_item_comments", item))?.data,
+    replaceReactions: (reactions) => invokeMcpTool(client, "plaky_replace_comment_reactions", { ...comment, body: { reactions } }),
+    deleteComment: async () => {
+      assertOkReceipt(await invokeMcpTool(client, "plaky_delete_item_comment", comment), "mcp comment delete");
+    },
+    curated: {
+      dryRunName: "tool plaky_execute_mutation_workflow items.updateFields dryRun",
+      executeName: "tool plaky_execute_mutation_workflow items.updateFields",
+      preview: async (body) => {
+        const { writes } = await countWrites(async () => {
+          plannedInput = assertPlan(await invokeMcpTool(client, "plaky_plan_mutation", {
+            workflowId, input: { spaceId, boardId, updates: [{ itemId, body }] },
+          }));
+          assertPlan(await invokeMcpTool(client, "plaky_execute_mutation_workflow", { workflowId, input: plannedInput }));
+        });
+        if (writes !== 0) throw new Error("mcp items.updateFields dry run dispatched a write");
+        return { writes, writeCount: 1 };
+      },
+      execute: async () => {
+        const { result, writes } = await countWrites(() => invokeMcpTool(client, "plaky_execute_mutation_workflow", {
+          workflowId, input: plannedInput, dryRun: false,
+        }));
+        const receipts = Array.isArray(result?.receipts) ? result.receipts : [];
+        if (result?.status !== "completed" || receipts.length !== 1 || receipts[0].status !== "completed"
+          || receipts[0].targetIds?.itemId !== String(itemId) || writes !== 1) {
+          throw new Error("mcp items.updateFields did not return one completed receipt for the exact item");
+        }
+        return { receipts: receipts.length, writes };
+      },
+    },
+  });
 }
 
 async function mcpItemFileSweep(client, itemId) {
@@ -937,18 +1282,6 @@ async function runCLIParsed(bin, args, env, options = {}) {
     return parseLiveJSON(r.stdout ?? "");
   } catch (error) {
     throw new Error(`CLI ${args.join(" ")} did not return JSON`, { cause: error });
-  }
-}
-
-async function runCLIWithFile(bin, args, env, fileContents) {
-  const dir = mkdtempSync(join(tmpdir(), "plaky-sweep-"));
-  const file = join(dir, "input.json");
-  writeFileSync(file, fileContents);
-  try {
-    const expanded = args.map((a) => a.replace("{file}", file));
-    return await runCLI(bin, expanded, env);
-  } finally {
-    rmSync(dir, { recursive: true, force: true });
   }
 }
 
