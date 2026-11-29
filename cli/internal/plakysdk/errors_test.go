@@ -84,6 +84,14 @@ func TestRedactorConfiguredKeyCorpus(t *testing.T) {
 			if again := redactor.Redact(got); again != got {
 				t.Fatalf("redacting twice changed the text to %q", again)
 			}
+			// The SDK remembers every key it was given, so its loader runs
+			// all cases with all keys. No other case's key may occur in what
+			// this case expects.
+			for _, other := range corpus.Cases {
+				if changed := NewRedactor(strings.Join(other.KeyParts, "")).Redact(want); changed != want {
+					t.Fatalf("the key of case %q also occurs in this case: %q", other.Name, changed)
+				}
+			}
 			// The Go CLI bounds what it prints. The bound comes after
 			// redaction, so a key that straddles it is never cut into a
 			// readable head.

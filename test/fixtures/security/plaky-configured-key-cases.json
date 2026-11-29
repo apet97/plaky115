@@ -4,7 +4,8 @@
     "Each case configures one key and redacts one text. A toolkit passes a case when redacting the text gives the expected text.",
     "keyParts, inputParts and expectedParts are joined without a separator at run time, so the file never stores a complete token-shaped value.",
     "inputPadding, when present, puts that many 'a' characters before the joined input and before the joined expected text.",
-    "note says what the case decides. Every expected text follows the rule below and nothing a single toolkit adds to it."
+    "note says what the case decides. Every expected text follows the rule below and nothing a single toolkit adds to it.",
+    "No expected text depends on the key of another case, so a toolkit that remembers keys for the whole process can run every case in one process, in any order."
   ],
   "rule": [
     "Trim the configured key as ECMAScript String.prototype.trim does.",
@@ -73,9 +74,9 @@
     },
     {
       "name": "next-line-character-is-not-whitespace",
-      "keyParts": ["\u0085opaque-key-0001"],
-      "inputParts": ["a \u0085opaque-key-0001 b opaque-key-0001"],
-      "expectedParts": ["a ", "[REDACTED_PLAKY_API_KEY]", " b opaque-key-0001"],
+      "keyParts": ["\u0085next-line-key-01"],
+      "inputParts": ["a \u0085next-line-key-01 b next-line-key-01"],
+      "expectedParts": ["a ", "[REDACTED_PLAKY_API_KEY]", " b next-line-key-01"],
       "note": "U+0085 is not ECMAScript whitespace, so it stays part of the key. Go's unicode.IsSpace would trim it."
     },
     {
