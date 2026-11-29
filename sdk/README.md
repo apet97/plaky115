@@ -137,11 +137,11 @@ levels depending on the runtime's stack, is rejected with a `RangeError`, also
 before any request.
 
 Binary data has no JSON form. A typed array, a `DataView` or a `Buffer` passed
-as a body, and any of those or an `ArrayBuffer` inside a JSON body at any
-depth, is rejected with a `TypeError` before any request. Send a file with
-`client.itemFiles.upload`. An `ArrayBuffer` passed as the whole body of
-`client.request` is a raw body, as a string or a `Blob` is: its bytes are sent
-as they are and no JSON content type is added.
+as a body, and any of those or an `ArrayBuffer`, a `Blob` or a `File` inside a
+JSON body at any depth, is rejected with a `TypeError` before any request. Send
+a file with `client.itemFiles.upload`. An `ArrayBuffer` or a `Blob` passed as
+the whole body of `client.request` is a raw body, as a string is: its bytes are
+sent as they are and no JSON content type is added.
 
 A write body is serialized once. Every check reads that frozen JSON copy and
 the copy is what is sent, so a getter or a `toJSON` method cannot show a check
@@ -156,7 +156,9 @@ raw string body. An upload file name is refused with `UploadValidationError`.
 Use `text.toWellFormed()` first if replacing the surrogate is what you want.
 An upload `contentType` with a character outside printable ASCII is refused
 with `UploadValidationError` (`invalid-media-type`), because the multipart part
-would otherwise be sent as `application/octet-stream`.
+would otherwise be sent as `application/octet-stream`. Spaces around the `;` of
+a parameter are optional, and one spelling is sent: `text/plain ; charset=utf-8`
+goes out as `text/plain;charset=utf-8`.
 
 Item Groups are paged and expose typed helpers for all six public operations:
 
