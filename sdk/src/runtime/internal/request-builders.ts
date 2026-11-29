@@ -84,6 +84,8 @@ export function serializeBody(body: unknown, headers: Headers, operationId?: str
     return body;
   }
 
+  // A view is not one of the body types above, so it would be encoded as JSON.
+  if (ArrayBuffer.isView(body)) throw binaryBody();
   if (!headers.has("Content-Type")) {
     headers.set("Content-Type", "application/json");
   }
@@ -125,6 +127,9 @@ export function serializeBody(body: unknown, headers: Headers, operationId?: str
 // Unicode. JSON.stringify escapes the surrogate and other encoders replace it
 // with U+FFFD, so what is stored would depend on the surface that sent it.
 //
+// Binary data has no JSON form: a typed array becomes an object of indexes, a
+// Buffer `{ type, data }` and an ArrayBuffer `{}`.
+//
 // The replacer returns every value unchanged, so all other output is what
 // JSON.stringify alone produces.
 export function stringifyJsonBody(value: unknown): string {
@@ -147,6 +152,7 @@ function refuseUnfaithfulValue(this: unknown, key: string, value: unknown): unkn
   if (found !== undefined) {
     throw new TypeError(`Request body contains ${found}, which JSON sends as null; pass null to clear a value`);
   }
+  if (isBinary(value) || (isSerializedBuffer(value) && ArrayBuffer.isView((this as Record<string, unknown>)[key]))) throw binaryBody();
   if (!omitted && !key.isWellFormed()) throw unpairedSurrogate(BODY_PROPERTY_NAME);
   if ((typeof value === "string" || value instanceof String) && !String(value).isWellFormed()) {
     throw unpairedSurrogate("body contains a string with");
@@ -155,6 +161,23 @@ function refuseUnfaithfulValue(this: unknown, key: string, value: unknown): unkn
 }
 
 const BODY_PROPERTY_NAME = "body contains a property name with";
+
+function binaryBody(): TypeError {
+  return new TypeError("Request body contains binary data (an ArrayBuffer, a typed array or a Buffer), which JSON cannot carry");
+}
+
+function isBinary(value: unknown): boolean {
+  return ArrayBuffer.isView(value) || value instanceof ArrayBuffer ||
+    (typeof SharedArrayBuffer !== "undefined" && value instanceof SharedArrayBuffer);
+}
+
+// What Buffer.prototype.toJSON returns. The replacer sees this in place of the
+// Buffer, so the holder is read again only for a value of this shape.
+function isSerializedBuffer(value: unknown): boolean {
+  if (value === null || typeof value !== "object") return false;
+  const { type, data } = value as { type?: unknown; data?: unknown };
+  return type === "Buffer" && Array.isArray(data);
+}
 
 const bodyIdFields = new Map<string, readonly string[]>([
   ["createItem", ["groupId", "parentId", "subscribedTeamIds", "subscribedUserIds"]],

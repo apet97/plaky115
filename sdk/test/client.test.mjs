@@ -902,3 +902,51 @@ test("a guard judges the one serialization that is sent, whatever a getter or to
   assert.equal(seen.fetch.length, writes);
   assert.equal(seen.dispatch, writes);
 });
+
+const binaryRefused = error => error instanceof TypeError &&
+  error.message === "Request body contains binary data (an ArrayBuffer, a typed array or a Buffer), which JSON cannot carry";
+
+test("binary data is refused as a JSON body, at the root and nested, before any request", async () => {
+  const { client, seen, options } = countingClient();
+  const binaries = [
+    new Uint8Array([1, 2, 3]), Buffer.from([1, 2, 3]), new Uint8Array(4).buffer, new Float64Array(2), new DataView(new ArrayBuffer(2)),
+    Buffer.alloc(0), new Uint8Array(0), new SharedArrayBuffer(2),
+  ];
+  const echo = { method: "POST", path: "/v1/public/echo" };
+  for (const [index, binary] of binaries.entries()) {
+    const nested = [
+      () => client.request({ ...echo, body: { file: binary } }, options),
+      () => client.request({ ...echo, body: [[binary]] }, options),
+      () => client.request({ ...echo, operationId: "createItem", body: { title: "t", fields: { Attachment: binary } } }, options),
+      () => client.items.updateField({ ...scope, itemFieldKey: "f", body: { value: binary } }, options),
+      () => client.items.updateFields({ ...scope, body: { Attachment: { bytes: binary } } }, options),
+      () => client.items.updateFields({ ...scope, dryRun: true, body: { Attachment: binary } }, options),
+      () => client.items.create({ ...scope, body: { title: "t", fields: { Attachment: binary } } }, options),
+      () => client.comments.create({ ...scope, body: { text: "t", extra: binary } }, options),
+    ];
+    for (const [call, run] of nested.entries()) await assert.rejects(run(), binaryRefused, `binary ${index} nested call ${call}`);
+    // An ArrayBuffer at the root is a fetch body of its own and is sent as bytes, as before; a view or a Buffer was encoded as JSON.
+    if (ArrayBuffer.isView(binary)) {
+      await assert.rejects(client.request({ ...echo, body: binary }, options), binaryRefused, `binary ${index} at the root`);
+      await assert.rejects(client.request({ ...echo, operationId: "createItem", body: binary }, options), binaryRefused, `binary ${index} at an ID-field root`);
+    }
+  }
+  assert.deepEqual(seen, { fetch: [], interceptor: 0, dispatch: 0 });
+  const writes = [];
+  const resolving = new PlakyClient({ apiKey: "fixture", serverURL: "https://example.test", fetch: async (url, init) => {
+    const { pathname } = new URL(url);
+    if (init.method !== "GET") writes.push(pathname);
+    return Response.json({ id: Number(pathname.split("/").findLast((part) => /^\d+$/.test(part))) });
+  } });
+  const bulk = await bulkUpdateItems(resolving, { space: 1, board: 2, updates: [{ itemId: 3, body: { Attachment: Buffer.from("x") } }] });
+  assert.deepEqual([bulk[0].status, bulk[0].attempted, binaryRefused(new TypeError(bulk[0].error.message))], ["failed", false, true]);
+  assert.deepEqual(writes, []);
+
+  // A value that only looks like a serialized Buffer is ordinary JSON, and an upload still carries its bytes.
+  await client.items.updateFields({ ...scope, body: { Shape: { type: "Buffer", data: [1, 2, 3] } } }, options);
+  assert.deepEqual(seen.fetch.at(-1), ["PATCH", '{"Shape":{"type":"Buffer","data":[1,2,3]}}']);
+  await client.request({ ...echo, body: new Uint8Array([7, 8]).buffer, expectedStatuses: [201] }, options);
+  assert.deepEqual([...new Uint8Array(seen.fetch.at(-1)[1])], [7, 8]);
+  await client.itemFiles.upload({ ...scope, file: new Blob([new Uint8Array([1, 2, 3])]), fileName: "bytes.bin" }, options);
+  assert.deepEqual([...new Uint8Array(await seen.fetch.at(-1)[1].get("file").arrayBuffer())], [1, 2, 3]);
+});
