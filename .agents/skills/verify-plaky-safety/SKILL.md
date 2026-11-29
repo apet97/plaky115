@@ -40,7 +40,7 @@ From the repository root, use Node 22.12 or later, the installed SDK and MCP dep
 
 ## Coverage record
 
-**Sync commit for both models and all twelve invariants** `9314cfced9638e030583609ea43c7e7a4f79a4c4`. The models and configurations are paired under `verification/tla/`.
+**Sync commit for both models and all twelve invariants** `02716f594c08a8399e7afc41ad3a9bb90b4d5be8`. The models and configurations are paired under `verification/tla/`.
 
 | Model | Product source | Boundary |
 | --- | --- | --- |
@@ -67,7 +67,7 @@ TLC uses one worker, iterative deepening with a ceiling of 100, fixed fingerprin
 
 ## Changes at the sync commit
 
-At `9314cfc`, the only touched covered file is `sdk/src/runtime/http.ts`, where `sensitiveOutput` GET decode failures omit `cause` and `requestId` without altering any modeled transition, guard, or error class. Both models remain in sync with the `1478d4d` transition boundaries (pre-dispatch interceptor method rejection in both directions, bulk PATCH-to-GET preflight failure, raw MCP rounded-ID and oversized-400 classifications, and PowerShell 7.2 version guards) with unchanged bounds.
+At `02716f5`, both models and all twelve invariants are synced to the linear release-candidate commit covering all 35 operations, pre-dispatch interceptor method rejection in both directions, `sensitiveOutput` GET decode-error redaction, bulk PATCH-to-GET preflight failure, raw MCP rounded-ID and oversized-400 classifications, and PowerShell 7.2 version guards, with unchanged bounds.
 
 ## Earlier findings
 
