@@ -310,6 +310,19 @@ test("raw tools apply the upload file-name rule to a file-name body property in 
   }
 });
 
+test("the MCP generator refuses a request descriptor key that is not classified for it", () => {
+  const widget = (request = {}) => operation({
+    operationId: "renameWidget", method: "PUT", path: "/v1/widgets/name",
+    request: { kind: "json", required: true, mediaType: "application/json", rootKind: "object", requiredProperties: [], allowEmptyObject: true, ...request },
+    success: { status: 200, kind: "void" }, scopes: ["write"], readOnly: false, mutation: true, bodyRequired: true,
+  });
+  assert.doesNotThrow(() => buildRawToolModule(widget()));
+  assert.throws(() => buildRawToolModule(widget({ futureRule: ["name"] })),
+    /renameWidget: the mcp generator does not classify request\.futureRule; add it to requestDescriptorKeys in scripts\/lib\/codegen-common\.mjs/);
+  assert.throws(() => buildRawToolModule(widget({ rootKind: "array" })), /renameWidget: request\.rootKind states what neither generator produces/);
+  for (const entry of metadataOperations) assert.doesNotThrow(() => buildRawToolModule(entry), entry.operationId);
+});
+
 test("the SDK body serializer names exactly the body ID properties that the metadata declares", () => {
   // The SDK writes each named property as exact JSON integers and takes a name ending in "Ids" as an array.
   const sdk = readFileSync(join(root, "sdk/src/runtime/internal/request-builders.ts"), "utf8");

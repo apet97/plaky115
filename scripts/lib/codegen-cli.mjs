@@ -1,12 +1,19 @@
 import { spawnSync } from "node:child_process";
-import { describeOperation } from "./codegen-common.mjs";
+import { assertRequestDescriptorKeys, describeOperation } from "./codegen-common.mjs";
 
 // The header is sent as given. Plaky created two comments from two requests
 // with one key on 2026-11-29, so the help must not promise deduplication.
 const idempotencyKeyHelp = "Forwarded as the Idempotency-Key header. Plaky was observed not to deduplicate on it (2026-11-29). The CLI never retries a write.";
 
+// Every CLI output is generated from an operation that passed through here, so
+// a request descriptor key this generator does not classify stops all of them.
+function describeForCli(op) {
+  assertRequestDescriptorKeys(op, "cli");
+  return describeOperation(op);
+}
+
 export function buildCobraCommand(op) {
-  const descriptor = describeOperation(op);
+  const descriptor = describeForCli(op);
   const { pathParameters, queryParameters } = descriptor;
   // The raw MCP tool description is the same text; neither surface may ship
   // an operation without it.
@@ -100,7 +107,7 @@ export function buildGoOperations(ops) {
   lines.push(`// AUTO-GENERATED. Source: openapi/plaky115-operation-metadata.json`);
   lines.push(`package plakysdk`);
   lines.push(``);
-  const descriptors = ops.map(describeOperation);
+  const descriptors = ops.map((op) => describeForCli(op));
   const queries = descriptors.flatMap(({ queryParameters }) => queryParameters);
   const hasPath = descriptors.some(({ pathParameters }) => pathParameters.length > 0);
   lines.push(`import (`);
@@ -113,7 +120,7 @@ export function buildGoOperations(ops) {
   lines.push(`)`);
   lines.push(``);
   for (const op of ops) {
-    const descriptor = describeOperation(op);
+    const descriptor = describeForCli(op);
     const { pathParameters, queryParameters } = descriptor;
     const hasQuery = queryParameters.length > 0;
     const fn = cap(op.operationId);
@@ -192,7 +199,7 @@ export function buildGoRunners(ops) {
   lines.push(``);
   lines.push(`import (`);
   lines.push(`\t"context"`);
-  const runnerQueries = ops.flatMap(op => describeOperation(op).queryParameters);
+  const runnerQueries = ops.flatMap(op => describeForCli(op).queryParameters);
   if (runnerQueries.some(needsQueryValidation)) lines.push(`\t"fmt"`);
   if (runnerQueries.some(splitsItemEnum)) lines.push(`\t"strings"`);
   lines.push(``);
@@ -205,7 +212,7 @@ export function buildGoRunners(ops) {
 }
 
 function goRunnerLines(op) {
-  const descriptor = describeOperation(op);
+  const descriptor = describeForCli(op);
   const fn = cap(op.operationId);
   const lines = [];
   lines.push(`func Run${fn}(ctx context.Context, cmd *cobra.Command, getClient func(*cobra.Command) (*plakysdk.Client, error)) error {`);

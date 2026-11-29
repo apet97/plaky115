@@ -6,6 +6,70 @@ export function pathParams(path) {
   return [...path.matchAll(/\{([^}]+)\}/g)].map((m) => m[1]);
 }
 
+// Every key an operation's `request` object may carry in the operation
+// metadata, and what each generator does with it:
+//
+//   "enforces"  the generated code applies it, or generation fails on a value
+//               the generator cannot apply;
+//   "ignores"   nothing is generated from it, for the reason in `why`. An
+//               optional `holds` states what the generated code assumes
+//               instead, and generation fails when the metadata says otherwise.
+//
+// A generator stops on a key that is not classified for it, so a descriptor
+// added for one surface cannot reach the other unenforced: classify it for
+// both here, in the change that teaches the second generator about it.
+const mediaTypeByKind = { json: "application/json", multipart: "multipart/form-data" };
+export const requestDescriptorKeys = Object.freeze({
+  kind: { cli: "enforces", mcp: "enforces" },
+  required: { cli: "enforces", mcp: "enforces" },
+  requiredProperties: { cli: "enforces", mcp: "enforces" },
+  requiredScalarSchemas: { cli: "enforces", mcp: "enforces" },
+  targetIdProperties: { cli: "enforces", mcp: "enforces" },
+  idArrayProperties: { cli: "enforces", mcp: "enforces" },
+  fileNameProperties: { cli: "enforces", mcp: "enforces" },
+  // describeOperation accepts one required binary part named file, which is what both generate.
+  parts: { cli: "enforces", mcp: "enforces" },
+  mediaType: {
+    cli: "ignores", mcp: "ignores",
+    why: "each client sets the content type from kind",
+    holds: (request) => request.mediaType === mediaTypeByKind[request.kind],
+  },
+  rootKind: {
+    cli: "ignores", mcp: "ignores",
+    why: "a JSON request body is generated as an object",
+    holds: (request) => request.rootKind === "object",
+  },
+  allowEmptyObject: {
+    cli: "ignores", mcp: "ignores",
+    why: "an empty object is refused exactly when a property is required",
+    holds: (request) => request.allowEmptyObject === ((request.requiredProperties ?? []).length === 0),
+  },
+  schemaRef: {
+    cli: "ignores", mcp: "ignores",
+    why: "it points into the OpenAPI document; its constraints arrive through the other keys",
+  },
+  filenamePolicy: {
+    cli: "ignores", mcp: "ignores",
+    why: "the byte limit is hand-written in the Go client and in the SDK upload rule, and each is tested against this value",
+  },
+});
+
+// Called by each generator for every operation before it emits anything.
+export function assertRequestDescriptorKeys(operation, generator, keys = requestDescriptorKeys) {
+  if (generator !== "cli" && generator !== "mcp") throw new Error(`unknown generator ${generator}`);
+  const request = operation.request ?? {};
+  for (const key of Object.keys(request)) {
+    const handling = keys[key];
+    if (handling?.[generator] !== "enforces" && handling?.[generator] !== "ignores") {
+      throw new Error(`${operation.operationId}: the ${generator} generator does not classify request.${key}; `
+        + "add it to requestDescriptorKeys in scripts/lib/codegen-common.mjs as enforced or ignored by each generator");
+    }
+    if (handling.holds && !handling.holds(request)) {
+      throw new Error(`${operation.operationId}: request.${key} states what neither generator produces: ${handling.why}`);
+    }
+  }
+}
+
 export function describeOperation(operation) {
   if (!operation?.operationId || !operation?.method || !operation?.path) throw new Error("operation metadata is incomplete");
   const parameters = operation.parameters ?? [];

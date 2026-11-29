@@ -6,6 +6,7 @@ import { spawnSync } from "node:child_process";
 import { test } from "node:test";
 
 import { buildCobraCommand, buildGoOperations, buildGoRunners, buildRawRoot } from "./lib/codegen-cli.mjs";
+import { assertRequestDescriptorKeys, requestDescriptorKeys } from "./lib/codegen-common.mjs";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 
@@ -302,6 +303,53 @@ test("generated raw root rejects an unknown subcommand and prints help when bare
   assertGofmt(generated);
   const handWritten = readFileSync(join(root, "cli/internal/cli/root.go"), "utf8");
   assert.doesNotMatch(handWritten, /rejectUnknownSubcommands|rawRoot\.(?:Args|RunE)/);
+});
+
+test("both generators refuse a request descriptor key that is not classified for them", () => {
+  const widget = (request = {}) => operation({
+    operationId: "renameWidget",
+    method: "PUT",
+    request: { kind: "json", required: true, mediaType: "application/json", rootKind: "object", requiredProperties: [], allowEmptyObject: true, ...request },
+    success: { status: 200, kind: "void" },
+    mutation: true,
+  });
+  const builders = { buildCobraCommand, buildGoOperations: (op) => buildGoOperations([op]), buildGoRunners: (op) => buildGoRunners([op]) };
+  for (const [name, build] of Object.entries(builders)) {
+    assert.doesNotThrow(() => build(widget()), name);
+    assert.throws(() => build(widget({ futureRule: ["name"] })),
+      /renameWidget: the cli generator does not classify request\.futureRule; add it to requestDescriptorKeys in scripts\/lib\/codegen-common\.mjs/, name);
+  }
+
+  // A key one generator enforces is unknown to the other until it is classified there too.
+  const oneSided = { ...requestDescriptorKeys, mcpOnlyRule: { mcp: "enforces" }, cliOnlyRule: { cli: "ignores", why: "fixture" } };
+  assert.doesNotThrow(() => assertRequestDescriptorKeys(widget({ mcpOnlyRule: true }), "mcp", oneSided));
+  assert.throws(() => assertRequestDescriptorKeys(widget({ mcpOnlyRule: true }), "cli", oneSided), /the cli generator does not classify request\.mcpOnlyRule/);
+  assert.doesNotThrow(() => assertRequestDescriptorKeys(widget({ cliOnlyRule: true }), "cli", oneSided));
+  assert.throws(() => assertRequestDescriptorKeys(widget({ cliOnlyRule: true }), "mcp", oneSided), /the mcp generator does not classify request\.cliOnlyRule/);
+  assert.throws(() => assertRequestDescriptorKeys(widget(), "sdk"), /unknown generator sdk/);
+
+  // An ignored key may still state something the generated code would not honour.
+  for (const [request, reason] of [
+    [{ rootKind: "array" }, /renameWidget: request\.rootKind states what neither generator produces: a JSON request body is generated as an object/],
+    [{ mediaType: "application/merge-patch+json" }, /renameWidget: request\.mediaType states what neither generator produces/],
+    [{ allowEmptyObject: false }, /renameWidget: request\.allowEmptyObject states what neither generator produces/],
+    [{ requiredProperties: ["name"] }, /renameWidget: request\.allowEmptyObject states what neither generator produces/],
+  ]) {
+    assert.throws(() => buildGoOperations([widget(request)]), reason, JSON.stringify(request));
+  }
+
+  // The tracked table classifies every key for both generators and says why a key is ignored.
+  for (const [key, handling] of Object.entries(requestDescriptorKeys)) {
+    for (const generator of ["cli", "mcp"]) assert.ok(["enforces", "ignores"].includes(handling[generator]), `${key} for ${generator}`);
+    const ignored = handling.cli === "ignores" || handling.mcp === "ignores";
+    assert.equal(typeof handling.why === "string" && handling.why !== "", ignored, `${key} states why it is ignored`);
+  }
+  const metadata = JSON.parse(readFileSync(join(root, "openapi/plaky115-operation-metadata.json"), "utf8")).operations;
+  const used = new Set(metadata.flatMap((entry) => Object.keys(entry.request)));
+  assert.deepEqual([...used].sort(), Object.keys(requestDescriptorKeys).sort(), "the table lists exactly the keys the metadata uses");
+  for (const entry of metadata) {
+    for (const generator of ["cli", "mcp"]) assert.doesNotThrow(() => assertRequestDescriptorKeys(entry, generator), entry.operationId);
+  }
 });
 
 function assertGofmt(source) {

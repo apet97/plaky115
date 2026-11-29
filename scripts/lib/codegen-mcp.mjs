@@ -1,4 +1,4 @@
-import { describeOperation, slug } from "./codegen-common.mjs";
+import { assertRequestDescriptorKeys, describeOperation, slug } from "./codegen-common.mjs";
 
 // What a compacted result leaves out, named so a model knows when to ask for the payload.
 const RAW_PAYLOAD_DETAIL = {
@@ -8,6 +8,7 @@ const RAW_PAYLOAD_DETAIL = {
 };
 
 export function buildRawToolModule(op) {
+  assertRequestDescriptorKeys(op, "mcp");
   const descriptor = describeOperation(op);
   const { pathParameters, queryParameters } = descriptor;
   const hasJsonBody = descriptor.requestKind === "json";
