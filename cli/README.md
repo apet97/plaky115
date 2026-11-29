@@ -149,7 +149,7 @@ not an array) reports `1`.
 `{"error":{"message":"..."}}`. It adds `category`, `status`, `requestId`, and
 `retryAfterMs` when known, `continuation` for a truncated export, `incomplete`
 and `total` for a bulk update, and `attempted` with `mayHaveCommitted` once a
-write was sent.
+write was started.
 
 ## See Also
 
