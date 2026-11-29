@@ -13,18 +13,19 @@ import (
 	"testing"
 	"time"
 
+	"github.com/apet97/plaky115-cli/internal/plakysdk"
 	"github.com/spf13/cobra"
 )
 
 func TestJSONBodyFlagParsesInlineAndRequiresConfiguredBody(t *testing.T) {
 	cmd := helperCommand()
-	if _, err := jsonBodyFlag(cmd, true); err == nil || !strings.Contains(err.Error(), "--body is required") {
+	if _, err := jsonBodyFlag(cmd, plakysdk.BodySchema{Required: true}); err == nil || !strings.Contains(err.Error(), "--body is required") {
 		t.Fatalf("missing body error = %v", err)
 	}
 	if err := cmd.Flags().Set("body", `{"count":9007199254740993}`); err != nil {
 		t.Fatal(err)
 	}
-	value, err := jsonBodyFlag(cmd, true)
+	value, err := jsonBodyFlag(cmd, plakysdk.BodySchema{Required: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -40,7 +41,7 @@ func TestRequiredJSONBodyRejectsNonObjectRoots(t *testing.T) {
 		if err := cmd.Flags().Set("body", raw); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := jsonBodyFlag(cmd, true); err == nil || !strings.Contains(err.Error(), "JSON object") {
+		if _, err := jsonBodyFlag(cmd, plakysdk.BodySchema{Required: true}); err == nil || !strings.Contains(err.Error(), "JSON object") {
 			t.Fatalf("body %s error = %v", raw, err)
 		}
 	}

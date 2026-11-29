@@ -150,25 +150,6 @@ type MultipartFileBody struct {
 	Reader      io.Reader
 }
 
-func ValidateJSONBody(body any, required bool, requiredProperties ...string) error {
-	if body == nil {
-		if required {
-			return fmt.Errorf("JSON body is required")
-		}
-		return nil
-	}
-	record, ok := body.(map[string]any)
-	if !ok {
-		return fmt.Errorf("JSON body must be a JSON object")
-	}
-	for _, property := range requiredProperties {
-		if _, present := record[property]; !present {
-			return fmt.Errorf("JSON body property %q is required", property)
-		}
-	}
-	return nil
-}
-
 func ValidateResponseShape(operationID, kind string, value any, requiredProperties []string, createdID, sensitiveLink bool) error {
 	if err := validateResponseShape(operationID, kind, value, requiredProperties, createdID, sensitiveLink); err != nil {
 		return &responseFailure{err}

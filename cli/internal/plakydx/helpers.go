@@ -61,10 +61,6 @@ func requiredInt64IDFlag(cmd *cobra.Command, name string) (string, error) {
 	return value, nil
 }
 
-// maxSafeInteger is the largest integer a JSON client can state exactly. The
-// raw MCP schema bounds a plain integer by it.
-const maxSafeInteger = 1<<53 - 1
-
 // decimalValue is a flag value that accepts only a canonical decimal integer:
 // "0", or an optional minus sign and digits with no leading zero. pflag's own
 // integer flags also accept base prefixes, underscores and a plus sign. The
@@ -84,7 +80,7 @@ func (v *decimalValue) Set(text string) error {
 	if v.typeName == "int64" {
 		canonical = canonical && parsed >= 0
 	} else {
-		canonical = canonical && parsed >= -maxSafeInteger && parsed <= maxSafeInteger
+		canonical = canonical && parsed >= -plakysdk.MaxSafeInteger && parsed <= plakysdk.MaxSafeInteger
 	}
 	if !canonical {
 		return fmt.Errorf("must be a canonical decimal integer")
@@ -153,18 +149,18 @@ func optionalBoolFlag(cmd *cobra.Command, name string) (*bool, error) {
 	return &value, err
 }
 
-func jsonBodyFlag(cmd *cobra.Command, required bool, requiredProperties ...string) (any, error) {
+func jsonBodyFlag(cmd *cobra.Command, schema plakysdk.BodySchema) (any, error) {
 	raw, err := optionalStringFlag(cmd, "body")
 	if err != nil {
 		return nil, err
 	}
 	if raw == "" {
-		if required {
+		if schema.Required {
 			return nil, fmt.Errorf("--body is required")
 		}
 		return nil, nil
 	}
-	return ParseJSONBody(cmd, raw, required, requiredProperties...)
+	return ParseJSONBody(cmd, raw, schema)
 }
 
 func ParseBody(cmd *cobra.Command, raw string) (any, error) {
@@ -199,18 +195,17 @@ func ParseBody(cmd *cobra.Command, raw string) (any, error) {
 	return decodeStrictJSON(body, source)
 }
 
-func ParseJSONBody(cmd *cobra.Command, raw string, required bool, requiredProperties ...string) (any, error) {
+// ParseJSONBody reads a --body value (inline JSON, @file or @-) and returns it
+// as the operation's schema normalizes it.
+func ParseJSONBody(cmd *cobra.Command, raw string, schema plakysdk.BodySchema) (any, error) {
 	value, err := ParseBody(cmd, raw)
 	if err != nil {
 		return nil, err
 	}
-	if value == nil && required {
+	if value == nil && schema.Required {
 		return nil, fmt.Errorf("JSON body must be a JSON object")
 	}
-	if err := plakysdk.ValidateJSONBody(value, required, requiredProperties...); err != nil {
-		return nil, err
-	}
-	return value, nil
+	return schema.Normalize(value)
 }
 
 func ReadBoundedStdin(cmd *cobra.Command, limit int, source string) ([]byte, error) {

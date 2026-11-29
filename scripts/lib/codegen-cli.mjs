@@ -112,6 +112,7 @@ export function buildGoOperations(ops) {
     const hasQuery = queryParameters.length > 0;
     const fn = cap(op.operationId);
     const returnType = descriptor.isVoid ? "error" : "(any, error)";
+    if (descriptor.requestKind === "json") lines.push(...goBodySchema(op, descriptor), ``);
     lines.push(`func (c *Client) ${fn}(ctx context.Context, opts ${fn}Options) ${returnType} {`);
     for (const parameter of pathParameters.filter(isInt64)) {
       lines.push(`\tif _, err := CanonicalInt64ID(opts.${cap(parameter.name)}); err != nil {`);
@@ -134,8 +135,8 @@ export function buildGoOperations(ops) {
     lines.push(`\treq := Request{Method: ${JSON.stringify(op.method)}, Path: path, ExpectedStatuses: []int{${descriptor.expectedStatuses.join(", ")}}${op.sensitiveOutput ? ", SensitiveOutput: true" : ""}}`);
     if (hasQuery) lines.push(`\treq.Query = query`);
     if (descriptor.requestKind === "json") {
-      lines.push(`\tjsonBody := opts.JSONBody`);
-      lines.push(`\tif err := ValidateJSONBody(jsonBody, ${op.request.required === true}${goStringArguments(descriptor.requestRequiredProperties)}); err != nil {`);
+      lines.push(`\tjsonBody, err := ${cap(op.operationId)}Body.Normalize(opts.JSONBody)`);
+      lines.push(`\tif err != nil {`);
       lines.push(`\t\t${goErrorReturn(descriptor, "err")}`);
       lines.push(`\t}`);
       lines.push(`\treq.JSONBody = jsonBody`);
@@ -216,7 +217,7 @@ function goRunnerLines(op) {
     }
   }
   if (descriptor.requestKind === "json") {
-    lines.push(`\tjsonBody, err := jsonBodyFlag(cmd, ${op.request.required === true}${goStringArguments(descriptor.requestRequiredProperties)})`);
+    lines.push(`\tjsonBody, err := jsonBodyFlag(cmd, plakysdk.${cap(op.operationId)}Body)`);
     lines.push(`\tif err != nil {`);
     lines.push(`\t\treturn err`);
     lines.push(`\t}`);
@@ -435,6 +436,44 @@ function integerBounds(schema) {
 
 function goNumberLiteral(value) {
   return JSON.stringify(value);
+}
+
+// The request-body constraints the raw MCP Zod schema enforces, stated for
+// BodySchema.Normalize. A keyword Normalize cannot enforce identically stops
+// generation instead of being dropped.
+function goBodySchema(op, descriptor) {
+  const fail = (name, reason) => {
+    throw new Error(`${op.operationId}: request body property ${name} ${reason}; extend BodySchema before generating`);
+  };
+  const fields = descriptor.requestRequiredProperties.map((name) => {
+    const schema = op.request.requiredScalarSchemas?.[name];
+    const keywords = Object.keys(schema ?? {}).filter((key) => key !== "type");
+    if (descriptor.bodyTargetIds.includes(name)) {
+      if (schema && (schema.type !== "integer" || schema.format !== "int64" || keywords.length !== 1)) fail(name, "is an ID with a schema other than a plain int64");
+      return `{Name: ${JSON.stringify(name)}, Required: true, Kind: BodyID}`;
+    }
+    if (!schema) return `{Name: ${JSON.stringify(name)}, Required: true}`;
+    if (schema.type !== "string") fail(name, `has unsupported type ${schema.type}`);
+    const unsupported = keywords.filter((key) => key !== "minLength" && key !== "maxLength");
+    if (unsupported.length) fail(name, `uses unsupported keyword ${unsupported.join(", ")}`);
+    if (schema.maxLength === 0) fail(name, "has maxLength 0");
+    const bounds = ["minLength", "maxLength"].filter((key) => schema[key] !== undefined && schema[key] !== 0)
+      .map((key) => `, ${cap(key)}: ${schema[key]}`).join("");
+    return `{Name: ${JSON.stringify(name)}, Required: true, Kind: BodyString${bounds}}`;
+  });
+  for (const name of descriptor.bodyTargetIds) {
+    if (!descriptor.requestRequiredProperties.includes(name)) fields.push(`{Name: ${JSON.stringify(name)}, Kind: BodyID}`);
+  }
+  const name = `${cap(op.operationId)}Body`;
+  const required = op.request.required === true ? "Required: true" : "";
+  const lines = [`// ${name} states the request-body constraints of ${op.operationId}.`];
+  if (fields.length === 0) return [...lines, `var ${name} = BodySchema{${required}}`];
+  return [
+    ...lines,
+    `var ${name} = BodySchema{${required ? `${required}, ` : ""}Fields: []BodyField{`,
+    ...fields.map((field) => `\t${field},`),
+    `}}`,
+  ];
 }
 
 function goStringArguments(values) {

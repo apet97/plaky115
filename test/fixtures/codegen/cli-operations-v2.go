@@ -52,11 +52,14 @@ type GetWidgetOptions struct {
 	Labels   []string
 }
 
+// CreateWidgetBody states the request-body constraints of createWidget.
+var CreateWidgetBody = BodySchema{Required: true}
+
 func (c *Client) CreateWidget(ctx context.Context, opts CreateWidgetOptions) (any, error) {
 	path := "/v1/widgets"
 	req := Request{Method: "POST", Path: path, ExpectedStatuses: []int{201}}
-	jsonBody := opts.JSONBody
-	if err := ValidateJSONBody(jsonBody, true); err != nil {
+	jsonBody, err := CreateWidgetBody.Normalize(opts.JSONBody)
+	if err != nil {
 		return nil, err
 	}
 	req.JSONBody = jsonBody

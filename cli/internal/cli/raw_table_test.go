@@ -644,6 +644,66 @@ func TestRawCommandsTableDriven(t *testing.T) {
 	}
 }
 
+// A raw JSON body is checked against the operation's generated schema however
+// it is supplied, and a rejected body never reaches the API.
+func TestRawBodyConstraintsApplyToEveryBodySource(t *testing.T) {
+	group := []string{"raw", "create-item-group", "--space-id", "1", "--board-id", "2"}
+	move := []string{"raw", "move-item-to-group", "--space-id", "1", "--board-id", "2", "--item-id", "3"}
+	for _, test := range []struct {
+		name, body, wantErr string
+		args                []string
+	}{
+		{name: "empty title", args: group, body: `{"title":"","color":"#123456"}`, wantErr: `"title" must have at least 1 character(s)`},
+		{name: "long title", args: group, body: `{"title":"` + strings.Repeat("a", 256) + `","color":"#123456"}`, wantErr: `"title" must have at most 255 character(s)`},
+		{name: "numeric title", args: group, body: `{"title":5,"color":"#123456"}`, wantErr: `"title" must be a string`},
+		{name: "text ID", args: move, body: `{"itemGroupId":"abc"}`, wantErr: `"itemGroupId" must be a non-negative int64 ID`},
+	} {
+		file := filepath.Join(t.TempDir(), "body.json")
+		if err := os.WriteFile(file, []byte(test.body), 0600); err != nil {
+			t.Fatal(err)
+		}
+		for source, input := range map[string]struct{ flag, stdin string }{
+			"inline": {flag: test.body}, "file": {flag: "@" + file}, "stdin": {flag: "@-", stdin: test.body},
+		} {
+			t.Run(test.name+" "+source, func(t *testing.T) {
+				server, rec := rawRecorder(t)
+				defer server.Close()
+				args := append([]string{"--api-key", "from-flag", "--server-url", server.URL}, test.args...)
+				out, err := executeRootWithInput(t, bytes.NewBufferString(input.stdin), append(args, "--body", input.flag)...)
+				if err == nil || !strings.Contains(err.Error(), test.wantErr) {
+					t.Fatalf("error = %v, output %s", err, out)
+				}
+				if rec.calls.Load() != 0 {
+					t.Fatalf("a rejected body reached the API")
+				}
+			})
+		}
+	}
+
+	// An ID above 2^53 keeps every digit, as a JSON number.
+	for body, want := range map[string]string{
+		`{"itemGroupId":9223372036854775807}`:   `{"itemGroupId":9223372036854775807}`,
+		`{"itemGroupId":"9223372036854775807"}`: `{"itemGroupId":9223372036854775807}`,
+		`{"itemGroupId":9007199254740993}`:      `{"itemGroupId":9007199254740993}`,
+		`{"itemGroupId":1e3}`:                   `{"itemGroupId":1000}`,
+		`{"itemGroupId":-0}`:                    `{"itemGroupId":0}`,
+	} {
+		var sent string
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			raw, _ := io.ReadAll(r.Body)
+			sent = string(raw)
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"id":3}`))
+		}))
+		args := append([]string{"--api-key", "from-flag", "--server-url", server.URL}, move...)
+		_, err := executeRoot(t, append(args, "--body", body)...)
+		server.Close()
+		if err != nil || sent != want {
+			t.Fatalf("body %s was sent as %s (%v), want %s", body, sent, err, want)
+		}
+	}
+}
+
 // Go's base-prefix and underscore integer spellings are not decimal integers,
 // and the raw MCP schema accepts none of them.
 func TestRawIntegerFlagsAcceptOnlyCanonicalDecimals(t *testing.T) {

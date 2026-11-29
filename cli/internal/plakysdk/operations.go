@@ -212,6 +212,12 @@ type ListItemGroupsOptions struct {
 	PageSize int
 }
 
+// CreateItemGroupBody states the request-body constraints of createItemGroup.
+var CreateItemGroupBody = BodySchema{Required: true, Fields: []BodyField{
+	{Name: "title", Required: true, Kind: BodyString, MinLength: 1, MaxLength: 255},
+	{Name: "color", Required: true, Kind: BodyString},
+}}
+
 func (c *Client) CreateItemGroup(ctx context.Context, opts CreateItemGroupOptions) (any, error) {
 	if _, err := CanonicalInt64ID(opts.SpaceId); err != nil {
 		return nil, err
@@ -221,8 +227,8 @@ func (c *Client) CreateItemGroup(ctx context.Context, opts CreateItemGroupOption
 	}
 	path := strings.ReplaceAll(strings.ReplaceAll("/v1/public/spaces/{spaceId}/boards/{boardId}/item-groups", "{spaceId}", url.PathEscape(opts.SpaceId)), "{boardId}", url.PathEscape(opts.BoardId))
 	req := Request{Method: "POST", Path: path, ExpectedStatuses: []int{201}}
-	jsonBody := opts.JSONBody
-	if err := ValidateJSONBody(jsonBody, true, "title", "color"); err != nil {
+	jsonBody, err := CreateItemGroupBody.Normalize(opts.JSONBody)
+	if err != nil {
 		return nil, err
 	}
 	req.JSONBody = jsonBody
@@ -293,6 +299,13 @@ type GetItemGroupOptions struct {
 	ItemGroupId string
 }
 
+// UpdateItemGroupBody states the request-body constraints of updateItemGroup.
+var UpdateItemGroupBody = BodySchema{Required: true, Fields: []BodyField{
+	{Name: "title", Required: true, Kind: BodyString, MinLength: 1, MaxLength: 255},
+	{Name: "ranking", Required: true, Kind: BodyString, MinLength: 1},
+	{Name: "color", Required: true, Kind: BodyString},
+}}
+
 func (c *Client) UpdateItemGroup(ctx context.Context, opts UpdateItemGroupOptions) (any, error) {
 	if _, err := CanonicalInt64ID(opts.SpaceId); err != nil {
 		return nil, err
@@ -305,8 +318,8 @@ func (c *Client) UpdateItemGroup(ctx context.Context, opts UpdateItemGroupOption
 	}
 	path := strings.ReplaceAll(strings.ReplaceAll(strings.ReplaceAll("/v1/public/spaces/{spaceId}/boards/{boardId}/item-groups/{itemGroupId}", "{spaceId}", url.PathEscape(opts.SpaceId)), "{boardId}", url.PathEscape(opts.BoardId)), "{itemGroupId}", url.PathEscape(opts.ItemGroupId))
 	req := Request{Method: "PUT", Path: path, ExpectedStatuses: []int{200}}
-	jsonBody := opts.JSONBody
-	if err := ValidateJSONBody(jsonBody, true, "title", "ranking", "color"); err != nil {
+	jsonBody, err := UpdateItemGroupBody.Normalize(opts.JSONBody)
+	if err != nil {
 		return nil, err
 	}
 	req.JSONBody = jsonBody
@@ -426,6 +439,12 @@ type ListItemsOptions struct {
 	PageSize          int
 }
 
+// CreateItemBody states the request-body constraints of createItem.
+var CreateItemBody = BodySchema{Required: true, Fields: []BodyField{
+	{Name: "groupId", Kind: BodyID},
+	{Name: "parentId", Kind: BodyID},
+}}
+
 func (c *Client) CreateItem(ctx context.Context, opts CreateItemOptions) (any, error) {
 	if _, err := CanonicalInt64ID(opts.SpaceId); err != nil {
 		return nil, err
@@ -435,8 +454,8 @@ func (c *Client) CreateItem(ctx context.Context, opts CreateItemOptions) (any, e
 	}
 	path := strings.ReplaceAll(strings.ReplaceAll("/v1/public/spaces/{spaceId}/boards/{boardId}/items", "{spaceId}", url.PathEscape(opts.SpaceId)), "{boardId}", url.PathEscape(opts.BoardId))
 	req := Request{Method: "POST", Path: path, ExpectedStatuses: []int{201}}
-	jsonBody := opts.JSONBody
-	if err := ValidateJSONBody(jsonBody, true); err != nil {
+	jsonBody, err := CreateItemBody.Normalize(opts.JSONBody)
+	if err != nil {
 		return nil, err
 	}
 	req.JSONBody = jsonBody
@@ -556,6 +575,12 @@ type ListItemCommentsOptions struct {
 	ItemId  string
 }
 
+// CreateItemCommentBody states the request-body constraints of createItemComment.
+var CreateItemCommentBody = BodySchema{Required: true, Fields: []BodyField{
+	{Name: "text", Required: true, Kind: BodyString, MinLength: 1},
+	{Name: "repliesToId", Kind: BodyID},
+}}
+
 func (c *Client) CreateItemComment(ctx context.Context, opts CreateItemCommentOptions) (any, error) {
 	if _, err := CanonicalInt64ID(opts.SpaceId); err != nil {
 		return nil, err
@@ -568,8 +593,8 @@ func (c *Client) CreateItemComment(ctx context.Context, opts CreateItemCommentOp
 	}
 	path := strings.ReplaceAll(strings.ReplaceAll(strings.ReplaceAll("/v1/public/spaces/{spaceId}/boards/{boardId}/items/{itemId}/comments", "{spaceId}", url.PathEscape(opts.SpaceId)), "{boardId}", url.PathEscape(opts.BoardId)), "{itemId}", url.PathEscape(opts.ItemId))
 	req := Request{Method: "POST", Path: path, ExpectedStatuses: []int{200}}
-	jsonBody := opts.JSONBody
-	if err := ValidateJSONBody(jsonBody, true, "text"); err != nil {
+	jsonBody, err := CreateItemCommentBody.Normalize(opts.JSONBody)
+	if err != nil {
 		return nil, err
 	}
 	req.JSONBody = jsonBody
@@ -620,6 +645,12 @@ type DeleteItemCommentOptions struct {
 	ItemCommentId string
 }
 
+// UpdateItemCommentBody states the request-body constraints of updateItemComment.
+var UpdateItemCommentBody = BodySchema{Required: true, Fields: []BodyField{
+	{Name: "text", Required: true, Kind: BodyString, MinLength: 1},
+	{Name: "repliesToId", Kind: BodyID},
+}}
+
 func (c *Client) UpdateItemComment(ctx context.Context, opts UpdateItemCommentOptions) (any, error) {
 	if _, err := CanonicalInt64ID(opts.SpaceId); err != nil {
 		return nil, err
@@ -635,8 +666,8 @@ func (c *Client) UpdateItemComment(ctx context.Context, opts UpdateItemCommentOp
 	}
 	path := strings.ReplaceAll(strings.ReplaceAll(strings.ReplaceAll(strings.ReplaceAll("/v1/public/spaces/{spaceId}/boards/{boardId}/items/{itemId}/comments/{itemCommentId}", "{spaceId}", url.PathEscape(opts.SpaceId)), "{boardId}", url.PathEscape(opts.BoardId)), "{itemId}", url.PathEscape(opts.ItemId)), "{itemCommentId}", url.PathEscape(opts.ItemCommentId))
 	req := Request{Method: "PUT", Path: path, ExpectedStatuses: []int{200}}
-	jsonBody := opts.JSONBody
-	if err := ValidateJSONBody(jsonBody, true, "text"); err != nil {
+	jsonBody, err := UpdateItemCommentBody.Normalize(opts.JSONBody)
+	if err != nil {
 		return nil, err
 	}
 	req.JSONBody = jsonBody
@@ -663,6 +694,11 @@ type UpdateItemCommentOptions struct {
 	IdempotencyKey string
 }
 
+// ReplaceCommentReactionsBody states the request-body constraints of replaceCommentReactions.
+var ReplaceCommentReactionsBody = BodySchema{Required: true, Fields: []BodyField{
+	{Name: "reactions", Required: true},
+}}
+
 func (c *Client) ReplaceCommentReactions(ctx context.Context, opts ReplaceCommentReactionsOptions) (any, error) {
 	if _, err := CanonicalInt64ID(opts.SpaceId); err != nil {
 		return nil, err
@@ -678,8 +714,8 @@ func (c *Client) ReplaceCommentReactions(ctx context.Context, opts ReplaceCommen
 	}
 	path := strings.ReplaceAll(strings.ReplaceAll(strings.ReplaceAll(strings.ReplaceAll("/v1/public/spaces/{spaceId}/boards/{boardId}/items/{itemId}/comments/{itemCommentId}/reactions", "{spaceId}", url.PathEscape(opts.SpaceId)), "{boardId}", url.PathEscape(opts.BoardId)), "{itemId}", url.PathEscape(opts.ItemId)), "{itemCommentId}", url.PathEscape(opts.ItemCommentId))
 	req := Request{Method: "PUT", Path: path, ExpectedStatuses: []int{200}}
-	jsonBody := opts.JSONBody
-	if err := ValidateJSONBody(jsonBody, true, "reactions"); err != nil {
+	jsonBody, err := ReplaceCommentReactionsBody.Normalize(opts.JSONBody)
+	if err != nil {
 		return nil, err
 	}
 	req.JSONBody = jsonBody
@@ -703,6 +739,9 @@ type ReplaceCommentReactionsOptions struct {
 	IdempotencyKey string
 }
 
+// UpdateItemFieldsBody states the request-body constraints of updateItemFields.
+var UpdateItemFieldsBody = BodySchema{Required: true}
+
 func (c *Client) UpdateItemFields(ctx context.Context, opts UpdateItemFieldsOptions) (any, error) {
 	if _, err := CanonicalInt64ID(opts.SpaceId); err != nil {
 		return nil, err
@@ -715,8 +754,8 @@ func (c *Client) UpdateItemFields(ctx context.Context, opts UpdateItemFieldsOpti
 	}
 	path := strings.ReplaceAll(strings.ReplaceAll(strings.ReplaceAll("/v1/public/spaces/{spaceId}/boards/{boardId}/items/{itemId}/fields", "{spaceId}", url.PathEscape(opts.SpaceId)), "{boardId}", url.PathEscape(opts.BoardId)), "{itemId}", url.PathEscape(opts.ItemId))
 	req := Request{Method: "PATCH", Path: path, ExpectedStatuses: []int{200}}
-	jsonBody := opts.JSONBody
-	if err := ValidateJSONBody(jsonBody, true); err != nil {
+	jsonBody, err := UpdateItemFieldsBody.Normalize(opts.JSONBody)
+	if err != nil {
 		return nil, err
 	}
 	req.JSONBody = jsonBody
@@ -742,6 +781,9 @@ type UpdateItemFieldsOptions struct {
 	IdempotencyKey string
 }
 
+// UpdateItemFieldBody states the request-body constraints of updateItemField.
+var UpdateItemFieldBody = BodySchema{Required: true}
+
 func (c *Client) UpdateItemField(ctx context.Context, opts UpdateItemFieldOptions) (any, error) {
 	if _, err := CanonicalInt64ID(opts.SpaceId); err != nil {
 		return nil, err
@@ -758,8 +800,8 @@ func (c *Client) UpdateItemField(ctx context.Context, opts UpdateItemFieldOption
 	}
 	path := strings.ReplaceAll(strings.ReplaceAll(strings.ReplaceAll(strings.ReplaceAll("/v1/public/spaces/{spaceId}/boards/{boardId}/items/{itemId}/fields/{itemFieldKey}", "{spaceId}", url.PathEscape(opts.SpaceId)), "{boardId}", url.PathEscape(opts.BoardId)), "{itemId}", url.PathEscape(opts.ItemId)), "{itemFieldKey}", url.PathEscape(opts.ItemFieldKey))
 	req := Request{Method: "PATCH", Path: path, ExpectedStatuses: []int{200}}
-	jsonBody := opts.JSONBody
-	if err := ValidateJSONBody(jsonBody, true, "value"); err != nil {
+	jsonBody, err := UpdateItemFieldBody.Normalize(opts.JSONBody)
+	if err != nil {
 		return nil, err
 	}
 	req.JSONBody = jsonBody
@@ -903,6 +945,11 @@ type GetItemFileOptions struct {
 	ItemFileId string
 }
 
+// UpdateItemFileBody states the request-body constraints of updateItemFile.
+var UpdateItemFileBody = BodySchema{Required: true, Fields: []BodyField{
+	{Name: "name", Required: true, Kind: BodyString, MinLength: 1, MaxLength: 255},
+}}
+
 func (c *Client) UpdateItemFile(ctx context.Context, opts UpdateItemFileOptions) (any, error) {
 	if _, err := CanonicalInt64ID(opts.SpaceId); err != nil {
 		return nil, err
@@ -918,8 +965,8 @@ func (c *Client) UpdateItemFile(ctx context.Context, opts UpdateItemFileOptions)
 	}
 	path := strings.ReplaceAll(strings.ReplaceAll(strings.ReplaceAll(strings.ReplaceAll("/v1/public/spaces/{spaceId}/boards/{boardId}/items/{itemId}/files/{itemFileId}", "{spaceId}", url.PathEscape(opts.SpaceId)), "{boardId}", url.PathEscape(opts.BoardId)), "{itemId}", url.PathEscape(opts.ItemId)), "{itemFileId}", url.PathEscape(opts.ItemFileId))
 	req := Request{Method: "PUT", Path: path, ExpectedStatuses: []int{200}}
-	jsonBody := opts.JSONBody
-	if err := ValidateJSONBody(jsonBody, true, "name"); err != nil {
+	jsonBody, err := UpdateItemFileBody.Normalize(opts.JSONBody)
+	if err != nil {
 		return nil, err
 	}
 	req.JSONBody = jsonBody
@@ -975,6 +1022,11 @@ type GetItemFileDownloadOptions struct {
 	ItemFileId string
 }
 
+// MoveItemToGroupBody states the request-body constraints of moveItemToGroup.
+var MoveItemToGroupBody = BodySchema{Required: true, Fields: []BodyField{
+	{Name: "itemGroupId", Required: true, Kind: BodyID},
+}}
+
 func (c *Client) MoveItemToGroup(ctx context.Context, opts MoveItemToGroupOptions) (any, error) {
 	if _, err := CanonicalInt64ID(opts.SpaceId); err != nil {
 		return nil, err
@@ -987,8 +1039,8 @@ func (c *Client) MoveItemToGroup(ctx context.Context, opts MoveItemToGroupOption
 	}
 	path := strings.ReplaceAll(strings.ReplaceAll(strings.ReplaceAll("/v1/public/spaces/{spaceId}/boards/{boardId}/items/{itemId}/group", "{spaceId}", url.PathEscape(opts.SpaceId)), "{boardId}", url.PathEscape(opts.BoardId)), "{itemId}", url.PathEscape(opts.ItemId))
 	req := Request{Method: "PATCH", Path: path, ExpectedStatuses: []int{200}}
-	jsonBody := opts.JSONBody
-	if err := ValidateJSONBody(jsonBody, true, "itemGroupId"); err != nil {
+	jsonBody, err := MoveItemToGroupBody.Normalize(opts.JSONBody)
+	if err != nil {
 		return nil, err
 	}
 	req.JSONBody = jsonBody
@@ -1108,6 +1160,9 @@ type GetSubscriptionsOptions struct {
 	ItemId  string
 }
 
+// OverrideSubscriptionsBody states the request-body constraints of overrideSubscriptions.
+var OverrideSubscriptionsBody = BodySchema{Required: true}
+
 func (c *Client) OverrideSubscriptions(ctx context.Context, opts OverrideSubscriptionsOptions) error {
 	if _, err := CanonicalInt64ID(opts.SpaceId); err != nil {
 		return err
@@ -1120,8 +1175,8 @@ func (c *Client) OverrideSubscriptions(ctx context.Context, opts OverrideSubscri
 	}
 	path := strings.ReplaceAll(strings.ReplaceAll(strings.ReplaceAll("/v1/public/spaces/{spaceId}/boards/{boardId}/items/{itemId}/subscriptions", "{spaceId}", url.PathEscape(opts.SpaceId)), "{boardId}", url.PathEscape(opts.BoardId)), "{itemId}", url.PathEscape(opts.ItemId))
 	req := Request{Method: "PUT", Path: path, ExpectedStatuses: []int{200}}
-	jsonBody := opts.JSONBody
-	if err := ValidateJSONBody(jsonBody, true, "userIds", "teamIds"); err != nil {
+	jsonBody, err := OverrideSubscriptionsBody.Normalize(opts.JSONBody)
+	if err != nil {
 		return err
 	}
 	req.JSONBody = jsonBody

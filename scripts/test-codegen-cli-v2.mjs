@@ -127,12 +127,69 @@ test("Go generators thread descriptor request, response, and integer bounds", ()
   const operations = buildGoOperations([metadata]);
   const runners = buildGoRunners([metadata]);
   assert.match(operations, /opts\.Page != 0 && opts\.Page < 1/);
-  assert.match(operations, /ValidateJSONBody\(jsonBody, true, "title", "color"\)/);
+  assert.ok(operations.includes([
+    "var CreateBoundedWidgetBody = BodySchema{Required: true, Fields: []BodyField{",
+    '\t{Name: "title", Required: true},',
+    '\t{Name: "color", Required: true},',
+    "}}",
+  ].join("\n")));
+  assert.match(operations, /jsonBody, err := CreateBoundedWidgetBody\.Normalize\(opts\.JSONBody\)/);
   assert.match(operations, /ValidateResponseShape\("createBoundedWidget", "json-object", out, \[\]string\{\}, true, false\)/);
-  assert.match(runners, /jsonBodyFlag\(cmd, true, "title", "color"\)/);
+  assert.match(runners, /jsonBodyFlag\(cmd, plakysdk\.CreateBoundedWidgetBody\)/);
   assert.match(runners, /optionalIntFlag\(cmd, "page", 1, 10\)/);
   assertGofmt(operations);
   assertGofmt(runners);
+});
+
+test("Go body schemas carry every constraint the metadata states and refuse what they cannot enforce", () => {
+  const widget = (request) => operation({
+    operationId: "moveWidget",
+    method: "POST",
+    request: { kind: "json", required: true, rootKind: "object", ...request },
+    success: { status: 200, kind: "void" },
+    mutation: true,
+  });
+  const operations = buildGoOperations([widget({
+    requiredProperties: ["title", "color", "payload", "groupId"],
+    requiredScalarSchemas: {
+      title: { type: "string", minLength: 1, maxLength: 255 },
+      color: { type: "string" },
+      groupId: { type: "integer", format: "int64" },
+    },
+    targetIdProperties: ["groupId", "parentId"],
+  })]);
+  assert.ok(operations.includes([
+    "// MoveWidgetBody states the request-body constraints of moveWidget.",
+    "var MoveWidgetBody = BodySchema{Required: true, Fields: []BodyField{",
+    '\t{Name: "title", Required: true, Kind: BodyString, MinLength: 1, MaxLength: 255},',
+    '\t{Name: "color", Required: true, Kind: BodyString},',
+    '\t{Name: "payload", Required: true},',
+    '\t{Name: "groupId", Required: true, Kind: BodyID},',
+    '\t{Name: "parentId", Kind: BodyID},',
+    "}}",
+  ].join("\n")), operations);
+  assertGofmt(operations);
+
+  const open = buildGoOperations([widget({ requiredProperties: [] })]);
+  assert.match(open, /\nvar MoveWidgetBody = BodySchema\{Required: true\}\n/);
+  assertGofmt(open);
+
+  for (const [schema, reason] of [
+    [{ type: "string", pattern: "^a" }, /title uses unsupported keyword pattern/],
+    [{ type: "string", enum: ["a"] }, /title uses unsupported keyword enum/],
+    [{ type: "string", maxLength: 0 }, /title has maxLength 0/],
+    [{ type: "integer", minimum: 1 }, /title has unsupported type integer/],
+    [{ type: "boolean" }, /title has unsupported type boolean/],
+  ]) {
+    assert.throws(() => buildGoOperations([widget({
+      requiredProperties: ["title"], requiredScalarSchemas: { title: schema },
+    })]), reason);
+  }
+  assert.throws(() => buildGoOperations([widget({
+    requiredProperties: ["groupId"],
+    requiredScalarSchemas: { groupId: { type: "integer", format: "int64", minimum: 1 } },
+    targetIdProperties: ["groupId"],
+  })]), /groupId is an ID with a schema other than a plain int64/);
 });
 
 test("Go generators enforce and advertise array item enums for both array serializations", () => {

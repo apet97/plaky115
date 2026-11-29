@@ -130,6 +130,15 @@ for undocumented 2xx statuses (such as HTTP 202). `--idempotency-key` forwards t
 on it on 2026-11-29, and the CLI never retries a write. Stdin inputs (`--api-key-stdin`,
 `--body @-`, and `--file -`) respect context cancellation and size bounds.
 
+A raw `--body` (inline, `@file`, or `@-`) and every `items-bulk-update` entry
+are checked before any request against the constraints the raw MCP tools
+enforce: required properties, string types, and string lengths counted in
+Unicode code points. A body ID such as `itemGroupId`, `groupId`, `parentId`, or
+`repliesToId` may be a JSON integer or a canonical digit string and is sent as
+a JSON number with every digit intact, including values above 2^53. Integer
+query flags accept only canonical decimal integers: `0x10`, `0b1`, `1_0`,
+`010`, and `+1` are rejected.
+
 ## Exit Status and Errors
 
 Data goes to stdout and diagnostics to stderr.

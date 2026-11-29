@@ -43,7 +43,7 @@ func newReactionsReplaceCommand(getClient clientFactory) *cobra.Command {
 				return err
 			}
 			dry, _ := cmd.Flags().GetBool("dry-run")
-			body, err := plakydx.ParseJSONBody(cmd, bodyText, true, "reactions")
+			body, err := plakydx.ParseJSONBody(cmd, bodyText, plakysdk.ReplaceCommentReactionsBody)
 			if err != nil {
 				return err
 			}

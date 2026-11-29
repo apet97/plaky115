@@ -73,20 +73,86 @@ func TestGeneratedOperationsRejectInvalidIDsBeforeNetwork(t *testing.T) {
 	}
 }
 
-func TestValidateJSONBody(t *testing.T) {
-	if err := ValidateJSONBody(nil, false); err != nil {
-		t.Fatalf("optional nil body: %v", err)
+func TestBodySchemaNormalize(t *testing.T) {
+	if body, err := (BodySchema{}).Normalize(nil); err != nil || body != nil {
+		t.Fatalf("optional nil body = %v, %v", body, err)
 	}
-	for _, body := range []any{nil, []any{}} {
-		if err := ValidateJSONBody(body, true); err == nil {
+	for _, body := range []any{nil, []any{}, "x"} {
+		if _, err := (BodySchema{Required: true}).Normalize(body); err == nil {
 			t.Fatalf("body %#v unexpectedly accepted", body)
 		}
 	}
-	if err := ValidateJSONBody(map[string]any{"title": "x"}, true, "title", "color"); err == nil || !strings.Contains(err.Error(), "color") {
-		t.Fatalf("missing property error = %v", err)
-	}
-	if err := ValidateJSONBody(map[string]any{}, true); err != nil {
+	if _, err := (BodySchema{Required: true}).Normalize(map[string]any{}); err != nil {
 		t.Fatalf("open object rejected: %v", err)
+	}
+
+	schema := BodySchema{Required: true, Fields: []BodyField{
+		{Name: "title", Required: true, Kind: BodyString, MinLength: 1, MaxLength: 3},
+		{Name: "color", Required: true, Kind: BodyString},
+		{Name: "payload", Required: true},
+		{Name: "groupId", Kind: BodyID},
+	}}
+	valid := func(overrides map[string]any) map[string]any {
+		body := map[string]any{"title": "abc", "color": "", "payload": nil}
+		for name, value := range overrides {
+			body[name] = value
+		}
+		return body
+	}
+	for name, test := range map[string]struct {
+		body    map[string]any
+		wantErr string
+	}{
+		"minimal":                {body: valid(nil)},
+		"three astral":           {body: valid(map[string]any{"title": "\U0001F600\U0001F600\U0001F600"})},
+		"four astral":            {body: valid(map[string]any{"title": "\U0001F600\U0001F600\U0001F600\U0001F600"}), wantErr: `"title" must have at most 3`},
+		"three two-byte":         {body: valid(map[string]any{"title": "ééé"})},
+		"empty title":            {body: valid(map[string]any{"title": ""}), wantErr: `"title" must have at least 1`},
+		"numeric title":          {body: valid(map[string]any{"title": json.Number("5")}), wantErr: `"title" must be a string`},
+		"null color":             {body: valid(map[string]any{"color": nil}), wantErr: `"color" must be a string`},
+		"missing payload":        {body: map[string]any{"title": "abc", "color": ""}, wantErr: `"payload" is required`},
+		"missing title":          {body: map[string]any{"color": "", "payload": 1}, wantErr: `"title" is required`},
+		"null ID":                {body: valid(map[string]any{"groupId": nil}), wantErr: `"groupId" must be a non-negative int64 ID`},
+		"text ID":                {body: valid(map[string]any{"groupId": "abc"}), wantErr: `"groupId" must be`},
+		"padded ID":              {body: valid(map[string]any{"groupId": "01"}), wantErr: `"groupId" must be`},
+		"boolean ID":             {body: valid(map[string]any{"groupId": true}), wantErr: `"groupId" must be`},
+		"array ID":               {body: valid(map[string]any{"groupId": []any{json.Number("5")}}), wantErr: `"groupId" must be`},
+		"object ID":              {body: valid(map[string]any{"groupId": map[string]any{}}), wantErr: `"groupId" must be`},
+		"negative ID":            {body: valid(map[string]any{"groupId": json.Number("-1")}), wantErr: `"groupId" must be`},
+		"fractional ID":          {body: valid(map[string]any{"groupId": json.Number("1.5")}), wantErr: `"groupId" must be`},
+		"overflowing ID":         {body: valid(map[string]any{"groupId": json.Number("9223372036854775808")}), wantErr: `"groupId" must be`},
+		"overflowing string ID":  {body: valid(map[string]any{"groupId": "9223372036854775808"}), wantErr: `"groupId" must be`},
+		"infinite ID":            {body: valid(map[string]any{"groupId": json.Number("1e400")}), wantErr: `"groupId" must be`},
+		"inexact fractional ID":  {body: valid(map[string]any{"groupId": json.Number("9007199254740993.0")}), wantErr: `"groupId" must be`},
+		"exponent above safe ID": {body: valid(map[string]any{"groupId": json.Number("1e16")}), wantErr: `"groupId" must be`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, err := schema.Normalize(test.body)
+			if test.wantErr == "" && err != nil || test.wantErr != "" && (err == nil || !strings.Contains(err.Error(), test.wantErr)) {
+				t.Fatalf("error = %v, want %q", err, test.wantErr)
+			}
+		})
+	}
+
+	for given, want := range map[any]string{
+		"0": "0", "5": "5", "9223372036854775807": "9223372036854775807",
+		json.Number("0"): "0", json.Number("9007199254740993"): "9007199254740993",
+		json.Number("9223372036854775807"): "9223372036854775807",
+		json.Number("1.0"):                 "1", json.Number("1e3"): "1000", json.Number("-0"): "0", json.Number("-0.0"): "0",
+		json.Number("0.5e1"): "5", json.Number("9007199254740991.0"): "9007199254740991",
+	} {
+		body := valid(map[string]any{"groupId": given})
+		normalized, err := schema.Normalize(body)
+		if err != nil {
+			t.Fatalf("ID %#v: %v", given, err)
+		}
+		if body["groupId"] != given {
+			t.Fatalf("ID %#v: the caller's body was modified to %#v", given, body["groupId"])
+		}
+		encoded, err := json.Marshal(normalized.(map[string]any)["groupId"])
+		if err != nil || string(encoded) != want {
+			t.Fatalf("ID %#v was sent as %s (%v), want %s", given, encoded, err, want)
+		}
 	}
 }
 

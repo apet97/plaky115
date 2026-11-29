@@ -537,9 +537,114 @@ function uploadName(fileName, expect) {
   };
 }
 
-function jsonBody(operationId, name, json, expect) {
-  return { name: `${operationId} ${name}`, operationId, expect, mcp: { body: JSON.parse(json) }, cli: ["--body", json] };
+// The CLI receives the JSON text and MCP receives what a JSON client would
+// decode from it. options.mcpBody replaces that decoding where a JavaScript
+// number cannot hold the value, and options.wire states the upstream body.
+function jsonBody(operationId, name, json, expect, options = {}) {
+  return {
+    name: `${operationId} ${name}`, operationId, expect, wire: options.wire,
+    mcp: { body: options.mcpBody ?? JSON.parse(json) }, cli: ["--body", json],
+  };
 }
+
+const groupBody = (title, color = "#123456") => JSON.stringify({ title, color });
+const groupTitle = (name, title, expect) => jsonBody("createItemGroup", `title ${name}`, groupBody(title), expect);
+const moveTo = (name, literal, expect, options) =>
+  jsonBody("moveItemToGroup", `itemGroupId ${name}`, `{"itemGroupId":${literal}}`, expect, options);
+const astral = "\u{1F600}";
+const int64Max = 9223372036854775807n;
+
+// Zod measures a string in Unicode code points: a surrogate pair counts once.
+// Go's len counts bytes and JavaScript's length counts UTF-16 units, so each
+// boundary below is stated in all three.
+const BODY_PROBES = [
+  groupTitle("empty", "", "reject"),
+  groupTitle("of 255 ASCII characters", "a".repeat(255), "accept"),
+  groupTitle("of 256 ASCII characters", "a".repeat(256), "reject"),
+  groupTitle("of 255 two-byte characters (510 bytes)", "é".repeat(255), "accept"),
+  groupTitle("of 256 two-byte characters", "é".repeat(256), "reject"),
+  groupTitle("of 255 astral characters (510 units, 1020 bytes)", astral.repeat(255), "accept"),
+  groupTitle("of 256 astral characters", astral.repeat(256), "reject"),
+  groupTitle("of 127 astral and 2 ASCII characters (256 units, 129 code points)", `${astral.repeat(127)}ab`, "accept"),
+  groupTitle("of 254 astral and 2 ASCII characters (256 code points)", `${astral.repeat(254)}ab`, "reject"),
+  groupTitle("of 127 combining pairs and 1 ASCII character (255 code points)", `${"é".repeat(127)}a`, "accept"),
+  groupTitle("of 128 combining pairs (256 code points)", "é".repeat(128), "reject"),
+  jsonBody("createItemGroup", "title as a number", '{"title":5,"color":"#123456"}', "reject"),
+  jsonBody("createItemGroup", "title null", '{"title":null,"color":"#123456"}', "reject"),
+  jsonBody("createItemGroup", "title missing", '{"color":"#123456"}', "reject"),
+  jsonBody("createItemGroup", "color empty", '{"title":"x","color":""}', "accept"),
+  jsonBody("createItemGroup", "color null", '{"title":"x","color":null}', "reject"),
+  jsonBody("createItemGroup", "color as a number", '{"title":"x","color":5}', "reject"),
+  jsonBody("createItemGroup", "body as an array", "[]", "reject"),
+  jsonBody("createItemGroup", "body as a string", '"x"', "reject"),
+  jsonBody("createItemGroup", "body null", "null", "reject"),
+  jsonBody("updateItemGroup", "ranking empty", '{"title":"x","color":"#123456","ranking":""}', "reject"),
+  jsonBody("updateItemGroup", "ranking as a number", '{"title":"x","color":"#123456","ranking":5}', "reject"),
+  jsonBody("updateItemGroup", "title of 256 characters", JSON.stringify({ title: "a".repeat(256), color: "#123456", ranking: "m" }), "reject"),
+  jsonBody("updateItemFile", "name empty", '{"name":""}', "reject"),
+  jsonBody("updateItemFile", "name of 256 characters", JSON.stringify({ name: "a".repeat(256) }), "reject"),
+  jsonBody("updateItemFile", "name of 255 astral characters", JSON.stringify({ name: astral.repeat(255) }), "accept"),
+  jsonBody("createItemComment", "text empty", '{"text":""}', "reject"),
+  jsonBody("createItemComment", "text as a number", '{"text":5}', "reject"),
+  jsonBody("updateItemComment", "text empty", '{"text":""}', "reject"),
+  jsonBody("replaceCommentReactions", "reactions null", '{"reactions":null}', "accept"),
+  jsonBody("replaceCommentReactions", "reactions missing", "{}", "reject"),
+
+  // Body IDs. Both surfaces take a JSON integer or a canonical digit string and
+  // send a JSON number.
+  moveTo('"abc"', '"abc"', "reject"),
+  moveTo('"5"', '"5"', "accept", { wire: { itemGroupId: 5 } }),
+  moveTo("5", "5", "accept", { wire: { itemGroupId: 5 } }),
+  moveTo("0", "0", "accept", { wire: { itemGroupId: 0 } }),
+  moveTo("the int64 maximum as a string", `"${int64Max}"`, "accept", { wire: { itemGroupId: int64Max } }),
+  moveTo("one above the int64 maximum as a string", `"${int64Max + 1n}"`, "reject"),
+  moveTo('"01"', '"01"', "reject"),
+  moveTo('""', '""', "reject"),
+  moveTo('"-1"', '"-1"', "reject"),
+  moveTo('"+1"', '"+1"', "reject"),
+  moveTo('"1.0"', '"1.0"', "reject"),
+  moveTo('" 5"', '" 5"', "reject"),
+  moveTo("-1", "-1", "reject"),
+  moveTo("1.5", "1.5", "reject"),
+  moveTo("null", "null", "reject"),
+  moveTo("true", "true", "reject"),
+  moveTo("[5]", "[5]", "reject"),
+  moveTo('{"id":5}', '{"id":5}', "reject"),
+  jsonBody("moveItemToGroup", "itemGroupId missing", "{}", "reject"),
+  // JSON.parse reads these spellings as the integers 1, 1000 and 0.
+  moveTo("1.0", "1.0", "accept", { wire: { itemGroupId: 1 } }),
+  moveTo("1e3", "1e3", "accept", { wire: { itemGroupId: 1000 } }),
+  moveTo("-0", "-0", "accept", { wire: { itemGroupId: 0 } }),
+  moveTo("-0.0", "-0.0", "accept", { wire: { itemGroupId: 0 } }),
+  moveTo("1e400", "1e400", "reject", { mcpBody: { itemGroupId: Infinity } }),
+  moveTo("the largest safe integer", "9007199254740991", "accept", { wire: { itemGroupId: 9007199254740991 } }),
+  moveTo("9007199254740993.0", "9007199254740993.0", "reject"),
+  moveTo("one above the int64 maximum", `${int64Max + 1n}`, "reject"),
+  // A JavaScript number cannot hold an integer above 2^53 - 1, so MCP takes
+  // such an ID as a digit string. The CLI reads the JSON text itself and sends
+  // the integer literal byte for byte.
+  moveTo("9007199254740993 as each surface states it", "9007199254740993", "accept",
+    { mcpBody: { itemGroupId: "9007199254740993" }, wire: { itemGroupId: 9007199254740993n } }),
+  moveTo("the int64 maximum as each surface states it", `${int64Max}`, "accept",
+    { mcpBody: { itemGroupId: `${int64Max}` }, wire: { itemGroupId: int64Max } }),
+  // The one deliberate difference: the same JSON number text. MCP receives it
+  // already rounded and refuses it; the CLI holds the exact value.
+  moveTo("2^53 as a JSON number", "9007199254740992", { mcp: "reject", cli: "accept" }, { wire: { itemGroupId: 9007199254740992n } }),
+  moveTo("9007199254740993 as a JSON number", "9007199254740993", { mcp: "reject", cli: "accept" }, { wire: { itemGroupId: 9007199254740993n } }),
+
+  jsonBody("createItem", 'groupId "abc"', '{"title":"x","groupId":"abc"}', "reject"),
+  jsonBody("createItem", 'groupId "5"', '{"title":"x","groupId":"5"}', "accept", { wire: { title: "x", groupId: 5 } }),
+  jsonBody("createItem", "groupId null", '{"title":"x","groupId":null}', "reject"),
+  jsonBody("createItem", "groupId 1.5", '{"title":"x","groupId":1.5}', "reject"),
+  jsonBody("createItem", "groupId true", '{"title":"x","groupId":true}', "reject"),
+  jsonBody("createItem", "parentId the int64 maximum as a string", `{"title":"x","parentId":"${int64Max}"}`, "accept", { wire: { title: "x", parentId: int64Max } }),
+  jsonBody("createItem", "parentId -1", '{"title":"x","parentId":-1}', "reject"),
+  jsonBody("createItem", "empty object", "{}", "accept", { wire: {} }),
+  jsonBody("createItemComment", 'repliesToId "abc"', '{"text":"x","repliesToId":"abc"}', "reject"),
+  jsonBody("createItemComment", 'repliesToId "7"', '{"text":"x","repliesToId":"7"}', "accept", { wire: { text: "x", repliesToId: 7 } }),
+  jsonBody("createItemComment", "repliesToId null", '{"text":"x","repliesToId":null}', "reject"),
+  jsonBody("updateItemComment", 'repliesToId "abc"', '{"text":"x","repliesToId":"abc"}', "reject"),
+];
 
 // A flag is text and a JSON argument is typed. A canonical value reaches MCP as
 // the number or digit string a client would send; any other spelling reaches it
@@ -576,6 +681,7 @@ const DECISION_PROBES = [
   // The metadata states only a length for a renamed file, so neither raw
   // surface can tell a dot segment from another name.
   jsonBody("updateItemFile", "name ..", '{"name":".."}', "agree"),
+  ...BODY_PROBES,
 ];
 
 function pathParameterNames(operationId) {
@@ -620,6 +726,11 @@ describe("raw CLI and raw MCP reach the same decision", () => {
       }
       if (cli.decision === "reject") assert.equal(cli.exitCode, 1, "a CLI validation failure exits 1");
       if (cli.decision === "accept" && mcp.decision === "accept") assert.deepEqual(cli.requests[0], mcp.requests[0]);
+      if (probe.wire !== undefined) {
+        for (const result of [mcp, cli]) {
+          if (result.decision === "accept") assert.deepEqual(result.requests[0].body, probe.wire);
+        }
+      }
     });
   }
 });

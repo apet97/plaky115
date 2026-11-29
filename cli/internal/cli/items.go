@@ -173,7 +173,7 @@ type bulkUpdate struct {
 	SpaceID string
 	BoardID string
 	ItemID  string
-	Body    map[string]any
+	Body    any
 }
 
 func parseBulkUpdates(cmd *cobra.Command, file string) ([]bulkUpdate, []string, error) {
@@ -205,10 +205,11 @@ func parseBulkUpdates(cmd *cobra.Command, file string) ([]bulkUpdate, []string, 
 		body, present := record["body"]
 		if !present {
 			details = append(details, path+"/body: required")
-		} else if typed, ok := body.(map[string]any); ok {
-			updates[index].Body = typed
-		} else {
+		} else if _, ok := body.(map[string]any); !ok {
 			details = append(details, path+"/body: expected JSON object")
+		} else if updates[index].Body, err = plakysdk.UpdateItemFieldsBody.Normalize(body); err != nil {
+			// The same check raw --body gets, made before any entry is written.
+			details = append(details, path+"/body: "+err.Error())
 		}
 		if len(details) > 0 {
 			validationErrors[index] = strings.Join(details, "; ")

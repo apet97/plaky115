@@ -67,6 +67,46 @@ func TestRunPartialBatchReportsInvalidEntries(t *testing.T) {
 	}
 }
 
+// A bulk entry body is checked against the updateItemFields schema before any
+// entry is written, exactly as raw --body is. The operation states no property
+// constraint today, so the test installs one to observe the check.
+func TestBulkUpdateChecksEveryBodyAgainstTheOperationSchemaBeforeWriting(t *testing.T) {
+	generated := plakysdk.UpdateItemFieldsBody
+	plakysdk.UpdateItemFieldsBody = plakysdk.BodySchema{Required: true, Fields: []plakysdk.BodyField{
+		{Name: "name", Required: true, Kind: plakysdk.BodyString, MinLength: 1},
+		{Name: "groupId", Kind: plakysdk.BodyID},
+	}}
+	t.Cleanup(func() { plakysdk.UpdateItemFieldsBody = generated })
+
+	var sent []string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		raw, _ := io.ReadAll(r.Body)
+		sent = append(sent, string(raw))
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"id":2}`))
+	}))
+	defer server.Close()
+	run := func(batch string) (int, string) {
+		path := filepath.Join(t.TempDir(), "batch.json")
+		if err := os.WriteFile(path, []byte(batch), 0600); err != nil {
+			t.Fatal(err)
+		}
+		var out, stderr bytes.Buffer
+		code := Run([]string{"--api-key", "ci-stub", "--server-url", server.URL, "items-bulk-update", "--file", path}, &out, &stderr)
+		return code, out.String()
+	}
+
+	code, report := run(`[{"spaceId":1,"boardId":1,"itemId":2,"body":{"name":"ok"}},{"spaceId":1,"boardId":1,"itemId":3,"body":{"name":""}}]`)
+	if code != 1 || len(sent) != 0 || !strings.Contains(report, `bulk update /1/body: JSON body property \"name\" must have at least 1 character(s)`) || !strings.Contains(report, `"unattempted"`) {
+		t.Fatalf("exit %d, requests %v, report %s", code, sent, report)
+	}
+
+	code, report = run(`[{"spaceId":1,"boardId":1,"itemId":2,"body":{"name":"ok","groupId":"9223372036854775807"}}]`)
+	if code != 0 || len(sent) != 1 || sent[0] != `{"groupId":9223372036854775807,"name":"ok"}` {
+		t.Fatalf("exit %d, requests %v, report %s", code, sent, report)
+	}
+}
+
 func TestCanceledStdinConsumers(t *testing.T) {
 	for _, args := range [][]string{
 		{"doctor", "--api-key-stdin"},

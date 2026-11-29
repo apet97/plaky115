@@ -181,7 +181,7 @@ func RunCreateItemGroup(ctx context.Context, cmd *cobra.Command, getClient func(
 	if err != nil {
 		return err
 	}
-	jsonBody, err := jsonBodyFlag(cmd, true, "title", "color")
+	jsonBody, err := jsonBodyFlag(cmd, plakysdk.CreateItemGroupBody)
 	if err != nil {
 		return err
 	}
@@ -279,7 +279,7 @@ func RunUpdateItemGroup(ctx context.Context, cmd *cobra.Command, getClient func(
 	if err != nil {
 		return err
 	}
-	jsonBody, err := jsonBodyFlag(cmd, true, "title", "ranking", "color")
+	jsonBody, err := jsonBodyFlag(cmd, plakysdk.UpdateItemGroupBody)
 	if err != nil {
 		return err
 	}
@@ -417,7 +417,7 @@ func RunCreateItem(ctx context.Context, cmd *cobra.Command, getClient func(*cobr
 	if err != nil {
 		return err
 	}
-	jsonBody, err := jsonBodyFlag(cmd, true)
+	jsonBody, err := jsonBodyFlag(cmd, plakysdk.CreateItemBody)
 	if err != nil {
 		return err
 	}
@@ -560,7 +560,7 @@ func RunCreateItemComment(ctx context.Context, cmd *cobra.Command, getClient fun
 	if err != nil {
 		return err
 	}
-	jsonBody, err := jsonBodyFlag(cmd, true, "text")
+	jsonBody, err := jsonBodyFlag(cmd, plakysdk.CreateItemCommentBody)
 	if err != nil {
 		return err
 	}
@@ -639,7 +639,7 @@ func RunUpdateItemComment(ctx context.Context, cmd *cobra.Command, getClient fun
 	if err != nil {
 		return err
 	}
-	jsonBody, err := jsonBodyFlag(cmd, true, "text")
+	jsonBody, err := jsonBodyFlag(cmd, plakysdk.UpdateItemCommentBody)
 	if err != nil {
 		return err
 	}
@@ -683,7 +683,7 @@ func RunReplaceCommentReactions(ctx context.Context, cmd *cobra.Command, getClie
 	if err != nil {
 		return err
 	}
-	jsonBody, err := jsonBodyFlag(cmd, true, "reactions")
+	jsonBody, err := jsonBodyFlag(cmd, plakysdk.ReplaceCommentReactionsBody)
 	if err != nil {
 		return err
 	}
@@ -723,7 +723,7 @@ func RunUpdateItemFields(ctx context.Context, cmd *cobra.Command, getClient func
 	if err != nil {
 		return err
 	}
-	jsonBody, err := jsonBodyFlag(cmd, true)
+	jsonBody, err := jsonBodyFlag(cmd, plakysdk.UpdateItemFieldsBody)
 	if err != nil {
 		return err
 	}
@@ -766,7 +766,7 @@ func RunUpdateItemField(ctx context.Context, cmd *cobra.Command, getClient func(
 	if err != nil {
 		return err
 	}
-	jsonBody, err := jsonBodyFlag(cmd, true, "value")
+	jsonBody, err := jsonBodyFlag(cmd, plakysdk.UpdateItemFieldBody)
 	if err != nil {
 		return err
 	}
@@ -953,7 +953,7 @@ func RunUpdateItemFile(ctx context.Context, cmd *cobra.Command, getClient func(*
 	if err != nil {
 		return err
 	}
-	jsonBody, err := jsonBodyFlag(cmd, true, "name")
+	jsonBody, err := jsonBodyFlag(cmd, plakysdk.UpdateItemFileBody)
 	if err != nil {
 		return err
 	}
@@ -1027,7 +1027,7 @@ func RunMoveItemToGroup(ctx context.Context, cmd *cobra.Command, getClient func(
 	if err != nil {
 		return err
 	}
-	jsonBody, err := jsonBodyFlag(cmd, true, "itemGroupId")
+	jsonBody, err := jsonBodyFlag(cmd, plakysdk.MoveItemToGroupBody)
 	if err != nil {
 		return err
 	}
@@ -1153,7 +1153,7 @@ func RunOverrideSubscriptions(ctx context.Context, cmd *cobra.Command, getClient
 	if err != nil {
 		return err
 	}
-	jsonBody, err := jsonBodyFlag(cmd, true, "userIds", "teamIds")
+	jsonBody, err := jsonBodyFlag(cmd, plakysdk.OverrideSubscriptionsBody)
 	if err != nil {
 		return err
 	}
