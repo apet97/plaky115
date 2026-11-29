@@ -1,0 +1,146 @@
+{
+  "description": [
+    "Cases for redacting the configured API key by exact value, in addition to the key pattern in plaky-api-key-cases.json.",
+    "Each case configures one key and redacts one text. A toolkit passes a case when redacting the text gives the expected text.",
+    "keyParts, inputParts and expectedParts are joined without a separator at run time, so the file never stores a complete token-shaped value.",
+    "inputPadding, when present, puts that many 'a' characters before the joined input and before the joined expected text.",
+    "note says what the case decides. Every expected text follows the rule below and nothing a single toolkit adds to it."
+  ],
+  "rule": [
+    "Trim the configured key as ECMAScript String.prototype.trim does.",
+    "Ignore the trimmed key when it is shorter than minimumKeyLength UTF-16 code units, when it is part of the marker text, or when the key pattern already covers all of it.",
+    "Otherwise replace every occurrence of the key as a JSON string escapes it (JSON.stringify without the quotes), then every occurrence of the key as written.",
+    "Then replace every match of the key pattern. Every replacement is the marker."
+  ],
+  "marker": "[REDACTED_PLAKY_API_KEY]",
+  "minimumKeyLength": 8,
+  "cases": [
+    {
+      "name": "no-recognizable-shape",
+      "keyParts": ["not-a-prefixed-fixture-value"],
+      "inputParts": ["{\"message\":\"bad key ", "not-a-prefixed-fixture-value", "\"}"],
+      "expectedParts": ["{\"message\":\"bad key ", "[REDACTED_PLAKY_API_KEY]", "\"}"],
+      "note": "Only the exact value identifies a key the pattern does not describe."
+    },
+    {
+      "name": "mid-sentence-reflection",
+      "keyParts": ["opaque-key-0001"],
+      "inputParts": ["the key opaque-key-0001 was rejected; opaque-key-0001 is unknown"],
+      "expectedParts": ["the key ", "[REDACTED_PLAKY_API_KEY]", " was rejected; ", "[REDACTED_PLAKY_API_KEY]", " is unknown"],
+      "note": "Every occurrence is replaced wherever it stands in the text."
+    },
+    {
+      "name": "shaped-head-with-a-tail-outside-the-grammar",
+      "keyParts": ["pl", "k_", "abc+tail/=="],
+      "inputParts": ["key ", "pl", "k_", "abc+tail/==", " end"],
+      "expectedParts": ["key ", "[REDACTED_PLAKY_API_KEY]", " end"],
+      "note": "The pattern alone would stop at '+' and leave the tail. The exact value is replaced first, so the whole key goes."
+    },
+    {
+      "name": "well-formed-key-followed-by-pattern-characters",
+      "keyParts": ["pl", "k_", "abc12345"],
+      "inputParts": ["key ", "pl", "k_", "abc12345XYZ", " end"],
+      "expectedParts": ["key ", "[REDACTED_PLAKY_API_KEY]", " end"],
+      "note": "The pattern covers this key in full, so it gets no exact entry. The pattern then takes the longer run as one value: one marker, not a marker followed by XYZ."
+    },
+    {
+      "name": "json-escaped",
+      "keyParts": ["quote\"back\\slash"],
+      "inputParts": ["{\"message\":\"quote\\\"back\\\\slash\"}"],
+      "expectedParts": ["{\"message\":\"", "[REDACTED_PLAKY_API_KEY]", "\"}"],
+      "note": "Serialized JSON spells the key's quote and backslash with escapes."
+    },
+    {
+      "name": "quote-and-backslash-in-both-spellings",
+      "keyParts": ["quote\"back\\slash"],
+      "inputParts": ["raw quote\"back\\slash, escaped quote\\\"back\\\\slash"],
+      "expectedParts": ["raw ", "[REDACTED_PLAKY_API_KEY]", ", escaped ", "[REDACTED_PLAKY_API_KEY]"],
+      "note": "The escaped spelling and the key as written are both replaced."
+    },
+    {
+      "name": "padded",
+      "keyParts": [" \topaque-key-0001\r\n"],
+      "inputParts": ["saw opaque-key-0001."],
+      "expectedParts": ["saw ", "[REDACTED_PLAKY_API_KEY]", "."],
+      "note": "An HTTP client sends the key without the surrounding whitespace, so that is the value to find."
+    },
+    {
+      "name": "padded-with-unicode-whitespace",
+      "keyParts": ["\u00a0\ufeffopaque-key-0001\u2028\u3000"],
+      "inputParts": ["saw opaque-key-0001."],
+      "expectedParts": ["saw ", "[REDACTED_PLAKY_API_KEY]", "."],
+      "note": "The trim is the ECMAScript one: no-break space, U+FEFF, the line and paragraph separators and every space separator are whitespace."
+    },
+    {
+      "name": "next-line-character-is-not-whitespace",
+      "keyParts": ["\u0085opaque-key-0001"],
+      "inputParts": ["a \u0085opaque-key-0001 b opaque-key-0001"],
+      "expectedParts": ["a ", "[REDACTED_PLAKY_API_KEY]", " b opaque-key-0001"],
+      "note": "U+0085 is not ECMAScript whitespace, so it stays part of the key. Go's unicode.IsSpace would trim it."
+    },
+    {
+      "name": "seven-characters-ignored",
+      "keyParts": ["abcdefg"],
+      "inputParts": ["saw abcdefg here"],
+      "expectedParts": ["saw abcdefg here"],
+      "note": "A value shorter than the minimum is too likely to be ordinary text."
+    },
+    {
+      "name": "seven-characters-once-trimmed",
+      "keyParts": ["  abcdefg  "],
+      "inputParts": ["saw abcdefg here"],
+      "expectedParts": ["saw abcdefg here"],
+      "note": "The length is measured after the trim."
+    },
+    {
+      "name": "eight-characters-redacted",
+      "keyParts": ["abcdefgh"],
+      "inputParts": ["saw abcdefgh here"],
+      "expectedParts": ["saw ", "[REDACTED_PLAKY_API_KEY]", " here"],
+      "note": "The shortest key that is remembered."
+    },
+    {
+      "name": "seven-non-ascii-characters-ignored",
+      "keyParts": ["\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9"],
+      "inputParts": ["saw \u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9 here"],
+      "expectedParts": ["saw \u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9 here"],
+      "note": "Seven UTF-16 code units. It is fourteen UTF-8 bytes, so a byte count would remember it."
+    },
+    {
+      "name": "four-astral-characters-redacted",
+      "keyParts": ["\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00"],
+      "inputParts": ["saw \ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00 here"],
+      "expectedParts": ["saw ", "[REDACTED_PLAKY_API_KEY]", " here"],
+      "note": "Eight UTF-16 code units in four code points, so a code-point count would ignore it."
+    },
+    {
+      "name": "part-of-the-marker-ignored",
+      "keyParts": ["REDACTED_PLAKY"],
+      "inputParts": ["[REDACTED_PLAKY_API_KEY]", " REDACTED_PLAKY"],
+      "expectedParts": ["[REDACTED_PLAKY_API_KEY]", " REDACTED_PLAKY"],
+      "note": "Remembering it would rewrite every marker, and text redacted twice would grow a marker inside a marker."
+    },
+    {
+      "name": "unusual-escape-is-not-matched",
+      "keyParts": ["not-a-prefixed-fixture-value"],
+      "inputParts": ["{\"message\":\"saw \\u006eot-a-prefixed-fixture-value\"}"],
+      "expectedParts": ["{\"message\":\"saw \\u006eot-a-prefixed-fixture-value\"}"],
+      "note": "A known limit, stated as the expected result: text is matched in two spellings only. A sender that escapes a character no serializer needs to escape is found only after the string is decoded."
+    },
+    {
+      "name": "digits-only-key-in-text",
+      "keyParts": ["123456789"],
+      "inputParts": ["item 91234567893 failed: {\"id\":91234567893}"],
+      "expectedParts": ["item 9", "[REDACTED_PLAKY_API_KEY]", "3 failed: {\"id\":9", "[REDACTED_PLAKY_API_KEY]", "3}"],
+      "note": "The text rule does not know JSON: it is for free text. A toolkit must not run it over serialized JSON that it then emits or parses as JSON. Structured values are redacted one string at a time and a number is never altered; each toolkit proves that in its own tests."
+    },
+    {
+      "name": "long-text-before-the-key",
+      "keyParts": ["not-a-prefixed-fixture-value"],
+      "inputPadding": 4090,
+      "inputParts": ["not-a-prefixed-fixture-value"],
+      "expectedParts": ["[REDACTED_PLAKY_API_KEY]"],
+      "note": "The key straddles a 4096-byte display bound. Redaction comes before any truncation, so no toolkit may cut the text first and leave the head of the key. The Go CLI's bound is checked on this case by its own loader."
+    }
+  ]
+}

@@ -9,6 +9,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf16"
 	"unicode/utf8"
 )
 
@@ -18,44 +20,89 @@ const (
 	MaxErrorDisplayBytes  = 4 * 1024
 )
 
-// MinExactRedactionBytes is the shortest configured API key that is redacted by
-// exact value. Replacing every occurrence of a shorter value would shred
-// unrelated text and mark where the value occurs.
-const MinExactRedactionBytes = 8
+// MinExactRedactionLength is the shortest configured API key, in UTF-16 code
+// units, that is redacted by exact value. A shorter value is too likely to be
+// ordinary text.
+const MinExactRedactionLength = 8
 
 var apiKeyPattern = regexp.MustCompile(`plk_[A-Za-z0-9_-]+`)
 
 // Redactor removes API keys from text: anything shaped like a Plaky key and,
 // when built with NewRedactor, the exact configured key whatever its shape.
 // The zero value redacts by shape only.
-type Redactor struct{ exact *strings.Replacer }
-
-// NewRedactor returns a Redactor that also removes apiKey by exact value, as
-// written and as a JSON string escapes it. The value is the key as net/http
-// sends it in a header: without surrounding whitespace.
-func NewRedactor(apiKey string) Redactor {
-	apiKey = strings.Trim(apiKey, " \t\r\n")
-	if len(apiKey) < MinExactRedactionBytes {
-		return Redactor{}
-	}
-	pairs := []string{apiKey, apiKeyRedactionMarker}
-	var escaped strings.Builder
-	encoder := json.NewEncoder(&escaped)
-	encoder.SetEscapeHTML(false)
-	if err := encoder.Encode(apiKey); err == nil {
-		// Encode writes the quoted string and a newline.
-		if inner := escaped.String()[1 : escaped.Len()-2]; inner != apiKey {
-			pairs = append(pairs, inner, apiKeyRedactionMarker)
-		}
-	}
-	return Redactor{exact: strings.NewReplacer(pairs...)}
+//
+// The rule is the TypeScript SDK's (sdk/src/runtime/internal/secrets.ts), and
+// test/fixtures/security/plaky-configured-key-cases.json holds both to it.
+type Redactor struct {
+	// forms are the spellings of the configured key to replace, longest first.
+	forms []string
 }
 
-// Redact replaces the exact key first: a key whose tail lies outside the key
-// grammar would otherwise lose only its recognizable head.
+// NewRedactor returns a Redactor that also removes apiKey by exact value. The
+// key is trimmed first: an HTTP client sends it without surrounding whitespace.
+// A key that is too short, that is part of the marker, or that the key pattern
+// already covers in full adds nothing and is not remembered.
+func NewRedactor(apiKey string) Redactor {
+	key := strings.TrimFunc(apiKey, isECMAScriptWhitespace)
+	if len(utf16.Encode([]rune(key))) < MinExactRedactionLength ||
+		strings.Contains(apiKeyRedactionMarker, key) ||
+		apiKeyPattern.ReplaceAllString(key, "") == "" {
+		return Redactor{}
+	}
+	if escaped := jsonStringEscape(key); escaped != key {
+		return Redactor{forms: []string{escaped, key}}
+	}
+	return Redactor{forms: []string{key}}
+}
+
+// isECMAScriptWhitespace reports what String.prototype.trim removes: the
+// WhiteSpace and LineTerminator code points. It differs from unicode.IsSpace,
+// which takes U+0085 and leaves U+FEFF.
+func isECMAScriptWhitespace(r rune) bool {
+	switch r {
+	case '\t', '\n', '\v', '\f', '\r', 0xFEFF, 0x2028, 0x2029:
+		return true
+	}
+	return unicode.Is(unicode.Zs, r)
+}
+
+// jsonStringEscape spells s as JSON.stringify does inside the quotes: only the
+// quote, the backslash and the C0 controls are escaped. encoding/json also
+// escapes U+2028 and U+2029, which would be a spelling the SDK does not match.
+func jsonStringEscape(s string) string {
+	var out strings.Builder
+	for _, r := range s {
+		switch r {
+		case '"', '\\':
+			out.WriteByte('\\')
+			out.WriteRune(r)
+		case '\b':
+			out.WriteString(`\b`)
+		case '\f':
+			out.WriteString(`\f`)
+		case '\n':
+			out.WriteString(`\n`)
+		case '\r':
+			out.WriteString(`\r`)
+		case '\t':
+			out.WriteString(`\t`)
+		default:
+			if r < 0x20 {
+				fmt.Fprintf(&out, `\u%04x`, r)
+			} else {
+				out.WriteRune(r)
+			}
+		}
+	}
+	return out.String()
+}
+
+// Redact replaces the configured key in each spelling, then anything shaped
+// like a key. The exact value goes first: a key whose tail lies outside the
+// key grammar would otherwise lose only its recognizable head.
 func (r Redactor) Redact(s string) string {
-	if r.exact != nil {
-		s = r.exact.Replace(s)
+	for _, form := range r.forms {
+		s = strings.ReplaceAll(s, form, apiKeyRedactionMarker)
 	}
 	return apiKeyPattern.ReplaceAllString(s, apiKeyRedactionMarker)
 }

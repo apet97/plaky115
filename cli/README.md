@@ -158,8 +158,10 @@ HTTP client, so a refused connection also reports `4`. Only a 4xx other than
 
 Error text, in either format and in the `items-bulk-update` report, replaces
 anything shaped like a Plaky API key with `[REDACTED_PLAKY_API_KEY]`. It also
-replaces the exact configured key, whatever its shape, when the key is at
-least 8 bytes long. Successful response data on stdout is printed as received.
+replaces the exact configured key, whatever its shape, by the rule the SDK
+uses: the key is trimmed, and it is matched as written and as JSON escapes it
+when it is at least 8 characters long. Successful response data on stdout is
+printed as received.
 
 `--json` prints an error as one JSON object on stderr:
 `{"error":{"message":"..."}}`. It adds `category`, `status`, `requestId`, and

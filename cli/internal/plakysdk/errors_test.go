@@ -23,23 +23,81 @@ type redactionCorpus struct {
 
 func loadRedactionCorpus(t *testing.T) redactionCorpus {
 	t.Helper()
+	var corpus redactionCorpus
+	readSecurityFixture(t, "plaky-api-key-cases.json", &corpus)
+	return corpus
+}
+
+// readSecurityFixture decodes a shared redaction corpus. Both corpora spell
+// token-shaped values in parts, so neither file holds one.
+func readSecurityFixture(t *testing.T, name string, corpus any) {
+	t.Helper()
 	_, filename, _, ok := runtime.Caller(0)
 	if !ok {
 		t.Fatal("resolve test fixture location")
 	}
-	path := filepath.Join(filepath.Dir(filename), "..", "..", "..", "test", "fixtures", "security", "plaky-api-key-cases.json")
-	source, err := os.ReadFile(path)
+	source, err := os.ReadFile(filepath.Join(filepath.Dir(filename), "..", "..", "..", "test", "fixtures", "security", name))
 	if err != nil {
 		t.Fatalf("read redaction corpus: %v", err)
 	}
 	if apiKeyPattern.Match(source) {
 		t.Fatal("redaction corpus contains a complete token-shaped value")
 	}
-	var corpus redactionCorpus
-	if err := json.Unmarshal(source, &corpus); err != nil {
+	if err := json.Unmarshal(source, corpus); err != nil {
 		t.Fatalf("decode redaction corpus: %v", err)
 	}
-	return corpus
+}
+
+// The configured-key corpus is shared with the TypeScript SDK: the same key
+// must be remembered or ignored, and the same text produced, by both.
+func TestRedactorConfiguredKeyCorpus(t *testing.T) {
+	var corpus struct {
+		Marker           string `json:"marker"`
+		MinimumKeyLength int    `json:"minimumKeyLength"`
+		Cases            []struct {
+			Name          string   `json:"name"`
+			KeyParts      []string `json:"keyParts"`
+			InputPadding  int      `json:"inputPadding"`
+			InputParts    []string `json:"inputParts"`
+			ExpectedParts []string `json:"expectedParts"`
+			Note          string   `json:"note"`
+		} `json:"cases"`
+	}
+	readSecurityFixture(t, "plaky-configured-key-cases.json", &corpus)
+	if corpus.Marker != apiKeyRedactionMarker || corpus.MinimumKeyLength != MinExactRedactionLength || len(corpus.Cases) == 0 {
+		t.Fatalf("corpus marker %q, minimum %d, %d cases", corpus.Marker, corpus.MinimumKeyLength, len(corpus.Cases))
+	}
+	for _, entry := range corpus.Cases {
+		t.Run(entry.Name, func(t *testing.T) {
+			if entry.Note == "" {
+				t.Fatal("the case does not say what it decides")
+			}
+			key := strings.Join(entry.KeyParts, "")
+			padding := strings.Repeat("a", entry.InputPadding)
+			input := padding + strings.Join(entry.InputParts, "")
+			want := padding + strings.Join(entry.ExpectedParts, "")
+			redactor := NewRedactor(key)
+			got := redactor.Redact(input)
+			if got != want {
+				t.Fatalf("Redact() = %q, want %q", got, want)
+			}
+			if again := redactor.Redact(got); again != got {
+				t.Fatalf("redacting twice changed the text to %q", again)
+			}
+			// The Go CLI bounds what it prints. The bound comes after
+			// redaction, so a key that straddles it is never cut into a
+			// readable head.
+			if entry.InputPadding > 0 {
+				for shift := -len(key); shift <= len(key); shift++ {
+					text := strings.Repeat("a", entry.InputPadding+shift) + strings.Join(entry.InputParts, "")
+					bounded := redactor.SafeErrorText(text)
+					if len(bounded) > MaxErrorDisplayBytes || strings.Contains(bounded, key[:4]) {
+						t.Fatalf("shift %d: %d bytes ending %q", shift, len(bounded), bounded[len(bounded)-40:])
+					}
+				}
+			}
+		})
+	}
 }
 
 func corpusCase(t *testing.T, corpus redactionCorpus, name string) string {
@@ -66,38 +124,29 @@ func TestRedactSecretsSharedCorpus(t *testing.T) {
 	}
 }
 
-func TestRedactorRemovesTheExactConfiguredKey(t *testing.T) {
+// Cases the shared corpus has no reason to carry: they concern how this
+// implementation spells the escaped form and what it does with no key.
+func TestRedactorEscapedFormsAndAbsentKey(t *testing.T) {
+	const (
+		lineSeparator = string(rune(0x2028))
+		noBreakSpace  = string(rune(0x00A0))
+	)
 	corpus := loadRedactionCorpus(t)
 	shaped := corpusCase(t, corpus, "stops-at-punctuation")
 	for name, test := range map[string]struct{ key, text, want string }{
-		"no recognizable shape":     {"not-a-prefixed-fixture-value", `{"message":"bad key not-a-prefixed-fixture-value"}`, `{"message":"bad key ` + corpus.Marker + `"}`},
-		"every occurrence":          {"opaque-key-0001", "opaque-key-0001 and opaque-key-0001", corpus.Marker + " and " + corpus.Marker},
-		"tail outside the grammar":  {shaped + "+tail/==", "key " + shaped + "+tail/== end", "key " + corpus.Marker + " end"},
-		"shape of another key":      {"opaque-key-0001", "other " + shaped, "other " + corpus.Marker + ".rest"},
-		"JSON-escaped":              {`quote"back\slash`, `{"message":"quote\"back\\slash"}`, `{"message":"` + corpus.Marker + `"}`},
-		"JSON-escaped trailing":     {`trailing-quote"`, `{"message":"trailing-quote\""}`, `{"message":"` + corpus.Marker + `"}`},
-		"configured with padding":   {" \topaque-key-0001\r\n", "saw opaque-key-0001.", "saw " + corpus.Marker + "."},
-		"short once trimmed":        {"  1234567  ", "id 1234567", "id 1234567"},
-		"shortest exact value":      {"12345678", "id 12345678", "id " + corpus.Marker},
-		"below the exact threshold": {"1234567", "id 1234567", "id 1234567"},
-		"one byte":                  {"a", "a banana", "a banana"},
-		"empty":                     {"", "nothing to find", "nothing to find"},
+		"shape of another key":   {"opaque-key-0001", "other " + shaped, "other " + corpus.Marker + ".rest"},
+		"escaped trailing quote": {`trailing-quote"`, `{"message":"trailing-quote\""}`, `{"message":"` + corpus.Marker + `"}`},
+		"escaped control":        {"tab\there\x01\x1f", `{"message":"tab\there\u0001\u001f"}`, `{"message":"` + corpus.Marker + `"}`},
+		// JSON.stringify leaves U+2028 as it is; encoding/json escapes it.
+		"separator not escaped": {"line" + lineSeparator + "separator", "raw line" + lineSeparator + "separator, escaped line\\u2028separator", "raw " + corpus.Marker + ", escaped line\\u2028separator"},
+		"empty":                 {"", "nothing to find", "nothing to find"},
+		"whitespace only":       {" \t" + noBreakSpace + " ", "nothing " + noBreakSpace + " to find", "nothing " + noBreakSpace + " to find"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			if got := NewRedactor(test.key).Redact(test.text); got != test.want {
 				t.Fatalf("Redact() = %q, want %q", got, test.want)
 			}
 		})
-	}
-
-	// The bound is applied after redaction: a key that straddles it is never
-	// cut into a readable prefix.
-	const key = "not-a-prefixed-fixture-value"
-	for padding := MaxErrorDisplayBytes - len(key) - 2; padding <= MaxErrorDisplayBytes; padding++ {
-		got := NewRedactor(key).SafeErrorText(strings.Repeat("a", padding) + key)
-		if len(got) > MaxErrorDisplayBytes || strings.Contains(got, key[:4]) {
-			t.Fatalf("padding %d: %d bytes ending %q", padding, len(got), got[len(got)-40:])
-		}
 	}
 }
 
