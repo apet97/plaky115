@@ -240,9 +240,10 @@ npx --yes plaky115-mcp --transport http --host 0.0.0.0 \
 - **Pipelining.** Keep-alive reuse works when each request follows the
   previous response. A pipelined request is refused and its body discarded;
   the connection closes after the earlier response, so a dispatched write
-  still returns its receipt. A malformed request behind an unfinished response
-  gets no answer and closes the connection the same way. A pipelined `CONNECT`
-  drops the connection at once and counts as a cancellation.
+  still returns its receipt. Malformed input behind a fully received request
+  gets no answer of its own; the connection closes after that request's
+  response. A pipelined `CONNECT` drops the connection at once and counts as a
+  cancellation.
 - **Cancellation.** Closing the connection before the response completes
   cancels that request. An in-flight Plaky read is aborted and a write that
   has not been dispatched is not sent. A write that was already dispatched

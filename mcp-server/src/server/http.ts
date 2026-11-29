@@ -246,22 +246,23 @@ export async function startPlakyHttpServer(opts: HttpServerOptions): Promise<Pla
   const draining = new Set<Promise<void>>();
   // A connection carries one exchange at a time. Node emits a pipelined request while the response ahead of it
   // still owns the socket and can close it, which would drop the response of a write that was already dispatched.
-  // `outstanding` holds the last response started on each connection until it closes; `faulted` marks a
-  // connection to drop once that response has closed.
-  const outstanding = new WeakMap<Duplex, ServerResponse>();
+  // `outstanding` holds the last exchange started on each connection until its response closes, and whether it
+  // is served or was refused; `faulted` marks a connection to drop once a response on it has closed.
+  const outstanding = new WeakMap<Duplex, { req: IncomingMessage; res: ServerResponse; served: boolean }>();
   const faulted = new WeakSet<Duplex>();
-  const claim = (socket: Duplex, res: ServerResponse): boolean => {
-    const free = socket.writable && !outstanding.has(socket);
-    outstanding.set(socket, res);
+  const claim = (req: IncomingMessage, res: ServerResponse): boolean => {
+    const { socket } = req;
+    const served = socket.writable && !outstanding.has(socket);
+    outstanding.set(socket, { req, res, served });
     res.once("close", () => {
-      if (outstanding.get(socket) === res) outstanding.delete(socket);
+      if (outstanding.get(socket)?.res === res) outstanding.delete(socket);
       if (faulted.has(socket)) socket.destroy();
     });
-    return free;
+    return served;
   };
   const server = createServer({ requireHostHeader: false, headersTimeout: 15_000, requestTimeout: 120_000, keepAliveTimeout: 5_000 },
     (req, res) => {
-      if (!claim(req.socket, res)) {
+      if (!claim(req, res)) {
         // Refused before any check and never served. Its body is discarded so the socket keeps being read and
         // the earlier request's disconnect is still observed. The send may never settle, so nothing awaits it.
         req.resume();
@@ -275,13 +276,16 @@ export async function startPlakyHttpServer(opts: HttpServerOptions): Promise<Pla
       void exchange.finally(() => draining.delete(exchange));
     });
   server.on("checkExpectation", (req, res) => {
-    claim(req.socket, res);
+    claim(req, res);
     res.setHeader("connection", "close");
     void sendResponse(res, rejection(417, "Expectation failed")).catch(() => res.destroy());
   });
   server.on("clientError", (_err, socket) => {
-    if (outstanding.has(socket)) {
-      // Writing here would precede the outstanding response and end the socket under it.
+    const last = outstanding.get(socket);
+    // An error while the served request is still arriving belongs to that request, which has dispatched nothing,
+    // and is answered at once. Any other error lies behind a response that is still owed: writing here would
+    // precede that response and end the socket under it.
+    if (last && (!last.served || last.req.complete)) {
       faulted.add(socket);
       return;
     }

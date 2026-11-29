@@ -509,11 +509,16 @@ function rawRequest(server, { headers, body }, extra = {}, payload = body) {
   return `POST ${server.path} HTTP/1.1\r\n${lines.join("")}\r\n${payload}`;
 }
 
-function overLimitChunked(server, call) {
-  const parts = [call.body, " ".repeat(2049 - Buffer.byteLength(call.body))];
-  const payload = parts.map(part => `${part.length.toString(16)}\r\n${part}\r\n`).join("") + "0\r\n\r\n";
+function chunkedRequest(server, call, payload) {
   return rawRequest(server, call, { "content-length": undefined, "transfer-encoding": "chunked" }, payload);
 }
+
+function overLimitChunked(server, call) {
+  const parts = [call.body, " ".repeat(2049 - Buffer.byteLength(call.body))];
+  return chunkedRequest(server, call, parts.map(part => `${part.length.toString(16)}\r\n${part}\r\n`).join("") + "0\r\n\r\n");
+}
+
+const badChunk = (server, call) => chunkedRequest(server, call, "not-a-chunk-size\r\n");
 
 function takeResponse(buffer) {
   const split = buffer.indexOf("\r\n\r\n");
@@ -618,6 +623,7 @@ test("a dispatched write keeps its receipt when another request is pipelined beh
     ["chunked body over the limit", overLimitChunked(server, itemWrite), true],
     ["second write", write, true],
     ["other route", write.replace(server.path, "/other"), true],
+    ["malformed body", badChunk(server, itemWrite), true],
     ["malformed request", "NOT HTTP\r\n\r\n", false],
   ]) {
     hold = Promise.withResolvers();
@@ -634,6 +640,20 @@ test("a dispatched write keeps its receipt when another request is pipelined beh
     if (refused) checkPipelineRefusal(rest[0]);
     assert.deepEqual(fixture.wire(), Array(dispatched).fill(itemsPath), label);
   }
+});
+
+test("a malformed body on a connection's only request is still answered 400 at once", { timeout: 15000 }, async t => {
+  const fixture = await connectionFixture(t);
+  const { server } = fixture;
+  for (const [label, text] of [["no request", "NOT HTTP\r\n\r\n"], ["bad chunk size", badChunk(server, itemWrite)]]) {
+    const { socket, closed } = rawConnection(t, server);
+    socket.write(text);
+    const responses = await Promise.race([closed, delay(2000, undefined, { ref: false })]);
+    assert.ok(responses, `${label}: the connection was left open`);
+    assert.deepEqual(responses.map(response => [response.status, response.headers.connection, response.text]), [[400, "close", ""]], label);
+    checkHeaders({ headers: new Headers(responses[0].headers) });
+  }
+  assert.deepEqual(fixture.wire(), []);
 });
 
 test("a pipelined pair of reads answers the first and refuses the second", { timeout: 15000 }, async t => {
