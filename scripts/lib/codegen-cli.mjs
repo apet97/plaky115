@@ -69,7 +69,15 @@ export function buildRawRoot(ops) {
   lines.push(`type ClientFactory func(*cobra.Command) (*plakysdk.Client, error)`);
   lines.push(``);
   lines.push(`func NewRawRoot(getClient ClientFactory) *cobra.Command {`);
-  lines.push(`\troot := &cobra.Command{Use: "raw", Short: "Direct Plaky API operations (one command per OpenAPI operation)."}`);
+  // Cobra answers a mistyped subcommand of a group that has no Run function by
+  // printing help and exiting 0. A runnable group that takes no positional
+  // arguments reports an unknown command; the bare group still prints its help.
+  lines.push(`\troot := &cobra.Command{`);
+  lines.push(`\t\tUse: "raw",`);
+  lines.push(`\t\tShort: "Direct Plaky API operations (one command per OpenAPI operation).",`);
+  lines.push(`\t\tArgs: cobra.NoArgs,`);
+  lines.push(`\t\tRunE: func(cmd *cobra.Command, _ []string) error { return cmd.Help() },`);
+  lines.push(`\t}`);
   for (const op of ops) lines.push(`\troot.AddCommand(new${cap(op.operationId)}Cmd(getClient))`);
   lines.push(`\treturn root`);
   lines.push(`}`);

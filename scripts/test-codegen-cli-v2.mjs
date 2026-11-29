@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 import { spawnSync } from "node:child_process";
 import { test } from "node:test";
 
-import { buildCobraCommand, buildGoOperations, buildGoRunners } from "./lib/codegen-cli.mjs";
+import { buildCobraCommand, buildGoOperations, buildGoRunners, buildRawRoot } from "./lib/codegen-cli.mjs";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 
@@ -154,6 +154,14 @@ test("Go generators enforce and advertise array item enums for both array serial
     assertGofmt(generated);
   }
   assert.match(buildCobraCommand(metadata), /StringArray\("expand", nil, "Relationships to expand\. Allowed values: board, group\."\)/);
+});
+
+test("generated raw root rejects an unknown subcommand and prints help when bare", () => {
+  const generated = buildRawRoot(cases.map(([, metadata]) => metadata));
+  assert.match(generated, /root := &cobra\.Command\{\n\t\tUse:\s+"raw",\n\t\tShort:[^\n]+\n\t\tArgs:\s+cobra\.NoArgs,\n\t\tRunE:\s+func\(cmd \*cobra\.Command, _ \[\]string\) error \{ return cmd\.Help\(\) \},\n\t\}/);
+  assertGofmt(generated);
+  const handWritten = readFileSync(join(root, "cli/internal/cli/root.go"), "utf8");
+  assert.doesNotMatch(handWritten, /rejectUnknownSubcommands|rawRoot\.(?:Args|RunE)/);
 });
 
 function assertGofmt(source) {

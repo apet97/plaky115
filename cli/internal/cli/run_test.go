@@ -13,7 +13,25 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/apet97/plaky115-cli/internal/cli/raw"
+	"github.com/apet97/plaky115-cli/internal/plakysdk"
+	"github.com/spf13/cobra"
 )
+
+func TestGeneratedRawRootRejectsUnknownSubcommandWithoutAWrapper(t *testing.T) {
+	// Cobra checks subcommand names only on a parentless command, so the
+	// generated group is mounted the way the root command mounts it.
+	parent := &cobra.Command{Use: "plaky115", SilenceUsage: true, SilenceErrors: true}
+	parent.AddCommand(raw.NewRawRoot(func(*cobra.Command) (*plakysdk.Client, error) { return nil, errors.New("unused") }))
+	var stdout, stderr bytes.Buffer
+	parent.SetOut(&stdout)
+	parent.SetErr(&stderr)
+	parent.SetArgs([]string{"raw", "get-curent-user"})
+	if err := parent.Execute(); err == nil || !strings.Contains(err.Error(), `unknown command "get-curent-user" for "plaky115 raw"`) || stdout.Len() != 0 {
+		t.Fatalf("error %v, stdout %q", err, &stdout)
+	}
+}
 
 func TestRunJSONErrorEnvelopeOnStderr(t *testing.T) {
 	var stdout, stderr bytes.Buffer

@@ -60,9 +60,7 @@ func newRootCommand(onWriteDispatch func()) (*cobra.Command, error) {
 		return client.WithWriteDispatchObserver(onWriteDispatch), nil
 	}
 
-	rawRoot := raw.NewRawRoot(getClient)
-	rejectUnknownSubcommands(rawRoot)
-	root.AddCommand(rawRoot)
+	root.AddCommand(raw.NewRawRoot(getClient))
 	root.AddCommand(newDoctorCommand())
 	root.AddCommand(newWorkspaceMapCommand(getClient))
 	root.AddCommand(newFindCommand(getClient))
@@ -83,15 +81,6 @@ func newRootCommand(onWriteDispatch func()) (*cobra.Command, error) {
 	root.AddCommand(newCompletionCommand(root))
 
 	return root, nil
-}
-
-// Cobra answers a mistyped subcommand of a command group that has no Run
-// function by printing help and exiting 0. Making the group runnable with no
-// positional arguments turns that into an unknown-command error; the bare group
-// still prints its help.
-func rejectUnknownSubcommands(group *cobra.Command) {
-	group.Args = cobra.NoArgs
-	group.RunE = func(cmd *cobra.Command, _ []string) error { return cmd.Help() }
 }
 
 func buildClient(root *cobra.Command) (*plakysdk.Client, error) {
