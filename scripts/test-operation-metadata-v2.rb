@@ -41,8 +41,9 @@ class OperationMetadataV2Test < Minitest::Test
     }
     destructive = %w[deleteItem deleteItemComment deleteItemGroup archiveItemGroup deleteItemFile overrideSubscriptions]
     additive = %w[createItem createItemComment createItemGroup uploadItemFile]
-    # A repeated move changed the item's ranking on every call (live 2026-11-29), so it is not idempotent.
-    repeatable = operations.map { |operation| operation.fetch("operationId") } - additive - ["moveItemToGroup"]
+    # The hint is true only where a live repeat left the read-back unchanged (2026-11-29): a repeated
+    # move changed the item's ranking, and a repeated comment update with the same text changed updatedAt.
+    repeatable = operations.map { |operation| operation.fetch("operationId") } - additive - %w[moveItemToGroup updateItemComment]
     operations.each do |operation|
       id = operation.fetch("operationId")
       assert operation.key?("request"), "#{id} request"
@@ -83,6 +84,7 @@ class OperationMetadataV2Test < Minitest::Test
       "updateItemGroup" => [color],
       "createItem" => [dependency],
       "moveItemToGroup" => [/Each call repositions the item: its ranking changes even when it is already in the destination group\./],
+      "updateItemComment" => [/A repeat with the same text still moves updatedAt\./],
     }.each do |id, patterns|
       patterns.each { |pattern| assert_match pattern, descriptions.fetch(id), id }
     end

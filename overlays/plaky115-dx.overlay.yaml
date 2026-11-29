@@ -471,7 +471,7 @@ actions:
       x-plaky115-compact-kind: comment
       x-plaky115-sensitive-output: false
       summary: Update item comment
-      description: Replace the text of one Plaky item comment.
+      description: Replace the text of one Plaky item comment. A repeat with the same text still moves updatedAt.
       x-plaky115-usage-example:
         title: Update item comment
         description: Replace a known comment's text.
@@ -494,7 +494,9 @@ actions:
         scopes: [write]
         readOnlyHint: false
         destructiveHint: true
-        idempotentHint: true
+        # Live-observed 2026-11-29: three updates with the same text each changed the
+        # comment's updatedAt and no other property.
+        idempotentHint: false
         openWorldHint: true
 
   - target: $.paths["/v1/public/spaces/{spaceId}/boards/{boardId}/items/{itemId}/comments/{itemCommentId}"].delete

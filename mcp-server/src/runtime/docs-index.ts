@@ -193,7 +193,7 @@ export const docsIndex: PlakyDocsEntry[] = [
     "id": "op:updateItemComment",
     "kind": "operation",
     "title": "Update item comment",
-    "text": "Update item comment\nReplace the text of one Plaky item comment.\nPath: PUT /v1/public/spaces/{spaceId}/boards/{boardId}/items/{itemId}/comments/{itemCommentId}\nMCP tool: plaky_update_item_comment\nScopes: write",
+    "text": "Update item comment\nReplace the text of one Plaky item comment. A repeat with the same text still moves updatedAt.\nPath: PUT /v1/public/spaces/{spaceId}/boards/{boardId}/items/{itemId}/comments/{itemCommentId}\nMCP tool: plaky_update_item_comment\nScopes: write",
     "operationId": "updateItemComment",
     "scopes": [
       "write"

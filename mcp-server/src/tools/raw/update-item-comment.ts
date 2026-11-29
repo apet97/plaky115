@@ -18,13 +18,13 @@ const output = rawOutput.extend({ receipts: z.array(z.unknown()) });
 export const updateItemCommentTool: McpToolDefinition = {
   name: "plaky_update_item_comment",
   title: "Update item comment",
-  description: "Replace the text of one Plaky item comment. Compact by default; includeRaw: true adds the full API payload, including reactions and replies.",
+  description: "Replace the text of one Plaky item comment. A repeat with the same text still moves updatedAt. Compact by default; includeRaw: true adds the full API payload, including reactions and replies.",
   scopes: ["write"],
   sensitiveOutput: false,
   annotations: {
     readOnlyHint: false,
     destructiveHint: true,
-    idempotentHint: true,
+    idempotentHint: false,
     openWorldHint: true,
   },
   inputSchema: args,
