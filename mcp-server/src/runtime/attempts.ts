@@ -3,6 +3,7 @@ import {
   type PlakyClient, type PlakyRequestOptions, type MutationErrorSummary, type MutationPhase,
   type MutationReceipt, type MutationReceiptStatus,
 } from "plaky115";
+import { redactEnvelopeName, redactEnvelopeValue } from "./compaction.js";
 import { int64Id } from "./ids.js";
 
 const MAX_ATTEMPT_TEXT_LENGTH = 1_024;
@@ -141,17 +142,17 @@ function freezeReceipts(receipts: readonly MutationReceipt[]): readonly Mutation
 function freezeReceipt(receipt: MutationReceipt): MutationReceipt {
   const targetIds = Object.freeze(
     Object.fromEntries(
-      Object.entries(receipt.targetIds).map(([key, value]) => [boundText(key, 128), boundText(String(value), 128, redactRecord)]),
+      Object.entries(receipt.targetIds).map(([key, value]) => [boundText(key, 128, redactEnvelopeName), boundText(String(value), 128, redactRecord)]),
     ),
   );
   const error = receipt.error === undefined
     ? undefined
     : Object.freeze({
-      name: boundText(receipt.error.name, 128),
+      name: boundText(receipt.error.name, 128, redactEnvelopeValue),
       message: boundText(receipt.error.message),
     });
   return Object.freeze({
-    operation: boundText(receipt.operation, 256),
+    operation: boundText(receipt.operation, 256, redactEnvelopeValue),
     index: receipt.index,
     status: receipt.status,
     attempted: receipt.attempted,
@@ -165,7 +166,7 @@ function freezeReceipt(receipt: MutationReceipt): MutationReceipt {
 function mutationErrorSummary(error: unknown): MutationErrorSummary {
   const name = error instanceof Error && error.name.length > 0 ? error.name : "Error";
   const message = error instanceof Error && error.message.length > 0 ? error.message : "Mutation failed.";
-  return Object.freeze({ name: boundText(name, 128), message: boundText(message) });
+  return Object.freeze({ name: boundText(name, 128, redactEnvelopeValue), message: boundText(message) });
 }
 
 function aggregatePhase(receipts: readonly MutationReceipt[]): MutationPhase {
@@ -177,8 +178,9 @@ function aggregatePhase(receipts: readonly MutationReceipt[]): MutationPhase {
 }
 
 // A target ID is redacted as one token (redactRecord), so an ID that merely
-// contains the digits of a configured key stays exact. Other text is redacted
-// wherever the key occurs.
+// contains the digits of a configured key stays exact. An operation, the name
+// of a target ID and an error name are left as they are when they are a word
+// the server writes itself. Other text is redacted wherever the key occurs.
 function boundText(value: string, limit = MAX_ATTEMPT_TEXT_LENGTH, redactText: (text: string) => string = redact): string {
   const redacted = redactText(value);
   let safe = "";

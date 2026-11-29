@@ -18,7 +18,9 @@ import {
 import { z } from "zod";
 import { UsageError, type Mode } from "./modes.js";
 import { mountedTools } from "./scopes.js";
-import { compactByKind, compactDownloadLink, MAX_MCP_STRUCTURED_BYTES, McpResponseLimitError, serializeForMcp, structuredForMcp } from "../runtime/compaction.js";
+import {
+  compactByKind, compactDownloadLink, MAX_MCP_STRUCTURED_BYTES, McpResponseLimitError, redactEnvelopeValue, serializeForMcp, structuredForMcp,
+} from "../runtime/compaction.js";
 import { createMutationAttempt, McpMutationAttemptError, type McpAttemptSnapshot } from "../runtime/attempts.js";
 import { resolveMaxUploadBytes } from "../runtime/upload.js";
 import type {
@@ -304,10 +306,13 @@ function apiViolations(value: unknown): McpToolErrorViolation[] {
 
 function withAttemptDetails(detail: McpToolError, state: McpAttemptSnapshot | undefined): McpToolError {
   detail.message = redact(detail.message).slice(0, 2048);
-  detail.name = redact(detail.name).slice(0, 128);
-  if (detail.path) detail.path = redact(detail.path).slice(0, 256);
+  detail.name = redactEnvelopeValue(detail.name).slice(0, 128);
+  // A detail with an HTTP status describes a response, and its code is the API's. Without one, the code and
+  // path are constants of a refusal made here.
+  const own = detail.status === undefined ? redactEnvelopeValue : redact;
+  if (detail.path) detail.path = own(detail.path).slice(0, 256);
   if (detail.requestId) detail.requestId = redact(detail.requestId).slice(0, 128);
-  if (typeof detail.code === "string") detail.code = redact(detail.code).slice(0, 128);
+  if (typeof detail.code === "string") detail.code = own(detail.code).slice(0, 128);
   if (state === undefined) return detail;
   return {
     ...detail,
