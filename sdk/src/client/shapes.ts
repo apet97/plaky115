@@ -13,8 +13,6 @@ import type {
 
 export type ExactId = number | string;
 
-export type DependencyConfiguration = components["schemas"]["DependencyConfiguration"];
-
 type Schemas = components["schemas"];
 type WithBrandedId<T, Id> = Omit<T, "id"> & { id?: Id | undefined };
 
@@ -27,6 +25,9 @@ export type OptionalInput<T> = { [K in keyof T]: {} extends Pick<T, K> ? T[K] | 
 // complete, plus any other string. The SDK does not validate responses, so a
 // value Plaky adds later must type-check instead of being ruled out.
 type OpenEnum<T extends string> = T | (string & {});
+type OpenEnums<T> = { [K in keyof T]: T[K] | (string extends T[K] ? never : [Extract<T[K], string>] extends [never] ? never : string & {}) };
+
+export type DependencyConfiguration = OpenEnums<Schemas["DependencyConfiguration"]>;
 
 export type PagedResult<T> = {
   data?: T[] | undefined;
@@ -62,10 +63,10 @@ export type FieldShape = FieldBase & (
 );
 
 type DefinitionVariant<D> = D extends { readonly type: infer K; readonly configuration?: infer C }
-  ? { type: K; configuration?: (C & Record<string, unknown>) | undefined }
+  ? { type: K; configuration?: (OpenEnums<C> & Record<string, unknown>) | undefined }
   : never;
 
-type KnownConfiguration<D> = D extends { readonly configuration?: infer C } ? (unknown extends C ? never : C) : never;
+type KnownConfiguration<D> = D extends { readonly configuration?: infer C } ? (unknown extends C ? never : OpenEnums<C>) : never;
 type Intersection<U> = (U extends unknown ? (member: U) => void : never) extends (member: infer I) => void ? I : never;
 
 // A board field definition. `field.type === "STATUS"` narrows `configuration`

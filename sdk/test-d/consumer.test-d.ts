@@ -85,7 +85,7 @@ for (const field of board.fields ?? []) {
     expectType<string | undefined>(field.configuration?.values?.[0]?.title);
   }
   if (field.type === "NUMBER") expectType<string | null | undefined>(field.configuration?.customUnitValue);
-  if (field.type === "PERSON") expectType<"ONE" | "TWO" | "THREE" | "UNLIMITED" | undefined>(field.configuration?.limit);
+  if (field.type === "PERSON") expectType<"ONE" | "TWO" | "THREE" | "UNLIMITED" | (string & {}) | undefined>(field.configuration?.limit);
   if (field.type === "DATE_TIME") expectType<boolean | undefined>(field.configuration?.showWeekNumbers);
   if (field.type === "TIMELINE") expectType<boolean | undefined>(field.configuration?.showTime);
 }
@@ -98,6 +98,10 @@ type BoardField = NonNullable<BoardShape["fields"]>[number];
 declare const handBuiltFields: FieldShape[];
 expectAssignable<BoardField>({ type: "FORMULA", configuration: { expression: "1 + 1" } });
 expectAssignable<BoardField>({ key: "untyped-1" });
+expectAssignable<BoardField>({ type: "PERSON", configuration: { limit: "FOUR" } });
+expectAssignable<BoardField>({ type: "NUMBER", configuration: { unit: "YEN", alignment: "JUSTIFY", unitAlignment: "TOP" } });
+expectAssignable<BoardField>({ type: "DEPENDENCY", configuration: { mode: "LOOSE" } });
+expectAssignable<FieldShape>({ type: "DEPENDENCY", configuration: { mode: "LOOSE" } });
 expectAssignable<BoardShape>({ fields: handBuiltFields });
 expectAssignable<UserShape>({ status: "SUSPENDED", type: "GUEST" });
 expectAssignable<ShortUserShape>({ type: "GUEST" });

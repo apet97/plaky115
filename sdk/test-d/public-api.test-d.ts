@@ -293,11 +293,12 @@ expectType<PersonFieldOutput>(personField({ users: [exact, { email: "a@b" }], te
 expectAssignable<{ start: string; end: string }>(timelineField({ start: "2024-02-29", end: "2024-03-01" }));
 expectError(personField({ teams: [{ id: false }] }));
 expectAssignable<FieldShape>({ type: "DEPENDENCY", configuration: { mode: "NONE", linkedAttributeKey: "date-1" } });
-expectNotAssignable<FieldShape>({ type: "DEPENDENCY", configuration: { mode: "INVALID" } } as const);
+expectAssignable<DependencyConfiguration>({ mode: "FUTURE_MODE" });
+expectNotAssignable<FieldShape>({ type: "DEPENDENCY", configuration: { mode: 1 } } as const);
 for (const field of boardShape.fields ?? []) {
   if (field.type === "DEPENDENCY") {
     expectAssignable<DependencyConfiguration | undefined>(field.configuration);
-    expectType<"NONE" | "FLEXIBLE" | "STRICT" | undefined>(field.configuration?.mode);
+    expectType<"NONE" | "FLEXIBLE" | "STRICT" | (string & {}) | undefined>(field.configuration?.mode);
     expectType<string | undefined>(field.configuration?.linkedAttributeKey);
     expectType<unknown>(field.value);
   }
