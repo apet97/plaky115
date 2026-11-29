@@ -1,4 +1,4 @@
-import { PlakyResponseContractError, redact, utf8ByteLength } from "plaky115";
+import { PlakyResponseContractError, redactRecord, utf8ByteLength } from "plaky115";
 import { assertPagedResult } from "plaky115/runtime/pagination.js";
 import type { CompactKind, McpRespondOptions } from "./types.js";
 
@@ -192,8 +192,11 @@ function withoutRaw(options: McpRespondOptions): McpRespondOptions {
   return options.includeRaw === true ? { ...options, includeRaw: false } : options;
 }
 
+// The value is redacted as decoded data and serialized afterwards. Redacting
+// the serialized text instead lets a configured key match inside a number or
+// across JSON syntax, which corrupts the result of a write that completed.
 export function serializeForMcp(value: unknown): string {
-  const serialized = redact(JSON.stringify(value ?? null));
+  const serialized = JSON.stringify(redactRecord(value ?? null));
   if (utf8ByteLength(serialized) > MAX_MCP_STRUCTURED_BYTES) throw new McpResponseLimitError();
   return serialized;
 }
