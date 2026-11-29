@@ -138,10 +138,11 @@ PrepareWrite(i,c) ==
     /\ SetCall(i, [c EXCEPT !.pc = "intercept", !.phase = "preflight"])
 \* A failure before the send includes a generated tool's input schema refusing a request body: an incomplete one,
 \* or an ID array or stored file name the operation metadata names (mcp-server/src/runtime/ids.ts int64IdArrays,
-\* mcp-server/src/runtime/upload.ts uploadFileName). It also includes the SDK refusing a body it cannot send as
+\* mcp-server/src/runtime/upload.ts uploadFileName). It also includes the SDK refusing a request it cannot send as
 \* written: sdk/src/runtime/internal/request-builders.ts stringifyJsonBody, called by serializeBody and by
-\* snapshotBody in sdk/src/workflows/mutation-plans.ts, assertFieldValueBody in sdk/src/client/items.ts and
-\* normalizeOverrideSubscriptionsPlan. Each runs before the request interceptor and onBeforeDispatch.
+\* snapshotBody in sdk/src/workflows/mutation-plans.ts, the unpaired-surrogate checks in buildUrl and serializeBody,
+\* assertFieldValueBody in sdk/src/client/items.ts and normalizeOverrideSubscriptionsPlan. Each runs before the
+\* request interceptor and onBeforeDispatch.
 FailedBeforeSend(c) ==
     [c EXCEPT !.pc = "error", !.phase = "preflight", !.stopAfter = c.index,
                    !.writes[c.index].localKnowledge = "failed",

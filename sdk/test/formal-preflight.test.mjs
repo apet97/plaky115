@@ -5,6 +5,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { bulkUpdateItems, PlakyClient, PlakyPartialMutationError } from "../esm/index.js";
+import { request } from "../esm/runtime/http.js";
 
 const apiKey = "formal-preflight-plaky-fixture-key";
 const ids = { spaceId: 1, boardId: 2, itemId: 3 };
@@ -120,4 +121,45 @@ test("a batch holding a body that cannot be sent keeps its completed prefix and 
     assert.deepEqual(receiptFacts(preview), [planned("3"), refused, planned("5")], label);
     assert.deepEqual(seen.sent, [], label);
   }
+});
+
+// The transport's own checks, reached directly. URL, URLSearchParams and fetch would each replace an unpaired
+// surrogate with U+FFFD without saying so, and the write would go to another target or carry other text.
+test("a write whose path, query, text body or property name holds an unpaired surrogate is refused before the interceptor, the dispatch callback and fetch", { timeout: 30_000 }, async () => {
+  const seen = { intercepted: 0, dispatched: 0, sent: [] };
+  const options = {
+    apiKey, serverURL: "https://example.test", maxRetries: 0,
+    interceptors: { request: ({ url, init }) => { seen.intercepted++; return { url, init }; } },
+    onBeforeDispatch() { seen.dispatched++; },
+    fetch: async (url, init) => {
+      seen.sent.push(`${init.method} ${new URL(url).pathname}${new URL(url).search} ${init.body}`);
+      return Response.json({ id: 3 }, { status: 201 });
+    },
+  };
+  const path = "/v1/public/spaces/1/boards/2/items";
+  for (const [label, raw] of [
+    ["the path", { path: `${path}/3/fields/${lone}` }],
+    ["a query name", { path, query: { [lone]: "1" } }],
+    ["a query value", { path, query: { note: lone } }],
+    ["a query array element", { path, query: { note: ["fine", lone] } }],
+    ["a text body", { path, body: lone }],
+    ["a property name beside ID fields", { path, operationId: "createItem", body: { title: "t", groupId: 4, [lone]: 1 } }],
+  ]) {
+    for (const method of ["POST", "PUT", "PATCH", "DELETE"]) {
+      const error = await (async () => request({ method, ...raw }, options))().then(() => assert.fail(label + ": expected a refusal"), caught => caught);
+      assert.ok(error instanceof TypeError, `${method} with an unpaired surrogate in ${label}: ${error}`);
+      assert.equal(String(error.message).includes("\ud800"), false, label);
+      assert.deepEqual(seen, { intercepted: 0, dispatched: 0, sent: [] }, method + " " + label);
+    }
+  }
+
+  // The same places holding a surrogate pair are sent once, as written.
+  const pair = "a\u{1f600}b";
+  const encoded = encodeURIComponent(pair);
+  await request({ method: "POST", path: `${path}/${encoded}`, query: { [pair]: pair, note: ["fine", pair] }, body: pair }, options);
+  await request({ method: "POST", path, operationId: "createItem", body: { title: "t", groupId: 4, [pair]: 1 } }, options);
+  assert.deepEqual(seen, { intercepted: 2, dispatched: 2, sent: [
+    `POST ${path}/${encoded}?${encoded}=${encoded}&note=fine&note=${encoded} ${pair}`,
+    `POST ${path} {"title":"t","groupId":4,"${pair}":1}`,
+  ] });
 });

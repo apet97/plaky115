@@ -610,6 +610,7 @@ async function runTraces() {
   await probe("SDK preflight", () => realTests("sdk/test/formal-preflight.test.mjs", [
     "a body the SDK cannot send as written is refused before the interceptor, the dispatch callback and fetch",
     "a batch holding a body that cannot be sent keeps its completed prefix and never attempts that index",
+    "a write whose path, query, text body or property name holds an unpaired surrogate is refused before the interceptor, the dispatch callback and fetch",
   ]));
   await probe("SDK redaction", () => realTests("sdk/test/formal-redaction.test.mjs", [
     "SDK batch receipts under a digits-only configured key keep each item ID that contains its digits",
