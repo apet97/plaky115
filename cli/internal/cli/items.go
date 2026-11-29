@@ -348,7 +348,8 @@ func streamItemsExport(cmd *cobra.Command, c *plakysdk.Client, spaceID, boardID,
 				return err
 			}
 			if int64(len(header)) > maxBytes {
-				return fmt.Errorf("items export truncated: max-bytes=%d next-page=%d next-index=%d", maxBytes, page, pageIndex)
+				return &exportTruncatedError{Page: page, Index: pageIndex,
+					message: fmt.Sprintf("items export truncated: max-bytes=%d next-page=%d next-index=%d", maxBytes, page, pageIndex)}
 			}
 			if _, err := out.Write(header); err != nil {
 				return err
@@ -419,8 +420,18 @@ func recordsFromBatch(batch []any, label string) ([]map[string]any, error) {
 	return records, nil
 }
 
+// exportTruncatedError reports an export stopped by --max-items or --max-bytes
+// together with the page and index that resume it.
+type exportTruncatedError struct {
+	Page, Index int
+	message     string
+}
+
+func (e *exportTruncatedError) Error() string { return e.message }
+
 func exportTruncated(maxItems, maxBytes int64, page, index int) error {
-	return fmt.Errorf("items export truncated: max-items=%d max-bytes=%d next-page=%d next-index=%d", maxItems, maxBytes, page, index)
+	return &exportTruncatedError{Page: page, Index: index,
+		message: fmt.Sprintf("items export truncated: max-items=%d max-bytes=%d next-page=%d next-index=%d", maxItems, maxBytes, page, index)}
 }
 
 const maxPaginationPages = 10_000

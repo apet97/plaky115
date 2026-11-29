@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -113,6 +115,47 @@ func TestRunJSONEnvelopeSurvivesParseFailures(t *testing.T) {
 		var stdout, stderr bytes.Buffer
 		if code := Run(args, &stdout, &stderr); code == 0 || strings.Contains(stderr.String(), `"error"`) {
 			t.Fatalf("%v: exit %d, stderr %q", args, code, &stderr)
+		}
+	}
+}
+
+func TestRunJSONEnvelopeCarriesExportContinuation(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if strings.HasSuffix(r.URL.Path, "/items") {
+			_, _ = w.Write([]byte(`{"data":[{"id":1},{"id":2}],"hasMore":true}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"id":2,"fields":[]}`))
+	}))
+	defer server.Close()
+	t.Setenv("PLAKY115_API_KEY", "from-env")
+
+	for _, test := range []struct {
+		args        []string
+		page, index int
+		message     string
+	}{
+		{[]string{"--max-items", "1"}, 1, 1, "items export truncated: max-items=1 max-bytes=16777216 next-page=1 next-index=1"},
+		{[]string{"--max-items", "2"}, 2, 0, "items export truncated: max-items=2 max-bytes=16777216 next-page=2 next-index=0"},
+		{[]string{"--format", "csv", "--max-bytes", "1", "--page", "3"}, 3, 0, "items export truncated: max-bytes=1 next-page=3 next-index=0"},
+	} {
+		var stdout, stderr bytes.Buffer
+		args := append([]string{"--json", "--server-url", server.URL, "items-export", "--space-id", "1", "--board-id", "2"}, test.args...)
+		code := Run(args, &stdout, &stderr)
+		var envelope struct {
+			Error struct {
+				Category     string         `json:"category"`
+				Message      string         `json:"message"`
+				Continuation map[string]int `json:"continuation"`
+			} `json:"error"`
+		}
+		if err := json.Unmarshal(stderr.Bytes(), &envelope); err != nil {
+			t.Fatalf("%v: decode %v: %q", test.args, err, &stderr)
+		}
+		got := envelope.Error
+		if code != 1 || got.Category != "truncated" || got.Message != test.message || got.Continuation["page"] != test.page || got.Continuation["index"] != test.index {
+			t.Fatalf("%v: exit %d, envelope %q", test.args, code, &stderr)
 		}
 	}
 }

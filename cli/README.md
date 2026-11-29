@@ -84,8 +84,9 @@ plaky115 item-files-download-link --space-id 123 --board-id 456 --item-id 789 --
 `workspace-map`, `find`, and `item-groups-list` retain their compatibility
 behavior. `items-export` streams one API page at a time and never spools the
 workspace to a temporary file. Use `--max-items`, `--max-bytes`, `--page`,
-`--page-index`, and `--page-size` to bound or resume an export; a cap returns a
-machine-readable error containing `next-page` and `next-index`. A real item
+`--page-index`, and `--page-size` to bound or resume an export; a cap returns an
+error containing `next-page` and `next-index`, and with `--json` the envelope
+adds `"category":"truncated"` and `"continuation":{"page":N,"index":M}`. A real item
 group archive requires `--confirm`; `--dry-run` prints its plan without writing.
 `item-files-upload` streams a path or stdin in one attempt. It accepts an optional
 `--idempotency-key`. The download-link command prints the API's short-lived URL

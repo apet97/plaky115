@@ -63,6 +63,11 @@ func printErrorJSON(w io.Writer, err error) {
 		envelope["category"] = "schema-change"
 		envelope["continuation"] = map[string]int{"page": schema.Page, "index": schema.Index}
 	}
+	var truncated *exportTruncatedError
+	if errors.As(err, &truncated) {
+		envelope["category"] = "truncated"
+		envelope["continuation"] = map[string]int{"page": truncated.Page, "index": truncated.Index}
+	}
 	enc := json.NewEncoder(w)
 	enc.SetEscapeHTML(false)
 	_ = enc.Encode(map[string]any{"error": envelope})
