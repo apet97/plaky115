@@ -525,8 +525,8 @@ async function rejectsBeforeDispatch(surface, op, name, value) {
 
 // One input, two generated surfaces. A probe gives the raw MCP arguments and the
 // raw CLI flags for the same request. "accept" requires one identical upstream
-// request from each surface, "reject" requires none from either and CLI exit
-// status 1, and "agree" requires only that the two surfaces decide alike.
+// request from each surface, and "reject" requires none from either and CLI
+// exit status 1. Every row states its decision.
 const UPLOAD = "__PARITY_UPLOAD__";
 const uploadBytes = Buffer.from("parity").toString("base64");
 
@@ -540,31 +540,30 @@ function uploadName(fileName, expect) {
 // The CLI receives the JSON text and MCP receives what a JSON client would
 // decode from it. options.mcpBody replaces that decoding where a JavaScript
 // number cannot hold the value, and options.wire states the upstream body.
-// options.cliWire states a CLI body that differs from it.
 function jsonBody(operationId, name, json, expect, options = {}) {
   return {
-    name: `${operationId} ${name}`, operationId, expect, wire: options.wire, cliWire: options.cliWire,
+    name: `${operationId} ${name}`, operationId, expect, wire: options.wire,
     mcp: { body: options.mcpBody ?? JSON.parse(json) }, cli: ["--body", json],
   };
 }
+
+// The one difference the two surfaces are allowed: a body ID written as a JSON
+// number above 2^53 - 1. MCP receives it already rounded and refuses it; the
+// CLI reads the JSON text and sends the exact integer.
+const EXACT_ONLY_IN_CLI = Object.freeze({ mcp: "reject", cli: "accept" });
 
 const groupBody = (title, color = "#123456") => JSON.stringify({ title, color });
 const groupTitle = (name, title, expect) => jsonBody("createItemGroup", `title ${name}`, groupBody(title), expect);
 const moveTo = (name, literal, expect, options) =>
   jsonBody("moveItemToGroup", `itemGroupId ${name}`, `{"itemGroupId":${literal}}`, expect, options);
 const fieldValue = (name, json, expect, options) => jsonBody("updateItemField", name, json, expect, options);
-// The raw CLI command is destructive, so every probe confirms it: a rejection
-// is then a rejection of the body.
-function subscriptions(name, json, expect, options) {
-  const probe = jsonBody("overrideSubscriptions", name, json, expect, options);
-  return { ...probe, cli: [...probe.cli, "--confirm"] };
-}
+const subscriptions = (name, json, expect, options) => jsonBody("overrideSubscriptions", name, json, expect, options);
 const subscribers = (name, literal, expect, options) =>
-  jsonBody("overrideSubscriptions", `userIds ${name}`, `{"userIds":${literal},"teamIds":[]}`, expect, options);
+  subscriptions(`userIds ${name}`, `{"userIds":${literal},"teamIds":[]}`, expect, options);
 const subscribed = (...userIds) => ({ userIds, teamIds: [] });
-const CLI_UNCHECKED = Object.freeze({ mcp: "reject", cli: "accept" });
-const renamed = (name, expect) =>
-  jsonBody("updateItemFile", `name ${name.length > 8 ? `of ${name.length} characters` : JSON.stringify(name)}`, JSON.stringify({ name }), expect);
+// An accepted name is sent as written, so the row states it as the upstream body.
+const renamed = (name, expect, label = name.length > 8 ? `of ${name.length} characters` : JSON.stringify(name)) =>
+  jsonBody("updateItemFile", `name ${label}`, JSON.stringify({ name }), expect, expect === "accept" ? { wire: { name } } : {});
 const astral = "\u{1F600}";
 const int64Max = 9223372036854775807n;
 
@@ -597,8 +596,11 @@ const BODY_PROBES = [
   jsonBody("updateItemGroup", "title of 256 characters", JSON.stringify({ title: "a".repeat(256), color: "#123456", ranking: "m" }), "reject"),
   jsonBody("updateItemFile", "name empty", '{"name":""}', "reject"),
   jsonBody("updateItemFile", "name of 256 characters", JSON.stringify({ name: "a".repeat(256) }), "reject"),
-  // 255 characters, but 1020 UTF-8 bytes: over the file-name limit that the raw CLI does not apply yet.
-  jsonBody("updateItemFile", "name of 255 astral characters", JSON.stringify({ name: astral.repeat(255) }), CLI_UNCHECKED),
+  // 255 characters, but 1020 UTF-8 bytes: over the file-name limit.
+  jsonBody("updateItemFile", "name of 255 astral characters", JSON.stringify({ name: astral.repeat(255) }), "reject"),
+  jsonBody("updateItemFile", "name as a number", '{"name":5}', "reject"),
+  jsonBody("updateItemFile", "name null", '{"name":null}', "reject"),
+  jsonBody("updateItemFile", "name missing", "{}", "reject"),
   jsonBody("createItemComment", "text empty", '{"text":""}', "reject"),
   jsonBody("createItemComment", "text as a number", '{"text":5}', "reject"),
   jsonBody("updateItemComment", "text empty", '{"text":""}', "reject"),
@@ -642,10 +644,9 @@ const BODY_PROBES = [
     { mcpBody: { itemGroupId: "9007199254740993" }, wire: { itemGroupId: 9007199254740993n } }),
   moveTo("the int64 maximum as each surface states it", `${int64Max}`, "accept",
     { mcpBody: { itemGroupId: `${int64Max}` }, wire: { itemGroupId: int64Max } }),
-  // The one deliberate difference: the same JSON number text. MCP receives it
-  // already rounded and refuses it; the CLI holds the exact value.
-  moveTo("2^53 as a JSON number", "9007199254740992", { mcp: "reject", cli: "accept" }, { wire: { itemGroupId: 9007199254740992n } }),
-  moveTo("9007199254740993 as a JSON number", "9007199254740993", { mcp: "reject", cli: "accept" }, { wire: { itemGroupId: 9007199254740993n } }),
+  // The one deliberate difference: the same JSON number text.
+  moveTo("2^53 as a JSON number", "9007199254740992", EXACT_ONLY_IN_CLI, { wire: { itemGroupId: 9007199254740992n } }),
+  moveTo("9007199254740993 as a JSON number", "9007199254740993", EXACT_ONLY_IN_CLI, { wire: { itemGroupId: 9007199254740993n } }),
 
   jsonBody("createItem", 'groupId "abc"', '{"title":"x","groupId":"abc"}', "reject"),
   jsonBody("createItem", 'groupId "5"', '{"title":"x","groupId":"5"}', "accept", { wire: { title: "x", groupId: 5 } }),
@@ -674,56 +675,64 @@ const BODY_PROBES = [
   subscriptions("without teamIds", '{"userIds":[]}', "reject"),
   subscriptions("without userIds", '{"teamIds":[]}', "reject"),
   subscriptions("two empty arrays", '{"userIds":[],"teamIds":[]}', "accept", { wire: { userIds: [], teamIds: [] } }),
-  // The decision is reject: null is not an array of IDs. MCP refuses it in the
-  // SDK's hand-written ID handling. The metadata does not yet say that these
-  // properties are ID arrays, so the generated CLI schema knows only that they
-  // are required and sends null. These two rows fail, and become "reject",
-  // when the body ID-array descriptor reaches the metadata.
-  subscriptions("userIds null (decision: reject)", '{"userIds":null,"teamIds":[]}', { mcp: "reject", cli: "accept" }, { wire: { userIds: null, teamIds: [] } }),
-  subscriptions("teamIds null (decision: reject)", '{"userIds":[],"teamIds":null}', { mcp: "reject", cli: "accept" }, { wire: { userIds: [], teamIds: null } }),
+  subscriptions("teamIds null", '{"userIds":[],"teamIds":null}', "reject"),
   // Arrays of body IDs (request.idArrayProperties). The property must be an
-  // array, each element follows the body ID rule above, and duplicates are
-  // sent as written.
+  // array, each element follows the body ID rule above, a digit string is sent
+  // as a JSON number, and duplicates are sent as written, in order.
   subscribers("[5]", "[5]", "accept", { wire: subscribed(5) }),
   subscribers("[]", "[]", "accept", { wire: subscribed() }),
   subscribers("[0]", "[0]", "accept", { wire: subscribed(0) }),
   subscribers("[5,5]", "[5,5]", "accept", { wire: subscribed(5, 5) }),
+  subscribers("[7,5,6]", "[7,5,6]", "accept", { wire: subscribed(7, 5, 6) }),
   subscribers("the largest safe integer", "[9007199254740991]", "accept", { wire: subscribed(9007199254740991) }),
   subscribers("9007199254740993 as each surface states it", "[9007199254740993]", "accept",
     { mcpBody: { userIds: ["9007199254740993"], teamIds: [] }, wire: subscribed(9007199254740993n) }),
-  // The same deliberate difference as for one body ID: MCP receives the JSON
-  // number already rounded, and the CLI holds the exact value.
-  subscribers("9007199254740993 as a JSON number", "[9007199254740993]", { mcp: "reject", cli: "accept" }, { wire: subscribed(9007199254740993n) }),
-  // The raw CLI does not read request.idArrayProperties yet and sends these
-  // arrays as written. Each row below states that outcome, so it fails when
-  // the CLI starts to apply the rule: drop cliWire, and turn CLI_UNCHECKED
-  // into "reject".
-  subscribers('["5"]', '["5"]', "accept", { wire: subscribed(5), cliWire: subscribed("5") }),
-  subscribers('[5,"5"]', '[5,"5"]', "accept", { wire: subscribed(5, 5), cliWire: subscribed(5, "5") }),
-  subscribers("the int64 maximum as a string", `["${int64Max}"]`, "accept", { wire: subscribed(int64Max), cliWire: subscribed(`${int64Max}`) }),
+  // The same deliberate difference as for one body ID.
+  subscribers("2^53 as a JSON number", "[9007199254740992]", EXACT_ONLY_IN_CLI, { wire: subscribed(9007199254740992n) }),
+  subscribers("9007199254740993 as a JSON number", "[9007199254740993]", EXACT_ONLY_IN_CLI, { wire: subscribed(9007199254740993n) }),
+  subscribers("a safe ID beside 9007199254740993 as a JSON number", "[5,9007199254740993]", EXACT_ONLY_IN_CLI, { wire: subscribed(5, 9007199254740993n) }),
+  subscribers('["5"]', '["5"]', "accept", { wire: subscribed(5) }),
+  subscribers('[5,"5"]', '[5,"5"]', "accept", { wire: subscribed(5, 5) }),
+  subscribers("the int64 maximum as a string", `["${int64Max}"]`, "accept", { wire: subscribed(int64Max) }),
+  jsonBody("overrideSubscriptions", 'teamIds ["7"]', '{"userIds":[5],"teamIds":["7"]}', "accept", { wire: { userIds: [5], teamIds: [7] } }),
   jsonBody("createItem", 'subscribedUserIds ["5"]', '{"title":"x","subscribedUserIds":["5"]}', "accept",
-    { wire: { title: "x", subscribedUserIds: [5] }, cliWire: { title: "x", subscribedUserIds: ["5"] } }),
-  subscribers("one above the int64 maximum as a string", `["${int64Max + 1n}"]`, CLI_UNCHECKED),
-  subscribers("one above the int64 maximum", `[${int64Max + 1n}]`, CLI_UNCHECKED),
-  subscribers('["abc"]', '["abc"]', CLI_UNCHECKED),
-  subscribers('["01"]', '["01"]', CLI_UNCHECKED),
-  subscribers('[""]', '[""]', CLI_UNCHECKED),
-  subscribers('["-1"]', '["-1"]', CLI_UNCHECKED),
-  subscribers("[-1]", "[-1]", CLI_UNCHECKED),
-  subscribers("[1.5]", "[1.5]", CLI_UNCHECKED),
-  subscribers("[null]", "[null]", CLI_UNCHECKED),
-  subscribers("[true]", "[true]", CLI_UNCHECKED),
-  subscribers("[[5]]", "[[5]]", CLI_UNCHECKED),
-  subscribers('[5,"abc"]', '[5,"abc"]', CLI_UNCHECKED),
-  subscribers("null", "null", CLI_UNCHECKED),
-  subscribers('"5"', '"5"', CLI_UNCHECKED),
-  subscribers("5", "5", CLI_UNCHECKED),
-  subscribers('{"0":5}', '{"0":5}', CLI_UNCHECKED),
-  jsonBody("overrideSubscriptions", 'teamIds ["abc"]', '{"userIds":[],"teamIds":["abc"]}', CLI_UNCHECKED),
-  jsonBody("createItem", 'subscribedUserIds ["abc"]', '{"title":"x","subscribedUserIds":["abc"]}', CLI_UNCHECKED),
-  jsonBody("createItem", "subscribedUserIds null", '{"title":"x","subscribedUserIds":null}', CLI_UNCHECKED),
-  jsonBody("createItem", "subscribedTeamIds [1.5]", '{"title":"x","subscribedTeamIds":[1.5]}', CLI_UNCHECKED),
-  jsonBody("createItem", "subscribedTeamIds 5", '{"title":"x","subscribedTeamIds":5}', CLI_UNCHECKED),
+    { wire: { title: "x", subscribedUserIds: [5] } }),
+  jsonBody("createItem", "subscribedTeamIds the int64 maximum as a string", `{"title":"x","subscribedTeamIds":["${int64Max}"]}`, "accept",
+    { wire: { title: "x", subscribedTeamIds: [int64Max] } }),
+  jsonBody("createItem", "both subscriber arrays empty", '{"title":"x","subscribedUserIds":[],"subscribedTeamIds":[]}', "accept",
+    { wire: { title: "x", subscribedUserIds: [], subscribedTeamIds: [] } }),
+  jsonBody("createItem", "no subscriber array", '{"title":"x"}', "accept", { wire: { title: "x" } }),
+  // JSON.parse reads these spellings as the integers 1, 1000 and 0.
+  subscribers("[1.0]", "[1.0]", "accept", { wire: subscribed(1) }),
+  subscribers("[1e3]", "[1e3]", "accept", { wire: subscribed(1000) }),
+  subscribers("[-0]", "[-0]", "accept", { wire: subscribed(0) }),
+  subscribers("[1e400]", "[1e400]", "reject", { mcpBody: { userIds: [Infinity], teamIds: [] } }),
+  subscribers("[9007199254740993.0]", "[9007199254740993.0]", "reject"),
+  subscribers("one above the int64 maximum as a string", `["${int64Max + 1n}"]`, "reject"),
+  subscribers("one above the int64 maximum", `[${int64Max + 1n}]`, "reject"),
+  subscribers('["abc"]', '["abc"]', "reject"),
+  subscribers('["01"]', '["01"]', "reject"),
+  subscribers('[""]', '[""]', "reject"),
+  subscribers('["-1"]', '["-1"]', "reject"),
+  subscribers('["+1"]', '["+1"]', "reject"),
+  subscribers('[" 5"]', '[" 5"]', "reject"),
+  subscribers("[-1]", "[-1]", "reject"),
+  subscribers("[1.5]", "[1.5]", "reject"),
+  subscribers("[null]", "[null]", "reject"),
+  subscribers("[true]", "[true]", "reject"),
+  subscribers("[[5]]", "[[5]]", "reject"),
+  subscribers('[{"id":5}]', '[{"id":5}]', "reject"),
+  subscribers('[5,"abc"]', '[5,"abc"]', "reject"),
+  subscribers("null", "null", "reject"),
+  subscribers('"5"', '"5"', "reject"),
+  subscribers("5", "5", "reject"),
+  subscribers("true", "true", "reject"),
+  subscribers('{"0":5}', '{"0":5}', "reject"),
+  jsonBody("overrideSubscriptions", 'teamIds ["abc"]', '{"userIds":[],"teamIds":["abc"]}', "reject"),
+  jsonBody("createItem", 'subscribedUserIds ["abc"]', '{"title":"x","subscribedUserIds":["abc"]}', "reject"),
+  jsonBody("createItem", "subscribedUserIds null", '{"title":"x","subscribedUserIds":null}', "reject"),
+  jsonBody("createItem", "subscribedTeamIds [1.5]", '{"title":"x","subscribedTeamIds":[1.5]}', "reject"),
+  jsonBody("createItem", "subscribedTeamIds 5", '{"title":"x","subscribedTeamIds":5}', "reject"),
 ];
 
 // A flag is text and a JSON argument is typed. A canonical value reaches MCP as
@@ -764,18 +773,44 @@ const DECISION_PROBES = [
   renamed("...", "accept"),
   renamed(".hidden", "accept"),
   renamed("é".repeat(127), "accept"),
-  // The raw CLI does not read request.fileNameProperties yet and checks only
-  // the length in characters. Each row below states that outcome, so it fails
-  // when the CLI starts to apply the rule: turn CLI_UNCHECKED into "reject".
-  renamed(".", CLI_UNCHECKED),
-  renamed("..", CLI_UNCHECKED),
-  renamed("a/b", CLI_UNCHECKED),
-  renamed("a\\b", CLI_UNCHECKED),
-  renamed("a\u0001b", CLI_UNCHECKED),
-  renamed("a\u007fb", CLI_UNCHECKED),
-  jsonBody("updateItemFile", "name of 128 two-byte characters (256 bytes)", JSON.stringify({ name: "é".repeat(128) }), CLI_UNCHECKED),
+  renamed("résumé 日本語 \u{1F600}.txt", "accept", "with accented, CJK and astral characters"),
+  renamed(`${"é".repeat(127)}a`, "accept", "of 255 UTF-8 bytes in 128 characters"),
+  renamed("é".repeat(128), "reject", "of 256 UTF-8 bytes in 128 characters"),
+  renamed("a".repeat(255), "accept", "of 255 ASCII characters"),
+  renamed(".", "reject"),
+  renamed("..", "reject"),
+  renamed("a/b", "reject"),
+  renamed("/", "reject"),
+  renamed("a\\b", "reject"),
+  renamed("a\u0001b", "reject"),
+  renamed("a\nb", "reject"),
+  renamed("a\u007fb", "reject", "with U+007F"),
+  renamed("a\u009fb", "reject", "with U+009F"),
+  renamed(`a${String.fromCodePoint(0xa0)}b`, "accept", "with a no-break space"),
   ...BODY_PROBES,
 ];
+
+// Nothing else may be stated as a difference: a row that expects the surfaces
+// to disagree must be a CLI-only acceptance of a body ID above 2^53 - 1.
+test("the only stated difference between raw CLI and raw MCP is a JSON number above 2^53 - 1", () => {
+  const aboveSafe = (value) => typeof value === "bigint" ? value > BigInt(Number.MAX_SAFE_INTEGER)
+    : value !== null && typeof value === "object" && Object.values(value).some(aboveSafe);
+  const differences = DECISION_PROBES.filter((probe) => typeof probe.expect !== "string");
+  for (const probe of differences) {
+    assert.equal(probe.expect, EXACT_ONLY_IN_CLI, probe.name);
+    assert.ok(aboveSafe(probe.wire), `${probe.name} states no ID above 2^53 - 1`);
+  }
+  for (const probe of DECISION_PROBES) {
+    if (typeof probe.expect === "string") assert.ok(["accept", "reject"].includes(probe.expect), probe.name);
+  }
+  assert.deepEqual(differences.map((probe) => probe.name), [
+    "moveItemToGroup itemGroupId 2^53 as a JSON number",
+    "moveItemToGroup itemGroupId 9007199254740993 as a JSON number",
+    "overrideSubscriptions userIds 2^53 as a JSON number",
+    "overrideSubscriptions userIds 9007199254740993 as a JSON number",
+    "overrideSubscriptions userIds a safe ID beside 9007199254740993 as a JSON number",
+  ]);
+});
 
 function pathParameterNames(operationId) {
   return (metadata.operations.find((candidate) => candidate.operationId === operationId).parameters ?? [])
@@ -814,19 +849,16 @@ describe("raw CLI and raw MCP reach the same decision", () => {
       const mcp = await decideMcp(op, probe.mcp);
       const cli = await decideCli(op, probe.cli);
       const expected = typeof probe.expect === "string" ? { mcp: probe.expect, cli: probe.expect } : probe.expect;
-      if (probe.expect === "agree") assert.equal(cli.decision, mcp.decision, `CLI ${cli.decision}, MCP ${mcp.decision}`);
-      else assert.deepEqual({ mcp: mcp.decision, cli: cli.decision }, expected);
+      assert.deepEqual({ mcp: mcp.decision, cli: cli.decision }, expected);
       for (const [surface, result] of [["MCP", mcp], ["CLI", cli]]) {
         assert.equal(result.requests.length, result.decision === "accept" ? 1 : 0,
           `${surface} ${result.decision} with ${result.requests.length} upstream requests`);
       }
       if (cli.decision === "reject") assert.equal(cli.exitCode, 1, "a CLI validation failure exits 1");
-      if (cli.decision === "accept" && mcp.decision === "accept" && probe.cliWire === undefined) {
-        assert.deepEqual(cli.requests[0], mcp.requests[0]);
-      }
+      if (cli.decision === "accept" && mcp.decision === "accept") assert.deepEqual(cli.requests[0], mcp.requests[0]);
       if (probe.wire !== undefined) {
-        for (const [result, wire] of [[mcp, probe.wire], [cli, probe.cliWire ?? probe.wire]]) {
-          if (result.decision === "accept") assert.deepEqual(result.requests[0].body, wire);
+        for (const result of [mcp, cli]) {
+          if (result.decision === "accept") assert.deepEqual(result.requests[0].body, probe.wire);
         }
       }
     });

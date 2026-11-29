@@ -443,6 +443,8 @@ type ListItemsOptions struct {
 var CreateItemBody = BodySchema{Required: true, Fields: []BodyField{
 	{Name: "groupId", Kind: BodyID},
 	{Name: "parentId", Kind: BodyID},
+	{Name: "subscribedTeamIds", Kind: BodyIDArray},
+	{Name: "subscribedUserIds", Kind: BodyIDArray},
 }}
 
 func (c *Client) CreateItem(ctx context.Context, opts CreateItemOptions) (any, error) {
@@ -949,7 +951,7 @@ type GetItemFileOptions struct {
 
 // UpdateItemFileBody states the request-body constraints of updateItemFile.
 var UpdateItemFileBody = BodySchema{Required: true, Fields: []BodyField{
-	{Name: "name", Required: true, Kind: BodyString, MinLength: 1, MaxLength: 255},
+	{Name: "name", Required: true, Kind: BodyString, MinLength: 1, MaxLength: 255, FileName: true},
 }}
 
 func (c *Client) UpdateItemFile(ctx context.Context, opts UpdateItemFileOptions) (any, error) {
@@ -1164,8 +1166,8 @@ type GetSubscriptionsOptions struct {
 
 // OverrideSubscriptionsBody states the request-body constraints of overrideSubscriptions.
 var OverrideSubscriptionsBody = BodySchema{Required: true, Fields: []BodyField{
-	{Name: "userIds", Required: true},
-	{Name: "teamIds", Required: true},
+	{Name: "userIds", Required: true, Kind: BodyIDArray},
+	{Name: "teamIds", Required: true, Kind: BodyIDArray},
 }}
 
 func (c *Client) OverrideSubscriptions(ctx context.Context, opts OverrideSubscriptionsOptions) error {

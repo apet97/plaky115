@@ -119,6 +119,9 @@ export function buildGoOperations(ops) {
     const fn = cap(op.operationId);
     const returnType = descriptor.isVoid ? "error" : "(any, error)";
     if (descriptor.requestKind === "json") lines.push(...goBodySchema(op, descriptor), ``);
+    for (const name of bodyPropertyDescriptors) {
+      if (descriptor.requestKind !== "json" && op.request?.[name] !== undefined) throw new Error(`${op.operationId}: request.${name} needs a JSON object body`);
+    }
     lines.push(`func (c *Client) ${fn}(ctx context.Context, opts ${fn}Options) ${returnType} {`);
     for (const parameter of pathParameters.filter(isInt64)) {
       lines.push(`\tif _, err := CanonicalInt64ID(opts.${cap(parameter.name)}); err != nil {`);
@@ -451,6 +454,18 @@ function goBodySchema(op, descriptor) {
   const fail = (name, reason) => {
     throw new Error(`${op.operationId}: request body property ${name} ${reason}; extend BodySchema before generating`);
   };
+  const idArrays = bodyPropertyList(op, "idArrayProperties");
+  const fileNames = bodyPropertyList(op, "fileNameProperties");
+  for (const name of idArrays) {
+    if (descriptor.bodyTargetIds.includes(name) || op.request.requiredScalarSchemas?.[name]) {
+      throw new Error(`${op.operationId}: request.idArrayProperties names ${name}, which is also a target ID or has a scalar schema`);
+    }
+  }
+  for (const name of fileNames) {
+    const isRequiredString = descriptor.requestRequiredProperties.includes(name) && !descriptor.bodyTargetIds.includes(name)
+      && op.request.requiredScalarSchemas?.[name]?.type === "string";
+    if (!isRequiredString) throw new Error(`${op.operationId}: request.fileNameProperties names ${name}, which is not a required string property`);
+  }
   const fields = descriptor.requestRequiredProperties.map((name) => {
     const schema = op.request.requiredScalarSchemas?.[name];
     const keywords = Object.keys(schema ?? {}).filter((key) => key !== "type");
@@ -458,6 +473,7 @@ function goBodySchema(op, descriptor) {
       if (schema && (schema.type !== "integer" || schema.format !== "int64" || keywords.length !== 1)) fail(name, "is an ID with a schema other than a plain int64");
       return `{Name: ${JSON.stringify(name)}, Required: true, Kind: BodyID}`;
     }
+    if (idArrays.includes(name)) return `{Name: ${JSON.stringify(name)}, Required: true, Kind: BodyIDArray}`;
     if (!schema) return `{Name: ${JSON.stringify(name)}, Required: true}`;
     if (schema.type !== "string") fail(name, `has unsupported type ${schema.type}`);
     const unsupported = keywords.filter((key) => key !== "minLength" && key !== "maxLength");
@@ -465,10 +481,15 @@ function goBodySchema(op, descriptor) {
     if (schema.maxLength === 0) fail(name, "has maxLength 0");
     const bounds = ["minLength", "maxLength"].filter((key) => schema[key] !== undefined && schema[key] !== 0)
       .map((key) => `, ${cap(key)}: ${schema[key]}`).join("");
-    return `{Name: ${JSON.stringify(name)}, Required: true, Kind: BodyString${bounds}}`;
+    // The upload file-name rule applies after the length the schema states.
+    const fileName = fileNames.includes(name) ? ", FileName: true" : "";
+    return `{Name: ${JSON.stringify(name)}, Required: true, Kind: BodyString${bounds}${fileName}}`;
   });
   for (const name of descriptor.bodyTargetIds) {
     if (!descriptor.requestRequiredProperties.includes(name)) fields.push(`{Name: ${JSON.stringify(name)}, Kind: BodyID}`);
+  }
+  for (const name of idArrays) {
+    if (!descriptor.requestRequiredProperties.includes(name)) fields.push(`{Name: ${JSON.stringify(name)}, Kind: BodyIDArray}`);
   }
   const name = `${cap(op.operationId)}Body`;
   const required = op.request.required === true ? "Required: true" : "";
@@ -480,6 +501,21 @@ function goBodySchema(op, descriptor) {
     ...fields.map((field) => `\t${field},`),
     `}}`,
   ];
+}
+
+// The body descriptors BodySchema enforces beyond the required properties and
+// their scalar schemas: request.idArrayProperties and request.fileNameProperties.
+const bodyPropertyDescriptors = ["idArrayProperties", "fileNameProperties"];
+
+// A descriptor is absent or a non-empty list of distinct property names. Any
+// other shape stops generation: the CLI would otherwise send what raw MCP refuses.
+function bodyPropertyList(op, descriptorName) {
+  const names = op.request[descriptorName];
+  if (names === undefined) return [];
+  const valid = Array.isArray(names) && names.length > 0 && new Set(names).size === names.length
+    && names.every((name) => typeof name === "string" && name !== "");
+  if (!valid) throw new Error(`${op.operationId}: request.${descriptorName} must be a non-empty list of distinct property names`);
+  return names;
 }
 
 function goStringArguments(values) {

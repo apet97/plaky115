@@ -201,6 +201,72 @@ test("Go body schemas carry every constraint the metadata states and refuse what
   })]), /groupId is an ID with a schema other than a plain int64/);
 });
 
+test("Go body schemas enforce the ID-array and file-name descriptors and refuse a shape they do not know", () => {
+  const widget = (request) => operation({
+    operationId: "renameWidget",
+    method: "PUT",
+    request: { kind: "json", required: true, rootKind: "object", ...request },
+    success: { status: 200, kind: "void" },
+    mutation: true,
+  });
+  const operations = buildGoOperations([widget({
+    requiredProperties: ["name", "userIds", "groupId"],
+    requiredScalarSchemas: { name: { type: "string", minLength: 1, maxLength: 255 }, groupId: { type: "integer", format: "int64" } },
+    targetIdProperties: ["groupId"],
+    idArrayProperties: ["teamIds", "userIds"],
+    fileNameProperties: ["name"],
+  })]);
+  // Required properties keep the metadata order; an optional ID array follows them.
+  assert.ok(operations.includes([
+    "var RenameWidgetBody = BodySchema{Required: true, Fields: []BodyField{",
+    '\t{Name: "name", Required: true, Kind: BodyString, MinLength: 1, MaxLength: 255, FileName: true},',
+    '\t{Name: "userIds", Required: true, Kind: BodyIDArray},',
+    '\t{Name: "groupId", Required: true, Kind: BodyID},',
+    '\t{Name: "teamIds", Kind: BodyIDArray},',
+    "}}",
+  ].join("\n")), operations);
+  assertGofmt(operations);
+
+  const name = { requiredProperties: ["name"], requiredScalarSchemas: { name: { type: "string" } } };
+  for (const [request, reason] of [
+    [{ idArrayProperties: [] }, /renameWidget: request\.idArrayProperties must be a non-empty list of distinct property names/],
+    [{ idArrayProperties: "userIds" }, /request\.idArrayProperties must be a non-empty list of distinct property names/],
+    [{ idArrayProperties: ["userIds", "userIds"] }, /request\.idArrayProperties must be a non-empty list of distinct property names/],
+    [{ idArrayProperties: [""] }, /request\.idArrayProperties must be a non-empty list of distinct property names/],
+    [{ idArrayProperties: [7] }, /request\.idArrayProperties must be a non-empty list of distinct property names/],
+    [{ idArrayProperties: ["groupId"], targetIdProperties: ["groupId"] }, /request\.idArrayProperties names groupId, which is also a target ID or has a scalar schema/],
+    [{ ...name, idArrayProperties: ["name"] }, /request\.idArrayProperties names name, which is also a target ID or has a scalar schema/],
+    [{ ...name, fileNameProperties: [] }, /request\.fileNameProperties must be a non-empty list of distinct property names/],
+    [{ ...name, fileNameProperties: ["name", "name"] }, /request\.fileNameProperties must be a non-empty list of distinct property names/],
+    [{ ...name, fileNameProperties: ["title"] }, /request\.fileNameProperties names title, which is not a required string property/],
+    [{ requiredProperties: ["name"], fileNameProperties: ["name"] }, /request\.fileNameProperties names name, which is not a required string property/],
+    [{ requiredProperties: ["name"], requiredScalarSchemas: { name: { type: "integer", format: "int64" } }, targetIdProperties: ["name"], fileNameProperties: ["name"] },
+      /request\.fileNameProperties names name, which is not a required string property/],
+  ]) {
+    assert.throws(() => buildGoOperations([widget(request)]), reason, JSON.stringify(request));
+  }
+  // A descriptor on a body that is not a JSON object has nothing to apply to.
+  assert.throws(() => buildGoOperations([operation({
+    operationId: "renameWidget", method: "PUT", mutation: true, success: { status: 200, kind: "void" },
+    request: { kind: "none", idArrayProperties: ["userIds"] },
+  })]), /renameWidget: request\.idArrayProperties needs a JSON object body/);
+
+  // The accepted contract: exactly these operations carry the descriptors.
+  const metadata = JSON.parse(readFileSync(join(root, "openapi/plaky115-operation-metadata.json"), "utf8")).operations;
+  const generated = buildGoOperations(metadata);
+  for (const line of [
+    '\t{Name: "subscribedTeamIds", Kind: BodyIDArray},',
+    '\t{Name: "subscribedUserIds", Kind: BodyIDArray},',
+    '\t{Name: "userIds", Required: true, Kind: BodyIDArray},',
+    '\t{Name: "teamIds", Required: true, Kind: BodyIDArray},',
+    '\t{Name: "name", Required: true, Kind: BodyString, MinLength: 1, MaxLength: 255, FileName: true},',
+  ]) {
+    assert.equal(generated.split(line).length, 2, line);
+  }
+  assert.equal(generated.split("BodyIDArray").length, 5);
+  assert.equal(generated.split("FileName: true").length, 2);
+});
+
 test("Go generators enforce and advertise array item enums for both array serializations", () => {
   const items = { type: "string", enum: ["board", "group"] };
   const metadata = operation({

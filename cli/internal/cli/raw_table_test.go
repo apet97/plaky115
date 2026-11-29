@@ -17,6 +17,8 @@ import (
 	"testing"
 	"unicode"
 
+	"github.com/apet97/plaky115-cli/internal/plakydx"
+	"github.com/apet97/plaky115-cli/internal/plakysdk"
 	"github.com/spf13/cobra"
 )
 
@@ -144,7 +146,10 @@ type rawOperation struct {
 	Description string `json:"description"`
 	Method      string `json:"method"`
 	Request     struct {
-		Kind string `json:"kind"`
+		Kind           string `json:"kind"`
+		FilenamePolicy *struct {
+			MaxUTF8Bytes int `json:"maxUtf8Bytes"`
+		} `json:"filenamePolicy"`
 	} `json:"request"`
 	Success struct {
 		Kind string `json:"kind"`
@@ -653,6 +658,8 @@ func TestRawBodyConstraintsApplyToEveryBodySource(t *testing.T) {
 	move := []string{"raw", "move-item-to-group", "--space-id", "1", "--board-id", "2", "--item-id", "3"}
 	field := []string{"raw", "update-item-field", "--space-id", "1", "--board-id", "2", "--item-id", "3", "--item-field-key", "status-1"}
 	subscriptions := []string{"raw", "override-subscriptions", "--space-id", "1", "--board-id", "2", "--item-id", "3", "--confirm"}
+	create := []string{"raw", "create-item", "--space-id", "1", "--board-id", "2"}
+	rename := []string{"raw", "update-item-file", "--space-id", "1", "--board-id", "2", "--item-id", "3", "--item-file-id", "4"}
 	for _, test := range []struct {
 		name, body, wantErr string
 		args                []string
@@ -668,6 +675,21 @@ func TestRawBodyConstraintsApplyToEveryBodySource(t *testing.T) {
 		{name: "subscriptions without either array", args: subscriptions, body: `{}`, wantErr: `"userIds" is required`},
 		{name: "subscriptions without teamIds", args: subscriptions, body: `{"userIds":[]}`, wantErr: `"teamIds" is required`},
 		{name: "subscriptions without userIds", args: subscriptions, body: `{"teamIds":[]}`, wantErr: `"userIds" is required`},
+		// request.idArrayProperties: the property is an array and every
+		// element is an int64 ID. One bad element refuses the whole body.
+		{name: "null userIds", args: subscriptions, body: `{"userIds":null,"teamIds":[]}`, wantErr: `"userIds" must be an array of non-negative int64 IDs`},
+		{name: "null teamIds", args: subscriptions, body: `{"userIds":[],"teamIds":null}`, wantErr: `"teamIds" must be an array of non-negative int64 IDs`},
+		{name: "userIds as a string", args: subscriptions, body: `{"userIds":"5","teamIds":[]}`, wantErr: `"userIds" must be an array of non-negative int64 IDs`},
+		{name: "text element", args: subscriptions, body: `{"userIds":["abc"],"teamIds":[]}`, wantErr: `"userIds" must be an array of non-negative int64 IDs`},
+		{name: "null element after a valid one", args: subscriptions, body: `{"userIds":[5,null],"teamIds":[]}`, wantErr: `"userIds" must be an array of non-negative int64 IDs`},
+		{name: "null subscribedUserIds", args: create, body: `{"title":"x","subscribedUserIds":null}`, wantErr: `"subscribedUserIds" must be an array of non-negative int64 IDs`},
+		{name: "fractional subscribedTeamIds element", args: create, body: `{"title":"x","subscribedTeamIds":[1.5]}`, wantErr: `"subscribedTeamIds" must be an array of non-negative int64 IDs`},
+		// request.fileNameProperties: the upload file-name rule.
+		{name: "dot-segment file name", args: rename, body: `{"name":".."}`, wantErr: `"name" must not be a dot segment`},
+		{name: "file name with a slash", args: rename, body: `{"name":"a/b"}`, wantErr: `"name" must be a safe UTF-8 name of at most 255 bytes`},
+		{name: "file name with a backslash", args: rename, body: `{"name":"a\\b"}`, wantErr: `"name" must be a safe UTF-8 name of at most 255 bytes`},
+		{name: "file name with a control character", args: rename, body: `{"name":"a\u0001b"}`, wantErr: `"name" must not contain control characters`},
+		{name: "file name of 256 bytes", args: rename, body: `{"name":"` + strings.Repeat("é", 128) + `"}`, wantErr: `"name" must be a safe UTF-8 name of at most 255 bytes`},
 	} {
 		file := filepath.Join(t.TempDir(), "body.json")
 		if err := os.WriteFile(file, []byte(test.body), 0600); err != nil {
@@ -709,12 +731,23 @@ func TestRawBodyConstraintsApplyToEveryBodySource(t *testing.T) {
 		{field, `{"value":9007199254740993}`, `{"value":9007199254740993}`},
 		// Two empty arrays state the removal of every subscriber.
 		{subscriptions, `{"userIds":[],"teamIds":[]}`, `{"teamIds":[],"userIds":[]}`},
+		// A digit-string element is sent as a JSON number, exact above 2^53.
+		// Duplicates and order are the caller's.
+		{subscriptions, `{"userIds":["5",5,"9223372036854775807",7],"teamIds":[9007199254740993]}`, `{"teamIds":[9007199254740993],"userIds":[5,5,9223372036854775807,7]}`},
+		{create, `{"title":"x","subscribedUserIds":["7"],"subscribedTeamIds":[]}`, `{"subscribedTeamIds":[],"subscribedUserIds":[7],"title":"x"}`},
+		{create, `{"title":"x"}`, `{"title":"x"}`},
+		// A file name inside the rule is sent byte for byte.
+		{rename, `{"name":"résumé 日本語.txt"}`, `{"name":"résumé 日本語.txt"}`},
+		{rename, `{"name":"` + strings.Repeat("é", 127) + `a"}`, `{"name":"` + strings.Repeat("é", 127) + `a"}`},
 	} {
 		var sent string
 		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			raw, _ := io.ReadAll(r.Body)
 			sent = string(raw)
 			w.Header().Set("Content-Type", "application/json")
+			if r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/items") {
+				w.WriteHeader(http.StatusCreated)
+			}
 			_, _ = w.Write([]byte(`{"id":3}`))
 		}))
 		args := append([]string{"--api-key", "from-flag", "--server-url", server.URL}, test.args...)
@@ -723,6 +756,25 @@ func TestRawBodyConstraintsApplyToEveryBodySource(t *testing.T) {
 		if err != nil || sent != test.want {
 			t.Fatalf("body %s was sent as %s (%v), want %s", test.body, sent, err, test.want)
 		}
+	}
+}
+
+// The file-name rule has one byte limit, and it is the one the metadata states
+// for an upload. A rename has no limit of its own.
+func TestFileNameByteLimitIsTheMetadataUploadPolicy(t *testing.T) {
+	policies := 0
+	for id, operation := range loadRawOperations(t) {
+		policy := operation.Request.FilenamePolicy
+		if policy == nil {
+			continue
+		}
+		policies++
+		if policy.MaxUTF8Bytes != plakysdk.MaxFileNameBytes || plakydx.MaxUploadFilenameBytes != plakysdk.MaxFileNameBytes {
+			t.Fatalf("%s states %d bytes, the CLI applies %d (upload %d)", id, policy.MaxUTF8Bytes, plakysdk.MaxFileNameBytes, plakydx.MaxUploadFilenameBytes)
+		}
+	}
+	if policies != 1 {
+		t.Fatalf("%d operations state a file-name policy, want the upload alone", policies)
 	}
 }
 
