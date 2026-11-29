@@ -53,6 +53,31 @@ the upload are `false` because each call adds a record. The two tests that list 
 [Repeating a write](api-behavior.md#repeating-a-write). Do not set the hint to
 `true` for a new write before such a repeat has been observed.
 
+The generator also rejects an extension it does not know, so a misspelt key
+stops generation instead of dropping its descriptor. An operation may carry
+only `x-plaky115-compact-kind`, `-confirmation`, `-file-name-properties`,
+`-filename-policy`, `-mcp`, `-pagination`, `-request-media-type`,
+`-sensitive-output`, `-success-status` and `-usage-example`. The four that are
+objects with fixed members (`-mcp`, `-pagination`, `-filename-policy`,
+`-usage-example`) may carry only those members. Any other node of the document
+may carry only the two schema extensions, `x-plaky115-evidence` and
+`x-plaky115-unknown-attribute-type`. To add an extension, add it to
+`OPERATION_EXTENSIONS` or `SCHEMA_EXTENSIONS` in the generator together with
+the code that reads it. (`scripts/test-operation-metadata-v2.rb`)
+
+`scripts/lib/operation-metadata.mjs`, the loader the MCP, CLI and docs-index
+generators read the metadata through, holds the same method-bound rules when
+it reads the file: known distinct scopes, `readOnly` exactly for `GET`,
+`mutation` the opposite of `readOnly`, the read scope alone on a read and the
+write scope without it on a mutation, no `destructiveHint` on a read, the
+destructive scope on every `DELETE`, and `destructiveHint`, `destructive` and
+`confirmation: destructive` exactly with that scope. It also requires the file
+to hold exactly the operations listed in
+`openapi/plaky115-expected-operations.json`, by `operationId`, method and
+path. A hand-edited or stale metadata file therefore cannot produce a tool
+without its scope or a raw CLI command without `--confirm`.
+(`scripts/test-operation-metadata-loader.mjs`)
+
 Each operation has one `description` in the overlay, and metadata copies it
 with whitespace collapsed. It is the MCP raw tool description and part of the
 operation's docs-index entry, so it carries the safety facts a caller needs
@@ -70,6 +95,23 @@ when `rawOmitted` is returned. The generator fails when an API parameter is
 itself named `includeRaw`. Inside a generated mutation handler the flag reaches
 only the options of the final `ctx.respond` call; the `attempt.mutate` block is
 the same with or without it.
+
+The MCP generator wraps every JSON `body` schema in `exactJson`
+(`mcp-server/src/runtime/exact-json.ts`). It is a `z.preprocess` step, so it
+reads the caller's own value before the schema copies it, and it leaves the
+published input schema as the wrapped schema states it. The step refuses an
+own `__proto__` key and an integer outside the safe range at any depth; see
+[Field values](api-behavior.md#field-values). The curated workflow tools run
+the same check on their `input` in
+`mcp-server/src/tools/curated/workflow-schemas.ts`. A raw tool with a JSON body
+that is not wrapped fails `scripts/test-codegen-mcp-v2.mjs`.
+
+A generated response validator checks the properties the tool depends on: the
+required ones, and the created ID where the operation creates a record. An
+optional array property is emitted as `z.array(z.unknown()).nullish()`, so
+`null` passes where absence does and a completed write is not reported as
+ambiguous over a property its receipt does not use. The validator stays inside
+the `attempt.mutate` block.
 
 A parameter documented as `format: int32` gets the `int32` range as explicit
 `minimum` and `maximum` in metadata wherever its schema states no narrower

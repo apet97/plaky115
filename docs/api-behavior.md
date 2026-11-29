@@ -311,6 +311,23 @@ Whether Plaky ever returns `null` for them is `[unverified]`.
 `UserResponse.photoUrl`, which the overlay does not widen, was also non-null.
 `[live 2026-11-29]`
 
+Because the API spells an empty or absent array as `null` in the positions
+above, a raw MCP tool accepts `null` wherever its response validation expects
+an optional array, and its published `outputSchema` says so (an array or
+`null`). The properties are `fields` on `createItem`, `getItem`,
+`updateItemField`, `updateItemFields` and `moveItemToGroup`; `reactions` and
+`replies` on `createItemComment` and `updateItemComment`; `fields` and `groups`
+on `getBoard`; `boards` on `getSpace`; `members` on `getTeam`; and `users` and
+`teams` on `getSubscriptions`. A write whose response has `null` there is
+reported `completed` with its created ID. Before this rule the raw tool
+returned an error with an `ambiguous` receipt and no ID for a write the API
+had accepted. A response without the created ID, with a created ID that is not
+an exact integer, or with a non-array, non-null value in one of these
+positions is still `ambiguous`. `[toolkit]`
+(`mcp-server/test/exact-body.test.mjs`, `scripts/test-codegen-mcp-v2.mjs`)
+Whether Plaky returns `null` in any of these fifteen positions is
+`[unverified]`.
+
 ## Pagination
 
 The API is strictly page-based: the contract declares `page` and `pageSize`
@@ -440,7 +457,7 @@ and `DEPENDENCY` fields.
 | --- | --- | --- | --- |
 | `STRING` | A string, stored exactly, including the empty string and a 70,000-character value. A number or boolean is stored as its string form. An object or array returns 400 `ILLEGAL_ATTRIBUTE_VALUE`. | String | Clears to `null` |
 | `RICH_TEXT` | A string. Plain text, Markdown-looking text, newlines and simple HTML (`<p>`, `<b>`, `<a href>`) are stored and returned verbatim. A value containing `<script>` and an `onerror` attribute returns 400 `INVALID_CONSTRAINT`. A number is stored as its string form. An object returns 400. | String, in both the short and expanded forms | Clears to `null` |
-| `NUMBER` | A number or a numeric string. A non-numeric value returns 400 `ILLEGAL_ATTRIBUTE_VALUE`. `9007199254740993` is stored and returned exactly. | Number | Clears to `null` |
+| `NUMBER` | A number or a numeric string. A non-numeric value returns 400 `ILLEGAL_ATTRIBUTE_VALUE`. `9007199254740993` is stored and returned exactly; the table after this one says how each surface sends a number that large. | Number | Clears to `null` |
 | `DATE_TIME` | A full ISO date-time. A date without a time returns 400. | Date-time | Clears to `null` |
 | `STATUS` | An option key or title. An unknown option returns 400. | The key string, or `{key, label, color}` when fields are expanded | 400 |
 | `TAG` | Keys or titles, as an array or a single scalar. | An array of key strings, or `[{key, label, color}]` when expanded | `[]` |
@@ -475,6 +492,37 @@ and the raw `plaky_update_item_field`, `plaky_update_item_fields` and
 `plaky_create_item` return a failed receipt with `attempted: false`. No write
 request is made. `[toolkit]` (`sdk/test/client.test.mjs`,
 `mcp-server/test/http.test.mjs`)
+
+An integer beyond the safe range (above 2^53 - 1 in magnitude) in a request
+body is handled differently by each surface, because only one of them still
+holds the digits the caller wrote. `[toolkit]`
+
+| Surface | `{"value":9007199254740993}` in a body | Backing test |
+| --- | --- | --- |
+| Raw CLI | Sends the digits exactly. `--body` is decoded without converting numbers. | `cli/internal/cli/raw_table_test.go` |
+| MCP, raw and curated | Refuses before any request. The JSON parser has already rounded the number, so the tool cannot send what was written. | `mcp-server/test/exact-body.test.mjs` |
+| SDK | Sends what the JavaScript number holds, `9007199254740992` here. The rounding happened in the caller's program, before the SDK was called. | `sdk/test/client.test.mjs` |
+
+The MCP rule covers every number in a raw tool `body` and in the `input` of
+`plaky_plan_mutation` and `plaky_execute_mutation_workflow`, at any depth: a
+number that is integer-valued and outside the safe-integer range is a
+validation error that says it cannot be carried exactly through JSON in this
+server. The result is a failed receipt with `attempted: false`, no request is
+made and no plan is returned. Every double at or beyond 2^53 is
+integer-valued, so `1e21` and `1e308` are refused as well, although JSON would
+have carried those two unchanged. A fraction, a safe integer and a decimal
+string are sent as given, and identifier positions already take a canonical
+decimal string. `[toolkit]` (`mcp-server/test/exact-body.test.mjs`) A `NUMBER`
+field accepts a numeric string. `[live 2026-11-29]` Whether a numeric string
+above 2^53 is stored exactly is `[unverified]`.
+
+An MCP tool also refuses a body that has an own property named `__proto__`,
+at any depth, with a validation error naming the key and the same failed,
+unattempted result. Copying a parsed object drops that key, so the tool would
+otherwise send a body other than the one it was given and report the write
+completed. `constructor`, `toString` and other ordinary names are sent as
+given. `[toolkit]` (`mcp-server/test/exact-body.test.mjs`,
+`scripts/test-codegen-mcp-v2.mjs`)
 
 ## CSV export
 
@@ -659,3 +707,8 @@ statements above as their tags say.
 - **Repeated writes.** A repeated field update on a type other than `STRING`,
   and an identical repeat of `createItem`, `createItemGroup` or
   `uploadItemFile`. See [Repeating a write](#repeating-a-write).
+- **`null` in a response array.** Whether Plaky returns `null` for any of the
+  fifteen optional arrays listed at the end of
+  [Live-verified nullable wire fields](#live-verified-nullable-wire-fields).
+- **A numeric string above 2^53.** Whether a `NUMBER` field stores such a
+  string exactly; see [Field values](#field-values).
