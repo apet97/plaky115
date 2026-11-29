@@ -438,7 +438,7 @@ export interface components {
             readonly mode?: "NONE" | "FLEXIBLE" | "STRICT";
         };
         readonly FieldValueChangeRequest: {
-            readonly value?: unknown;
+            readonly value: unknown;
         };
         readonly FolderResponse: {
             readonly id?: number;

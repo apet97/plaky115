@@ -203,6 +203,8 @@ class OverlayApplicationTest < Minitest::Test
 
       assert_equal %w[title color], schemas.fetch("ItemGroupCreateRequest").fetch("required")
       assert_equal %w[title ranking color], schemas.fetch("ItemGroupUpdateRequest").fetch("required")
+      assert_equal ["value"], schemas.fetch("FieldValueChangeRequest").fetch("required")
+      refute schemas.dig("FieldValueChangeRequest", "properties", "value").key?("type")
       refute_includes schemas.fetch("ItemGroupCreateRequest").fetch("required"), "ranking"
       refute_includes schemas.fetch("ItemCreateRequest").fetch("required", []), "title"
 

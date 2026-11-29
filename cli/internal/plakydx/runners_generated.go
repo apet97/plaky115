@@ -766,7 +766,7 @@ func RunUpdateItemField(ctx context.Context, cmd *cobra.Command, getClient func(
 	if err != nil {
 		return err
 	}
-	jsonBody, err := jsonBodyFlag(cmd, true)
+	jsonBody, err := jsonBodyFlag(cmd, true, "value")
 	if err != nil {
 		return err
 	}

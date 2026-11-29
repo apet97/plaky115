@@ -274,6 +274,28 @@ test("API errors keep the Plaky label and bounded violations for the three live 
   for (const response of [validation, domain, problem]) assert.ok(!JSON.stringify(response).includes(secret));
 });
 
+// Toolkit policy: the API accepts {} for both operations, where it clears the value or removes every subscriber.
+async function requiresBodyProperties(t, name, operation, base, incomplete, complete, sent) {
+  const { call, calls } = await generated(t, (_url, init) => (init.method === "PATCH" ? json(itemJson) : new Response(null, { status: 200 })));
+  for (const body of incomplete) {
+    const response = await call(name, { ...base, body });
+    const label = JSON.stringify(body);
+    assert.equal(response.isError, true, label);
+    const { error } = response.structuredContent;
+    assert.deepEqual([error.category, error.phase, error.attempted, error.mayHaveCommitted], ["validation", "preflight", false, false], label);
+    assert.deepEqual(error.receipts.map((entry) => [entry.operation, entry.status, entry.attempted]), [[operation, "failed", false]], label);
+  }
+  assert.equal(calls.mock.callCount(), 0);
+  assert.notEqual((await call(name, { ...base, body: complete })).isError, true);
+  assert.equal(calls.mock.callCount(), 1);
+  assert.equal(calls.mock.calls[0].arguments[1].body, sent);
+}
+
+test("plaky_update_item_field rejects a body without value before fetch and still sends an explicit null", async t => {
+  await requiresBodyProperties(t, "plaky_update_item_field", "updateItemField", { ...item, itemFieldKey: "number-1" },
+    [{}, { vlaue: 1 }], { value: null }, '{"value":null}');
+});
+
 test("each operation docs entry carries the same description beside its summary", () => {
   for (const operation of operations.values()) {
     const entry = docsIndex.find((candidate) => candidate.id === `op:${operation.operationId}`);

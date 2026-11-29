@@ -210,6 +210,8 @@
           "example":
             "value": "To do"
       "type": "object"
+      "required":
+        - "value"
     "FolderResponse":
       "description": "Represents folder response."
       "properties":

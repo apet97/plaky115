@@ -93,6 +93,14 @@ class OperationMetadataV2Test < Minitest::Test
     end
   end
 
+  def test_field_request_requires_value
+    operations = generate(File.join(ROOT, "openapi/plaky115-dx.openapi.yaml")).fetch("operations")
+    required = operations.to_h { |operation| [operation.fetch("operationId"), operation.dig("request", "requiredProperties")] }
+    assert_equal ["value"], required.fetch("updateItemField")
+    # The multi-field update stays open: {} is a valid no-op for the API and for the toolkit.
+    assert_equal [], required.fetch("updateItemFields")
+  end
+
   def test_description_has_one_source_per_operation
     spec = semantic_fixture
     operation = spec.dig("paths", "/fixture/widgets/{widgetId}", "post")

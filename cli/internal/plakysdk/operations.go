@@ -787,7 +787,7 @@ func (c *Client) UpdateItemField(ctx context.Context, opts UpdateItemFieldOption
 	path := strings.ReplaceAll(strings.ReplaceAll(strings.ReplaceAll(strings.ReplaceAll("/v1/public/spaces/{spaceId}/boards/{boardId}/items/{itemId}/fields/{itemFieldKey}", "{spaceId}", url.PathEscape(opts.SpaceId)), "{boardId}", url.PathEscape(opts.BoardId)), "{itemId}", url.PathEscape(opts.ItemId)), "{itemFieldKey}", url.PathEscape(opts.ItemFieldKey))
 	req := Request{Method: "PATCH", Path: path, ExpectedStatuses: []int{200}}
 	jsonBody := opts.JSONBody
-	if err := ValidateJSONBody(jsonBody, true); err != nil {
+	if err := ValidateJSONBody(jsonBody, true, "value"); err != nil {
 		return nil, err
 	}
 	req.JSONBody = jsonBody

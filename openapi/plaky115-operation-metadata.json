@@ -1880,8 +1880,10 @@
         "mediaType": "application/json",
         "schemaRef": "#/components/schemas/FieldValueChangeRequest",
         "rootKind": "object",
-        "requiredProperties": [],
-        "allowEmptyObject": true
+        "requiredProperties": [
+          "value"
+        ],
+        "allowEmptyObject": false
       },
       "success": {
         "status": 200,

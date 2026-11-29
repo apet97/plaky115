@@ -955,6 +955,13 @@ actions:
     update:
       required: [title, ranking, color]
 
+  # Toolkit policy, stricter than the API. Live-observed 2026-11-29: {} returns 200 and
+  # clears the stored value. Requiring the key keeps a mistyped body from doing that;
+  # {"value": null} remains the explicit way to clear.
+  - target: $.components.schemas["FieldValueChangeRequest"]
+    update:
+      required: [value]
+
   - target: $.paths["/v1/public/spaces/{spaceId}/boards/{boardId}/items/{itemId}/files"].post.requestBody
     update:
       required: true

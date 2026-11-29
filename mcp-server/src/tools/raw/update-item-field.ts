@@ -9,7 +9,7 @@ const args = z.strictObject({
   boardId: int64Id.describe("Represents unique board identifier across the system."),
   itemId: int64Id.describe("Represents unique item identifier across the system."),
   itemFieldKey: z.string().refine(value => value !== "" && value !== "." && value !== "..", "invalid path segment").describe("Represents key of the field."),
-  body: z.record(z.string(), z.unknown()).describe("JSON request body for Update one item field."),
+  body: z.looseObject({ value: z.unknown().nonoptional() }).describe("JSON request body for Update one item field."),
   includeRaw: z.boolean().describe("Also return the original API payload as raw. When it exceeds the raw size bound, rawOmitted: true is returned instead.").optional(),
 });
 const rawOutput = z.looseObject({ fields: z.array(z.unknown()).optional() });
