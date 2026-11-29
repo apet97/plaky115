@@ -1,6 +1,7 @@
 // AUTO-GENERATED. Source: openapi/plaky115-operation-metadata.json operationId=updateItemField
 import { z } from "zod";
 import { request } from "plaky115/runtime/http.js";
+import { exactJson } from "../../runtime/exact-json.js";
 import { int64Id } from "../../runtime/ids.js";
 import type { McpToolDefinition } from "../../runtime/types.js";
 
@@ -9,7 +10,7 @@ const args = z.strictObject({
   boardId: int64Id.describe("Represents unique board identifier across the system."),
   itemId: int64Id.describe("Represents unique item identifier across the system."),
   itemFieldKey: z.string().refine(value => value !== "" && value !== "." && value !== "..", "invalid path segment").describe("Represents key of the field."),
-  body: z.looseObject({ value: z.unknown().nonoptional() }).describe("JSON request body for Update one item field."),
+  body: exactJson(z.looseObject({ value: z.unknown().nonoptional() })).describe("JSON request body for Update one item field."),
   includeRaw: z.boolean().describe("Also return the original API payload as raw. When it exceeds the raw size bound, rawOmitted: true is returned instead.").optional(),
 });
 const rawOutput = z.looseObject({ fields: z.array(z.unknown()).optional() });

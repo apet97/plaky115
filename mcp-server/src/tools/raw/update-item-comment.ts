@@ -1,6 +1,7 @@
 // AUTO-GENERATED. Source: openapi/plaky115-operation-metadata.json operationId=updateItemComment
 import { z } from "zod";
 import { request } from "plaky115/runtime/http.js";
+import { exactJson } from "../../runtime/exact-json.js";
 import { int64Id } from "../../runtime/ids.js";
 import type { McpToolDefinition } from "../../runtime/types.js";
 
@@ -9,7 +10,7 @@ const args = z.strictObject({
   boardId: int64Id.describe("Represents unique board identifier across the system."),
   itemId: int64Id.describe("Represents unique item identifier across the system."),
   itemCommentId: int64Id.describe("Represents unique item comment identifier across the system."),
-  body: z.looseObject({ text: z.string().min(1) }).describe("JSON request body for Update item comment."),
+  body: exactJson(z.looseObject({ text: z.string().min(1) })).describe("JSON request body for Update item comment."),
   includeRaw: z.boolean().describe("Also return the original API payload as raw. When it exceeds the raw size bound, rawOmitted: true is returned instead.").optional(),
 });
 const rawOutput = z.looseObject({ reactions: z.array(z.unknown()).optional(), replies: z.array(z.unknown()).optional() });

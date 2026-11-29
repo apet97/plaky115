@@ -36,6 +36,7 @@ export function buildRawToolModule(op) {
   lines.push(`import { z } from "zod";`);
   lines.push(`import { request } from "plaky115/runtime/http.js";`);
   const idImports = [needsInt64Id && "int64Id", op.request?.idArrayProperties?.length > 0 && "int64IdArrays"].filter(Boolean);
+  if (hasJsonBody) lines.push(`import { exactJson } from "../../runtime/exact-json.js";`);
   if (idImports.length > 0) lines.push(`import { ${idImports.join(", ")} } from "../../runtime/ids.js";`);
   if (hasMultipartBody) lines.push(`import { buildFileUploadFormData } from "../../runtime/upload.js";`);
   if (op.request?.fileNameProperties?.length > 0) lines.push(`import { uploadFileName } from "../../runtime/upload.js";`);
@@ -46,7 +47,9 @@ export function buildRawToolModule(op) {
     lines.push(`  ${propertyKey(parameter.name)}: ${zodParameter(parameter)},`);
   }
   if (hasJsonBody) {
-    const bodySchema = zodRequestBody(op);
+    // exactJson sees the caller's own body before the schema copies it: a copy has already lost an own
+    // __proto__ key, and the tool must send the body it was given or refuse it.
+    const bodySchema = `exactJson(${zodRequestBody(op)})`;
     const optional = op.request.required ? "" : ".optional()";
     lines.push(`  body: ${bodySchema}.describe(${JSON.stringify(`JSON request body for ${op.summary ?? op.operationId}.`)})${optional},`);
   }

@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { refuseInexactJson } from "../../runtime/exact-json.js";
 import { int64Id } from "../../runtime/ids.js";
 import { workflowRegistry, type WorkflowId as RegistryWorkflowId } from "./workflow-registry.js";
 
@@ -165,6 +166,8 @@ function workflowSchema<T extends WorkflowId>(ids: [T, ...T[]], execution = fals
     ...(execution ? { dryRun: z.boolean().describe("Preview unless explicitly false.").optional() } : {}),
   }).transform((args, ctx): WorkflowArguments<T> => {
     const fields = args.workflowId === "workspace.map" && args.input === undefined ? {} : args.input;
+    // z.unknown() hands over the caller's own value, so this runs before any workflow schema copies it.
+    if (!refuseInexactJson(fields, ctx, ["input"])) return z.NEVER;
     const parsed = schemas[args.workflowId].safeParse(fields);
     if (!parsed.success) {
       for (const issue of parsed.error.issues.slice(0, 8)) {

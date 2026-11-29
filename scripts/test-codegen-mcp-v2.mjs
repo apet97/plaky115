@@ -269,7 +269,7 @@ test("raw tools check every ID-array body property that the metadata names and l
     success: { status: 200, kind: "void" }, scopes: ["write"], readOnly: false, mutation: true, bodyRequired: true,
   }));
   assert.match(source, /^import \{ int64IdArrays \} from "\.\.\/\.\.\/runtime\/ids\.js";$/m);
-  assert.match(source, /^ {2}body: z\.record\(z\.string\(\), z\.unknown\(\)\)\.superRefine\(int64IdArrays\(\["memberIds", "watchers"\]\)\)\.describe\(/m);
+  assert.match(source, /^ {2}body: exactJson\(z\.record\(z\.string\(\), z\.unknown\(\)\)\.superRefine\(int64IdArrays\(\["memberIds", "watchers"\]\)\)\)\.describe\(/m);
   assert.match(source, /^ {10}body: parsed\.body,$/m);
 
   const checked = metadataOperations.filter(({ request }) => request.idArrayProperties !== undefined).map((entry) => {
@@ -292,10 +292,10 @@ test("raw tools apply the upload file-name rule to a file-name body property in 
   const [lines, plainLines] = [source.split("\n"), plain.split("\n")];
   assert.deepEqual(lines.filter((line) => !plainLines.includes(line)), [
     'import { uploadFileName } from "../../runtime/upload.js";',
-    '  body: z.looseObject({ name: z.string().min(1).max(255).superRefine(uploadFileName) }).describe("JSON request body for Update an item file."),',
+    '  body: exactJson(z.looseObject({ name: z.string().min(1).max(255).superRefine(uploadFileName) })).describe("JSON request body for Update an item file."),',
   ]);
   assert.deepEqual(plainLines.filter((line) => !lines.includes(line)), [
-    '  body: z.looseObject({ name: z.string().min(1).max(255) }).describe("JSON request body for Update an item file."),',
+    '  body: exactJson(z.looseObject({ name: z.string().min(1).max(255) })).describe("JSON request body for Update an item file."),',
   ]);
   assert.equal(lines.length, plainLines.length + 1);
   for (const entry of metadataOperations) {
@@ -321,6 +321,29 @@ test("the MCP generator refuses a request descriptor key that is not classified 
     /renameWidget: the mcp generator does not classify request\.futureRule; add it to requestDescriptorKeys in scripts\/lib\/codegen-common\.mjs/);
   assert.throws(() => buildRawToolModule(widget({ rootKind: "array" })), /renameWidget: request\.rootKind states what neither generator produces/);
   for (const entry of metadataOperations) assert.doesNotThrow(() => buildRawToolModule(entry), entry.operationId);
+});
+
+test("every raw tool with a JSON body checks the caller's own body before any schema copies it, and no other tool does", () => {
+  const wrapped = [];
+  for (const entry of metadataOperations) {
+    const lines = buildRawToolModule(entry).split("\n");
+    const body = lines.filter((line) => /^ {2}body: /.test(line));
+    if (entry.request.kind !== "json") {
+      assert.deepEqual([body, lines.filter((line) => line.includes("exactJson"))], [[], []], entry.operationId);
+      continue;
+    }
+    // One body argument, and its whole schema sits inside exactJson( ... ) so no copy precedes the check.
+    assert.equal(body.length, 1, entry.operationId);
+    assert.match(body[0], /^ {2}body: exactJson\(z\.(?:record|looseObject)\(.*\)\)\.describe\("JSON request body for [^"]*"\)(?:\.optional\(\))?,$/, entry.operationId);
+    assert.ok(lines.includes('import { exactJson } from "../../runtime/exact-json.js";'), entry.operationId);
+    // The handler sends the validated body itself, never a rebuilt one.
+    assert.deepEqual(lines.filter((line) => /^\s+body[:,]/.test(line) && line !== body[0]), ["          body: parsed.body,"], entry.operationId);
+    wrapped.push(entry.operationId);
+  }
+  assert.deepEqual(wrapped.sort(), [
+    "createItem", "createItemComment", "createItemGroup", "moveItemToGroup", "overrideSubscriptions", "replaceCommentReactions",
+    "updateItemComment", "updateItemField", "updateItemFields", "updateItemFile", "updateItemGroup",
+  ]);
 });
 
 test("the SDK body serializer names exactly the body ID properties that the metadata declares", () => {

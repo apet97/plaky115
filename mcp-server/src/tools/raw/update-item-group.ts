@@ -1,6 +1,7 @@
 // AUTO-GENERATED. Source: openapi/plaky115-operation-metadata.json operationId=updateItemGroup
 import { z } from "zod";
 import { request } from "plaky115/runtime/http.js";
+import { exactJson } from "../../runtime/exact-json.js";
 import { int64Id } from "../../runtime/ids.js";
 import type { McpToolDefinition } from "../../runtime/types.js";
 
@@ -8,7 +9,7 @@ const args = z.strictObject({
   spaceId: int64Id.describe("Represents unique space identifier across the system."),
   boardId: int64Id.describe("Represents unique board identifier across the system."),
   itemGroupId: int64Id.describe("Represents unique item group identifier across the system."),
-  body: z.looseObject({ title: z.string().min(1).max(255), ranking: z.string().min(1), color: z.string() }).describe("JSON request body for Update an item group."),
+  body: exactJson(z.looseObject({ title: z.string().min(1).max(255), ranking: z.string().min(1), color: z.string() })).describe("JSON request body for Update an item group."),
   includeRaw: z.boolean().describe("Also return the original API payload as raw. When it exceeds the raw size bound, rawOmitted: true is returned instead.").optional(),
 });
 const rawOutput = z.looseObject({});
