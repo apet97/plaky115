@@ -50,7 +50,12 @@ func newRootCommand(onWriteDispatch func()) (*cobra.Command, error) {
 	root.PersistentFlags().Var(plakydx.DecimalIntDefault(plakysdk.DefaultMaxRetries), "max-retries", "Maximum retries for transient GET failures (0 disables retries)")
 	root.PersistentFlags().String("user-agent", "", "Override the User-Agent sent to Plaky")
 	root.PersistentFlags().Bool("json", false, "Emit errors as a JSON envelope on stderr")
-	root.PersistentPreRunE = validateStdinOwnership
+	root.PersistentPreRunE = func(cmd *cobra.Command, args []string) error {
+		if err := validateStdinOwnership(cmd, args); err != nil {
+			return err
+		}
+		return validateIdempotencyKeyFlag(cmd)
+	}
 
 	getClient := func(cmd *cobra.Command) (*plakysdk.Client, error) {
 		client, err := buildClient(cmd.Root())
@@ -159,6 +164,17 @@ func readAPIKey(cmd *cobra.Command) (string, error) {
 		return "", fmt.Errorf("--api-key-stdin requires one non-empty line")
 	}
 	return key, nil
+}
+
+// validateIdempotencyKeyFlag runs before every command that has the flag, raw
+// or curated, so a --dry-run refuses the key that execution would refuse. Go
+// would send any other character as UTF-8 bytes, where a fetch client sends
+// Latin-1 or refuses the value.
+func validateIdempotencyKeyFlag(cmd *cobra.Command) error {
+	if flag := cmd.Flags().Lookup("idempotency-key"); flag != nil && !plakysdk.IsPrintableASCII(flag.Value.String()) {
+		return fmt.Errorf("--idempotency-key must use printable ASCII only")
+	}
+	return nil
 }
 
 func validateStdinOwnership(cmd *cobra.Command, _ []string) error {

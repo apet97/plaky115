@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/apet97/plaky115-cli/internal/plakysdk"
 	"github.com/spf13/cobra"
@@ -317,7 +318,8 @@ func readBounded(input io.Reader, max int, source string) ([]byte, error) {
 func decodeStrictJSON(body []byte, source string) (any, error) {
 	decoder := json.NewDecoder(bytes.NewReader(body))
 	decoder.UseNumber()
-	value, err := decodeJSONValue(decoder, "$", 0, source)
+	strict := strictJSON{decoder: decoder, body: body, source: source}
+	value, err := strict.value("$", 0)
 	if err != nil {
 		return nil, err
 	}
@@ -330,79 +332,136 @@ func decodeStrictJSON(body []byte, source string) (any, error) {
 	return value, nil
 }
 
-func decodeJSONValue(decoder *json.Decoder, pointer string, depth int, source string) (any, error) {
-	token, err := decoder.Token()
+// strictJSON reads one JSON document token by token. It keeps the raw text
+// beside the decoder because encoding/json repairs a string that is not
+// well-formed Unicode: the decoded value no longer shows what was written.
+type strictJSON struct {
+	decoder *json.Decoder
+	body    []byte
+	source  string
+}
+
+// token returns the next token. For a string it also checks the literal as
+// written; what names it in the refusal ("string" or "property name").
+func (s strictJSON) token(pointer, what string) (json.Token, error) {
+	start := s.decoder.InputOffset()
+	token, err := s.decoder.Token()
 	if err != nil {
-		return nil, strictJSONError(source, pointer, err)
+		return nil, strictJSONError(s.source, pointer, err)
+	}
+	if _, isString := token.(string); isString {
+		// Only white space, a comma or a colon can precede the literal.
+		literal := s.body[start:s.decoder.InputOffset()]
+		if problem := jsonStringProblem(literal[bytes.IndexByte(literal, '"'):]); problem != "" {
+			return nil, fmt.Errorf("invalid --body JSON in %s: %s at %s %s", s.source, what, pointer, problem)
+		}
+	}
+	return token, nil
+}
+
+// jsonStringProblem says why a JSON string literal the decoder accepted is not
+// well-formed Unicode, or returns "". The decoder replaces each invalid byte,
+// and each \uD800 to \uDFFF escape outside a high-then-low pair, with U+FFFD.
+// The literal is read escape by escape, so a backslash that is itself escaped
+// does not start one.
+func jsonStringProblem(literal []byte) string {
+	if !utf8.Valid(literal) {
+		return "is not valid UTF-8"
+	}
+	surrogate := func(at int) (high, low bool) {
+		if at+6 > len(literal) || literal[at] != '\\' || literal[at+1] != 'u' {
+			return false, false
+		}
+		unit, err := strconv.ParseUint(string(literal[at+2:at+6]), 16, 16)
+		return err == nil && unit >= 0xd800 && unit <= 0xdbff, err == nil && unit >= 0xdc00 && unit <= 0xdfff
+	}
+	for at := 1; at < len(literal)-1; at++ {
+		if literal[at] != '\\' {
+			continue
+		}
+		high, low := surrogate(at)
+		switch {
+		case high:
+			if _, paired := surrogate(at + 6); !paired {
+				return "has an unpaired surrogate escape"
+			}
+			at += 11
+		case low:
+			return "has an unpaired surrogate escape"
+		default:
+			at++ // the escaped character, which may be a backslash
+		}
+	}
+	return ""
+}
+
+func (s strictJSON) value(pointer string, depth int) (any, error) {
+	token, err := s.token(pointer, "string")
+	if err != nil {
+		return nil, err
 	}
 	delim, isDelim := token.(json.Delim)
 	if !isDelim {
 		return token, nil
 	}
 	if depth >= MaxJSONDepth {
-		return nil, strictJSONError(source, pointer, fmt.Sprintf("maximum nesting depth %d exceeded", MaxJSONDepth))
+		return nil, strictJSONError(s.source, pointer, fmt.Sprintf("maximum nesting depth %d exceeded", MaxJSONDepth))
 	}
 
 	switch delim {
 	case '{':
 		object := make(map[string]any)
-		for decoder.More() {
-			keyToken, err := decoder.Token()
+		for s.decoder.More() {
+			// A property name that fails is reported at its object.
+			keyToken, err := s.token(pointer, "property name")
 			if err != nil {
-				return nil, strictJSONError(source, pointer, err)
+				return nil, err
 			}
 			key, ok := keyToken.(string)
 			if !ok {
-				return nil, strictJSONError(source, pointer, "object key must be a string")
+				return nil, strictJSONError(s.source, pointer, "object key must be a string")
 			}
-			childPointer := joinJSONPointer(pointer, key)
+			childPointer := plakysdk.JoinJSONPointer(pointer, key)
 			if _, exists := object[key]; exists {
-				return nil, strictJSONError(source, childPointer, "duplicate object key")
+				return nil, strictJSONError(s.source, childPointer, "duplicate object key")
 			}
-			value, err := decodeJSONValue(decoder, childPointer, depth+1, source)
+			value, err := s.value(childPointer, depth+1)
 			if err != nil {
 				return nil, err
 			}
 			object[key] = value
 		}
-		if err := consumeJSONDelimiter(decoder, '}', source, pointer); err != nil {
+		if err := s.delimiter('}', pointer); err != nil {
 			return nil, err
 		}
 		return object, nil
 	case '[':
 		array := make([]any, 0)
-		for decoder.More() {
-			childPointer := joinJSONPointer(pointer, strconv.Itoa(len(array)))
-			value, err := decodeJSONValue(decoder, childPointer, depth+1, source)
+		for s.decoder.More() {
+			value, err := s.value(plakysdk.JoinJSONPointer(pointer, strconv.Itoa(len(array))), depth+1)
 			if err != nil {
 				return nil, err
 			}
 			array = append(array, value)
 		}
-		if err := consumeJSONDelimiter(decoder, ']', source, pointer); err != nil {
+		if err := s.delimiter(']', pointer); err != nil {
 			return nil, err
 		}
 		return array, nil
 	default:
-		return nil, strictJSONError(source, pointer, "unexpected delimiter")
+		return nil, strictJSONError(s.source, pointer, "unexpected delimiter")
 	}
 }
 
-func consumeJSONDelimiter(decoder *json.Decoder, want json.Delim, source, pointer string) error {
-	token, err := decoder.Token()
+func (s strictJSON) delimiter(want json.Delim, pointer string) error {
+	token, err := s.decoder.Token()
 	if err != nil {
-		return strictJSONError(source, pointer, err)
+		return strictJSONError(s.source, pointer, err)
 	}
 	if token != want {
-		return strictJSONError(source, pointer, fmt.Sprintf("expected %q", want))
+		return strictJSONError(s.source, pointer, fmt.Sprintf("expected %q", want))
 	}
 	return nil
-}
-
-func joinJSONPointer(pointer, token string) string {
-	token = strings.ReplaceAll(token, "~", "~0")
-	token = strings.ReplaceAll(token, "/", "~1")
-	return pointer + "/" + token
 }
 
 func strictJSONError(source, pointer string, detail any) error {
@@ -492,6 +551,11 @@ func ValidateUploadMetadata(fileName, contentType string) (string, error) {
 		if r < 0x20 || (r >= 0x7f && r <= 0x9f) {
 			return "", fmt.Errorf("upload content type must not contain control characters")
 		}
+	}
+	// mime.FormatMediaType would rewrite any other character as an RFC 2231
+	// extended parameter, which the SDK and MCP surfaces never send.
+	if !plakysdk.IsPrintableASCII(contentType) {
+		return "", fmt.Errorf("upload content type must use printable ASCII only")
 	}
 	mediaType, params, err := mime.ParseMediaType(contentType)
 	if err != nil || mediaType == "" {
