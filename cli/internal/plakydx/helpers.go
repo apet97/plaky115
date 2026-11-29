@@ -394,12 +394,9 @@ func OpenUpload(cmd *cobra.Command) (*openedUpload, error) {
 		if err != nil {
 			return nil, err
 		}
-		data, err := io.ReadAll(io.LimitReader(cmd.InOrStdin(), MaxUploadBytes+1))
+		data, err := ReadBoundedStdin(cmd, int(MaxUploadBytes), "read --file -")
 		if err != nil {
-			return nil, fmt.Errorf("read --file -: %w", err)
-		}
-		if int64(len(data)) > MaxUploadBytes {
-			return nil, fmt.Errorf("upload exceeds the %d-byte limit", MaxUploadBytes)
+			return nil, err
 		}
 		return &openedUpload{Reader: bytes.NewReader(data), FileName: fileName, ContentType: contentType}, nil
 	}

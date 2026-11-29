@@ -50,6 +50,8 @@ func TestCanceledStdinConsumers(t *testing.T) {
 	for _, args := range [][]string{
 		{"doctor", "--api-key-stdin"},
 		{"raw", "create-item", "--space-id", "1", "--board-id", "2", "--body", "@-"},
+		{"item-files-upload", "--space-id", "1", "--board-id", "2", "--item-id", "3", "--file", "-", "--filename", "curated-upload.txt"},
+		{"raw", "upload-item-file", "--space-id", "1", "--board-id", "2", "--item-id", "3", "--file", "-", "--filename", "raw-upload.txt"},
 	} {
 		t.Run(args[len(args)-1], func(t *testing.T) {
 			cmd, err := NewRootCommand()
