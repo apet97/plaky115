@@ -15,7 +15,7 @@ export type CommentScopeParams = {
   itemId: ItemId | string | number;
 };
 
-export type CommentWriteBody = Omit<components["schemas"]["CommentRequest"], "repliesToId"> & { readonly repliesToId?: ExactId };
+export type CommentWriteBody = Omit<components["schemas"]["CommentRequest"], "repliesToId"> & { readonly repliesToId?: ExactId | undefined };
 
 export class ItemCommentsResource {
   constructor(private readonly client: PlakyClient) {}
@@ -34,7 +34,7 @@ export class ItemCommentsResource {
     return { data: assertArrayResult<CommentShape>(res, "listItemComments"), hasMore: false };
   }
 
-  async create(params: CommentScopeParams & { body: CommentWriteBody; idempotencyKey?: string }, options?: ResourceRequestOverrides): Promise<CommentShape> {
+  async create(params: CommentScopeParams & { body: CommentWriteBody; idempotencyKey?: string | undefined }, options?: ResourceRequestOverrides): Promise<CommentShape> {
     const normalized = normalizeCommentPlan(params);
     const idempotencyKey = resolveExplicitIdempotencyKey(params, options);
     return requestObject<CommentShape>(
@@ -52,7 +52,7 @@ export class ItemCommentsResource {
   }
 
   async update(
-    params: CommentScopeParams & { itemCommentId: CommentId | string | number; body: CommentWriteBody; idempotencyKey?: string },
+    params: CommentScopeParams & { itemCommentId: CommentId | string | number; body: CommentWriteBody; idempotencyKey?: string | undefined },
     options?: ResourceRequestOverrides,
   ): Promise<CommentShape> {
     const normalized = normalizeCommentPlan({ ...params, operationId: "updateItemComment" });
@@ -70,7 +70,7 @@ export class ItemCommentsResource {
     );
   }
 
-  async delete(params: CommentScopeParams & { itemCommentId: CommentId | string | number; idempotencyKey?: string }, options?: ResourceRequestOverrides): Promise<void> {
+  async delete(params: CommentScopeParams & { itemCommentId: CommentId | string | number; idempotencyKey?: string | undefined }, options?: ResourceRequestOverrides): Promise<void> {
     const idempotencyKey = resolveExplicitIdempotencyKey(params, options);
     await this.client.request<void>(
       {
@@ -84,7 +84,7 @@ export class ItemCommentsResource {
     );
   }
 
-  iterate(params: CommentScopeParams & { limit?: number }, options?: ResourceRequestOverrides): PaginatedIterator<CommentShape> {
+  iterate(params: CommentScopeParams & { limit?: number | undefined }, options?: ResourceRequestOverrides): PaginatedIterator<CommentShape> {
     return paginate<CommentShape>(
       async () => {
         const res = await this.list(params, options);
@@ -94,7 +94,7 @@ export class ItemCommentsResource {
     );
   }
 
-  async listAll(params: CommentScopeParams & { limit?: number }, options?: ResourceRequestOverrides): Promise<CommentShape[]> {
+  async listAll(params: CommentScopeParams & { limit?: number | undefined }, options?: ResourceRequestOverrides): Promise<CommentShape[]> {
     const out: CommentShape[] = [];
     for await (const c of this.iterate(params, options)) out.push(c);
     return out;

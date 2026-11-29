@@ -6,11 +6,11 @@ import { resolveExplicitIdempotencyKey } from "../runtime/idempotency.js";
 import { assertArrayResult } from "../runtime/pagination.js";
 import type { ResourceRequestOverrides } from "../runtime/types.js";
 import type { SpaceId, BoardId, ItemId, ItemFileId } from "../runtime/ids.js";
-import type { ItemFileDownloadShape, ItemFileShape } from "./shapes.js";
+import type { ItemFileDownloadShape, ItemFileShape, OptionalInput } from "./shapes.js";
 import type { components } from "../generated/types.js";
 import { normalizeItemFileUpdatePlan } from "../workflows/mutation-plans.js";
 
-export type ItemFileUpdateBody = components["schemas"]["ItemFileUpdateRequest"];
+export type ItemFileUpdateBody = OptionalInput<components["schemas"]["ItemFileUpdateRequest"]>;
 
 export type ItemFileListParams = {
   spaceId: SpaceId | string | number;

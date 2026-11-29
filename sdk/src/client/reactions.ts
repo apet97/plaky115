@@ -17,7 +17,7 @@ export type ReplaceReactionsParams = {
   itemId: ItemId | string | number;
   itemCommentId: CommentId | string | number;
   body: ReactionReplaceBody;
-  idempotencyKey?: string;
+  idempotencyKey?: string | undefined;
 };
 
 export class ReactionsResource {

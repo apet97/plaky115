@@ -6,8 +6,8 @@ import { isRetryStatus } from "./internal/retry-policy.js";
 export type RetryOptions = {
   kind: "read";
   maxRetries: number;
-  baseDelayMs?: number;
-  isRetryable?: (err: unknown) => boolean;
+  baseDelayMs?: number | undefined;
+  isRetryable?: ((err: unknown) => boolean) | undefined;
 };
 
 export function withRetries<T>(fn: () => Promise<T>, opts?: RetryOptions): Promise<T>;

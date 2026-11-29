@@ -18,6 +18,11 @@ export type DependencyConfiguration = components["schemas"]["DependencyConfigura
 type Schemas = components["schemas"];
 type WithBrandedId<T, Id> = Omit<T, "id"> & { id?: Id | undefined };
 
+// A request body whose optional properties also accept an explicit `undefined`
+// (omitted from the wire), so callers under `exactOptionalPropertyTypes` can
+// pass their own optional values straight through.
+export type OptionalInput<T> = { [K in keyof T]: {} extends Pick<T, K> ? T[K] | undefined : T[K] };
+
 export type PagedResult<T> = {
   data?: T[] | undefined;
   hasMore?: boolean | undefined;

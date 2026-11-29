@@ -4,11 +4,11 @@ import { assertPagedResult, paginate, type PaginatedIterator } from "../runtime/
 import { resolveExplicitIdempotencyKey } from "../runtime/idempotency.js";
 import type { ResourceRequestOverrides } from "../runtime/types.js";
 import type { SpaceId, BoardId, ItemGroupId } from "../runtime/ids.js";
-import type { StrictPagedResult, ItemGroupShape } from "./shapes.js";
+import type { StrictPagedResult, ItemGroupShape, OptionalInput } from "./shapes.js";
 import type { components } from "../generated/types.js";
 import { normalizeItemGroupCreatePlan, normalizeItemGroupUpdatePlan } from "../workflows/mutation-plans.js";
 
-export type ItemGroupCreateBody = components["schemas"]["ItemGroupCreateRequest"];
+export type ItemGroupCreateBody = OptionalInput<components["schemas"]["ItemGroupCreateRequest"]>;
 export type ItemGroupUpdateBody = components["schemas"]["ItemGroupUpdateRequest"];
 
 type ItemGroupBoardParams = {

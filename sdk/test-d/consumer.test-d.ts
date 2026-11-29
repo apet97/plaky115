@@ -4,6 +4,9 @@
 import { expectType } from "tsd";
 import {
   PlakyClient,
+  RateLimitSink,
+  normalizeCommentPlan,
+  withRetries,
   type BoardShape,
   type CommentShape,
   type ExactId,
@@ -81,3 +84,26 @@ for (const field of board.fields ?? []) {
 const me = await client.users.me();
 expectType<string | null | undefined>(me.details?.title);
 await client.users.list({ status: me.status, type: me.type });
+
+// Optional inputs accept a value that may be undefined, so wrappers can pass
+// their own optional arguments straight through.
+declare const count: number | undefined;
+declare const text: string | undefined;
+declare const id: ExactId | undefined;
+const scope = { spaceId: 1, boardId: 2, itemId: 3 };
+
+await client.boards.list({ spaceId: 1, page: count, pageSize: count });
+await client.boards.listAll({ spaceId: 1, pageSize: count, limit: count });
+await client.teams.list({ page: count, pageSize: count });
+await client.teams.listAll({ pageSize: count, limit: count });
+await client.comments.listAll({ ...scope, limit: count });
+await client.comments.create({ ...scope, body: { text: "hello", repliesToId: id }, idempotencyKey: text });
+await client.comments.update({ ...scope, itemCommentId: 4, body: { text: "hello", repliesToId: id }, idempotencyKey: text });
+await client.comments.delete({ ...scope, itemCommentId: 4, idempotencyKey: text });
+await client.reactions.replace({ ...scope, itemCommentId: 4, body: { reactions: [{ value: "1f44d" }] }, idempotencyKey: text });
+await client.itemGroups.create({ spaceId: 1, boardId: 2, body: { title: "Backlog", color: "#123456", ranking: text } });
+await client.itemFiles.update({ ...scope, itemFileId: 5, body: { name: "report.txt", description: text } });
+await withRetries(async () => "ok", { maxRetries: 1, baseDelayMs: count, isRetryable: undefined });
+normalizeCommentPlan({ ...scope, itemCommentId: id, operationId: undefined, body: { text: "hello" } });
+new PlakyClient({ apiKey: "key", interceptors: { request: undefined, response: undefined } });
+new RateLimitSink({ windowMs: count, maxPerWindow: count });

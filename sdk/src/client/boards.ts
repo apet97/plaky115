@@ -8,7 +8,7 @@ import type { StrictPagedResult, BoardShape } from "./shapes.js";
 export class BoardsResource {
   constructor(private readonly client: PlakyClient) {}
 
-  async list(params: { spaceId: SpaceId | string | number; page?: number; pageSize?: number }, options?: ResourceRequestOverrides): Promise<StrictPagedResult<BoardShape>> {
+  async list(params: { spaceId: SpaceId | string | number; page?: number | undefined; pageSize?: number | undefined }, options?: ResourceRequestOverrides): Promise<StrictPagedResult<BoardShape>> {
     const { spaceId, ...query } = params;
     const response = await this.client.request<unknown>(
       {
@@ -36,7 +36,7 @@ export class BoardsResource {
     );
   }
 
-  iterate(params: { spaceId: SpaceId | string | number; pageSize?: number; limit?: number }, options?: ResourceRequestOverrides): PaginatedIterator<BoardShape> {
+  iterate(params: { spaceId: SpaceId | string | number; pageSize?: number | undefined; limit?: number | undefined }, options?: ResourceRequestOverrides): PaginatedIterator<BoardShape> {
     return paginate<BoardShape>(
       async ({ page, pageSize }) => {
         const res = await this.list({ spaceId: params.spaceId, page, pageSize }, options);
@@ -46,7 +46,7 @@ export class BoardsResource {
     );
   }
 
-  async listAll(params: { spaceId: SpaceId | string | number; pageSize?: number; limit?: number }, options?: ResourceRequestOverrides): Promise<BoardShape[]> {
+  async listAll(params: { spaceId: SpaceId | string | number; pageSize?: number | undefined; limit?: number | undefined }, options?: ResourceRequestOverrides): Promise<BoardShape[]> {
     const out: BoardShape[] = [];
     for await (const b of this.iterate(params, options)) out.push(b);
     return out;

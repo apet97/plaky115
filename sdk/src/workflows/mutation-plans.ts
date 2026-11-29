@@ -112,11 +112,11 @@ export function normalizeItemGroupUpdatePlan(input: {
 }
 
 export function normalizeCommentPlan(input: {
-  operationId?: "createItemComment" | "updateItemComment";
+  operationId?: "createItemComment" | "updateItemComment" | undefined;
   spaceId: string | number;
   boardId: string | number;
   itemId: string | number;
-  itemCommentId?: string | number;
+  itemCommentId?: string | number | undefined;
   body: unknown;
 }): NormalizedMutationPlan {
   const body = plainBody(input.body, "body");
