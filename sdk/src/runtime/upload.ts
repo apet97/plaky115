@@ -92,7 +92,9 @@ export function normalizeUploadMediaType(contentType: unknown): string {
     throw new UploadValidationError("invalid-media-type", "contentType", "contentType must be a valid media type.");
   }
   const segments = splitMediaType(contentType.trim());
-  const head = segments.shift();
+  // RFC 9110 allows optional whitespace before the ";" of a parameter as well
+  // as after it, so the type may be followed by spaces.
+  const head = segments.shift()?.replace(/ +$/, "");
   if (head === undefined) throw invalidMediaType();
   const slash = head.indexOf("/");
   if (slash <= 0 || slash !== head.lastIndexOf("/") || !TOKEN.test(head.slice(0, slash)) || !TOKEN.test(head.slice(slash + 1))) {

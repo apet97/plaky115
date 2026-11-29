@@ -260,3 +260,28 @@ test("a media type the multipart part cannot carry is refused instead of being r
     assert.equal(new Blob(["x"], { type: mediaType }).type, mediaType);
   }
 });
+
+test("optional spaces around the ; of a media type parameter are accepted and one spelling is sent", async () => {
+  const parts = [];
+  const client = clientWith(async (_url, init) => {
+    // The multipart text fetch would put on the wire.
+    parts.push(/^content-type: (.*)\r$/im.exec(await new Response(init.body).text())?.[1]);
+    return json({ id: 7 }, 201);
+  });
+  const spellings = ["text/plain ; charset=utf-8", "text/plain  ;  charset=utf-8", " TEXT/Plain ;Charset=utf-8 ", "text/plain;charset=utf-8", "text/plain; charset=utf-8"];
+  for (const contentType of spellings) {
+    assert.equal(normalizeUploadMediaType(contentType), "text/plain;charset=utf-8", contentType);
+    await client.itemFiles.upload({ spaceId: 1, boardId: 2, itemId: 3, file: new Blob(["x"], { type: contentType }), fileName: "a.txt" });
+  }
+  assert.deepEqual(parts, spellings.map(() => "text/plain;charset=utf-8"));
+  assert.equal(normalizeUploadMediaType('text/plain ; a=1 ; b="x ; y" '), 'text/plain;a=1;b="x ; y"');
+
+  // A space is optional only around the ; that starts a parameter. A tab is a control character here.
+  const refused = [
+    "text /plain", "text/ plain", "te xt/plain", "text/pl ain;charset=utf-8", "text/plain ;", " ; charset=utf-8", "text/plain ; ; charset=utf-8",
+    "text/plain ;charset=utf-8", "text/plain\t;charset=utf-8", "text/plain ; charset=utf-8",
+  ];
+  for (const contentType of refused) {
+    assert.throws(() => normalizeUploadMediaType(contentType), error => error.name === "UploadValidationError" && error.code === "invalid-media-type", JSON.stringify(contentType));
+  }
+});
