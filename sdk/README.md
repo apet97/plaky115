@@ -120,9 +120,9 @@ request body or dry-run plan that contains one, at any depth, is rejected with
 a `TypeError` before any request. `bulkUpdateItems` reports that update as
 `failed` with `attempted: false`. Pass `null` where a clear is intended. An
 object property set to `undefined`, a function or a symbol is still omitted
-from the request, as before. A body nested too deeply to check, several
-thousand levels depending on the runtime's stack, is rejected with a
-`RangeError`, also before any request.
+from the request, as before. A body nested too deeply to check, a few thousand
+levels depending on the runtime's stack, is rejected with a `RangeError`, also
+before any request.
 
 Item Groups are paged and expose typed helpers for all six public operations:
 
