@@ -92,10 +92,26 @@ const move = await client.items.moveToGroup({ ...target, body: { itemGroupId: 32
 const replacement = await client.items.overrideSubscriptions({
   ...target, body: { userIds: ["9007199254740993"], teamIds: [] }, dryRun: true,
 });
+const updated = await client.items.updateField({ ...target, itemFieldKey: "status-1", body: { value: "Done" } });
 ```
 
 Executing the move appends the item to the destination group on the same board.
 Executing the replacement sets the complete subscriber list and returns void.
+
+Two write bodies must be complete, because the live API (observed 2026-11-29)
+treats a missing property as a request to clear:
+
+- `items.overrideSubscriptions` requires both `userIds` and `teamIds`. An
+  omitted array is read as empty and removes those subscribers. Pass an empty
+  array to remove every subscribed user or team deliberately.
+- `items.updateField` requires `body.value`. A body without it is read as
+  `{ value: null }` and clears the field. Pass `{ value: null }` to clear
+  deliberately.
+
+A body missing one of these, or carrying it as `undefined`, is rejected with a
+`TypeError` before any request, and the subscription dry-run plan fails the
+same way. In `items.updateFields` an `undefined` entry is not sent, so that
+field keeps its value; send `null` to clear it.
 
 Item Groups are paged and expose typed helpers for all six public operations:
 
