@@ -297,3 +297,24 @@ test("redactRecord accepts every nesting depth JSON itself accepts", () => {
   }
   assert.ok(depths.includes(1_000));
 });
+
+test("mutation receipts keep an exact target ID that contains a digits-only key", async () => {
+  const exact = "914444777773";
+  const client = new PlakyClient({ apiKey: digitsKey, serverURL: "https://example.test", maxRetries: 0, fetch: async (url, init) => {
+    const id = new URL(url).pathname.split("/").findLast((part) => /^\d+$/.test(part));
+    if (init.method === "GET") return Response.json({ id: Number(id), title: "Entity" });
+    if (id === exact) return Response.json({ id: Number(id) });
+    return Response.json({ errorCode: 1, errorLabel: "ITEM_NOT_FOUND", message: `No item for ${digitsKey}.`, status: 404 }, { status: 404 });
+  } });
+  const receipts = await sdk.bulkUpdateItems(client, { space: 1, board: 2, updates: [
+    { itemId: exact, body: { a: 1 } }, { itemId: digitsKey, body: { a: 1 } }, { itemId: 7, body: { a: 1 } },
+  ] });
+  assert.deepEqual(receipts.map((receipt) => [receipt.status, receipt.targetIds.itemId, receipt.error?.message]), [
+    ["completed", exact, undefined],
+    ["failed", MARKER, `No item for ${MARKER}.`],
+    ["failed", "7", `No item for ${MARKER}.`],
+  ]);
+  const { PlakyPartialMutationError } = sdk;
+  const partial = new PlakyPartialMutationError("stopped", receipts, { failedIndex: 1 });
+  assert.equal(partial.receipts[0].targetIds.itemId, exact);
+});

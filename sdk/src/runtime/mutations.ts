@@ -1,5 +1,5 @@
 import { PlakyError } from "./errors.js";
-import { redact } from "./redact.js";
+import { redact, redactRecord } from "./redact.js";
 
 const MAX_MUTATION_TEXT_LENGTH = 1_024;
 
@@ -40,7 +40,7 @@ export class PlakyPartialMutationError extends PlakyError {
 export function freezeMutationReceipt(receipt: MutationReceipt): MutationReceipt {
   const targetIds = Object.freeze(
     Object.fromEntries(
-      Object.entries(receipt.targetIds).map(([key, value]) => [boundMutationText(key, 128), boundMutationText(String(value), 128)]),
+      Object.entries(receipt.targetIds).map(([key, value]) => [boundMutationText(key, 128), boundMutationText(String(value), 128, redactRecord)]),
     ),
   );
   const error = receipt.error === undefined
@@ -71,8 +71,11 @@ export function mutationErrorSummary(error: unknown): MutationErrorSummary {
   return Object.freeze({ name: boundMutationText(name, 128), message: boundMutationText(message) });
 }
 
-function boundMutationText(value: string, limit = MAX_MUTATION_TEXT_LENGTH): string {
-  const redacted = redact(value);
+// A target ID is redacted as one token (redactRecord), so an ID that merely
+// contains the digits of a configured key stays exact. Other text is redacted
+// wherever the key occurs.
+function boundMutationText(value: string, limit = MAX_MUTATION_TEXT_LENGTH, redactText: (text: string) => string = redact): string {
+  const redacted = redactText(value);
   let safe = "";
   for (let index = 0; index < redacted.length; index++) {
     const character = redacted[index]!;
