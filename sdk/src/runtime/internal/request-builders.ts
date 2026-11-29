@@ -116,7 +116,10 @@ async function resolveApiKey(apiKey: PlakyRequestOptions["apiKey"]): Promise<str
 const INVALID_API_KEY = "PlakyClient: api key provider returned an invalid value";
 
 function setContentTypeIfNeeded(body: unknown, headers: Headers): void {
-  if (!isBodyInit(body) && !headers.has("Content-Type")) {
+  if (typeof FormData !== "undefined" && body instanceof FormData) {
+    // Only fetch knows the multipart boundary; an inherited value would drop it.
+    headers.delete("Content-Type");
+  } else if (!isBodyInit(body) && !headers.has("Content-Type")) {
     headers.set("Content-Type", "application/json");
   }
 }

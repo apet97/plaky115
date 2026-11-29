@@ -220,3 +220,30 @@ test("download link failures suppress reflected capabilities in errors and diagn
     return true;
   });
 });
+
+test("dot-segment file names are rejected before an upload or rename is sent", async () => {
+  let fetchCalls = 0;
+  const client = clientWith(async () => {
+    fetchCalls++;
+    return json({ id: 7 }, 201);
+  });
+  const scope = { spaceId: 1, boardId: 2, itemId: 3 };
+  for (const name of [".", ".."]) {
+    await assert.rejects(client.itemFiles.upload({ ...scope, file: new Blob(["x"]), fileName: name }), /fileName/);
+    await assert.rejects(client.itemFiles.upload({ ...scope, file: new File(["x"], name) }), /fileName/);
+    await assert.rejects(async () => client.itemFiles.update({ ...scope, itemFileId: 4, body: { name } }), /fileName/);
+  }
+  assert.equal(fetchCalls, 0);
+});
+
+test("an upload ignores a Content-Type inherited from client or request headers", async () => {
+  const sent = [];
+  const client = clientWith(async (_url, init) => {
+    sent.push(new Headers(init.headers).get("content-type"));
+    return json({ id: 7 }, 201);
+  }, { headers: { "Content-Type": "application/json" } });
+  const params = { spaceId: 1, boardId: 2, itemId: 3, file: new Blob(["x"]), fileName: "a.txt" };
+  await client.itemFiles.upload(params);
+  await client.itemFiles.upload(params, { headers: { "content-type": "text/plain" } });
+  assert.deepEqual(sent, [null, null]);
+});

@@ -57,6 +57,9 @@ export function validateUploadFileName(fileName: unknown): string {
   if (typeof fileName !== "string" || fileName.length === 0) {
     throw new UploadValidationError("invalid-filename", "fileName", "fileName must be non-empty.");
   }
+  if (fileName === "." || fileName === "..") {
+    throw new UploadValidationError("invalid-filename", "fileName", "fileName must not be a dot segment.");
+  }
   if (fileName.includes("/") || fileName.includes("\\") || hasControlCharacter(fileName)) {
     throw new UploadValidationError(
       "invalid-filename",
