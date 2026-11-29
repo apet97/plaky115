@@ -102,18 +102,32 @@ export function serializeBody(body: unknown, headers: Headers, operationId?: str
 }
 
 // The one JSON encoder for request bodies and for the plan snapshots taken of
-// them. JSON has no NaN or Infinity and JSON.stringify writes null in their
-// place, which the API reads as a request to clear the value, so a non-finite
-// number is refused here, during the single serialization pass. The replacer
-// returns every value unchanged, so all other output is what JSON.stringify
-// alone produces.
+// them. JSON.stringify writes null for values JSON cannot carry: NaN or
+// Infinity, an invalid Date (its toJSON returns null), and undefined, a
+// function or a symbol as an array element. The API reads null as a request to
+// clear the value, so each of these is refused here, during the single
+// serialization pass. An object property that holds undefined, a function or a
+// symbol is omitted from the output, not sent as null, and is left alone. The
+// replacer returns every value unchanged, so all other output is what
+// JSON.stringify alone produces.
 export function stringifyJsonBody(value: unknown): string {
-  return JSON.stringify(value, refuseNonFiniteNumber);
+  return JSON.stringify(value, refuseSilentNull);
 }
 
-function refuseNonFiniteNumber(_key: string, value: unknown): unknown {
+// JSON.stringify calls the replacer with the holder as `this` and with the
+// value after toJSON has run, so `this[key]` is still the original value.
+function refuseSilentNull(this: unknown, key: string, value: unknown): unknown {
+  let found: string | undefined;
   if ((typeof value === "number" || value instanceof Number) && !Number.isFinite(Number(value))) {
-    throw new TypeError("Request body contains NaN or Infinity, which JSON sends as null; pass null to clear a value");
+    found = "NaN or Infinity";
+  } else if (value === null) {
+    const original = (this as Record<string, unknown>)[key];
+    if (original instanceof Date && Number.isNaN(original.getTime())) found = "an invalid Date";
+  } else if (Array.isArray(this) && (value === undefined || typeof value === "function" || typeof value === "symbol")) {
+    found = `${value === undefined ? "undefined" : typeof value === "function" ? "a function" : "a symbol"} in an array`;
+  }
+  if (found !== undefined) {
+    throw new TypeError(`Request body contains ${found}, which JSON sends as null; pass null to clear a value`);
   }
   return value;
 }

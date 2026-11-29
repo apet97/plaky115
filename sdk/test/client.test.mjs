@@ -652,3 +652,83 @@ test("bulkUpdateItems reports a non-finite number as failed and unattempted and 
   assert.deepEqual(shape(preview).map(([status, attempted]) => [status, attempted]), [["planned", false], ["failed", false], ["planned", false]]);
   assert.equal(writes.length, 3);
 });
+
+const refusedAs = found => error => error instanceof TypeError &&
+  error.message === `Request body contains ${found}, which JSON sends as null; pass null to clear a value`;
+const silentNulls = () => [
+  [new Date(NaN), "an invalid Date"],
+  [{ start: new Date(NaN), end: new Date(0) }, "an invalid Date"],
+  [[new Date(0), new Date(NaN)], "an invalid Date"],
+  [[1, undefined, 3], "undefined in an array"],
+  [Object.assign([], { 0: 1, 2: 3 }), "undefined in an array"],
+  [{ labels: [[undefined]] }, "undefined in an array"],
+  [[{ toJSON() { return undefined; } }], "undefined in an array"],
+  [[() => 1], "a function in an array"],
+  [[Symbol("label")], "a symbol in an array"],
+];
+
+test("a value JSON would silently send as null is refused before any request", async () => {
+  const { client, seen, options } = countingClient();
+  assert.ok(silentNulls().some(([value]) => Array.isArray(value) && value.length === 3 && !(1 in value)), "sparse array");
+  for (const [value, found] of silentNulls()) {
+    const refused = refusedAs(found);
+    await assert.rejects(client.items.updateField({ ...scope, itemFieldKey: "date-1", body: { value } }, options), refused, found);
+    for (const dryRun of [true, false]) {
+      await assert.rejects(client.items.updateFields({ ...scope, dryRun, body: { Due: value } }, options), refused, found);
+      await assert.rejects(client.items.create({ ...scope, dryRun, body: { title: "t", fields: { Due: value } } }, options), refused, found);
+    }
+    await assert.rejects(client.request({ method: "POST", path: "/v1/public/echo", body: { nested: { value } } }, options), refused, found);
+  }
+  await assert.rejects(client.request({ method: "POST", path: "/v1/public/echo", body: [1, undefined] }, options), refusedAs("undefined in an array"));
+  await assert.rejects(client.request({ method: "POST", path: "/v1/public/echo", body: new Date(NaN) }, options), refusedAs("an invalid Date"));
+  assert.deepEqual(seen, { fetch: [], interceptor: 0, dispatch: 0 });
+});
+
+test("null, valid dates and omitted object properties reach the wire byte for byte", async () => {
+  const { client, seen, options } = countingClient();
+  const sent = [
+    [null, "null"], [[null], "[null]"], [{ start: null }, '{"start":null}'], [[[null], { end: null }], '[[null],{"end":null}]'],
+    [new Date(0), '"1970-01-01T00:00:00.000Z"'], [[new Date(86_400_000)], '["1970-01-02T00:00:00.000Z"]'],
+    [{ toJSON() { return null; } }, "null"], [[{ toJSON() { return null; } }], "[null]"],
+    [{ keep: 1, dropped: undefined, call: () => 1, mark: Symbol("s") }, '{"keep":1}'],
+    [[{ dropped: undefined }, []], "[{},[]]"],
+  ];
+  for (const [value] of sent) {
+    await client.items.updateField({ ...scope, itemFieldKey: "f", body: { value } }, options);
+    await client.items.updateFields({ ...scope, body: { Field: value } }, options);
+  }
+  assert.deepEqual(seen.fetch, sent.flatMap(([, token]) => [["PATCH", `{"value":${token}}`], ["PATCH", `{"Field":${token}}`]]));
+  assert.deepEqual((await client.items.updateFields({ ...scope, dryRun: true, body: { Due: new Date(0), Tags: [null] } }, options)).payload.body,
+    { Due: "1970-01-01T00:00:00.000Z", Tags: [null] });
+  await client.items.updateFields({ ...scope, body: { Kept: 1, Dropped: undefined } }, options);
+  assert.deepEqual(seen.fetch.at(-1), ["PATCH", '{"Kept":1}']);
+});
+
+test("bulkUpdateItems reports a silent null as failed and unattempted and keeps the completed prefix", async () => {
+  for (const [value, found] of silentNulls()) {
+    const writes = [];
+    const client = new PlakyClient({ apiKey: "fixture", serverURL: "https://example.test", fetch: async (url, init) => {
+      const { pathname } = new URL(url);
+      if (init.method !== "GET") writes.push([pathname, init.body]);
+      return Response.json({ id: Number(pathname.split("/").findLast((part) => /^\d+$/.test(part))) });
+    } });
+    const updates = [{ itemId: 11, body: { Estimate: 1 } }, { itemId: 12, body: { Due: value } }, { itemId: 13, body: { Estimate: 3 } }];
+    const shape = receipts => receipts.map(receipt =>
+      [receipt.status, receipt.attempted, receipt.mayHaveCommitted, receipt.phase, receipt.targetIds.itemId, receipt.error?.name]);
+
+    const stopped = await bulkUpdateItems(client, { space: 1, board: 2, updates, throwOnError: true }).then(assert.fail, error => error);
+    assert.ok(stopped instanceof PlakyPartialMutationError, `${found}: ${stopped}`);
+    assert.equal(stopped.failedIndex, 1);
+    assert.ok(refusedAs(found)(stopped.cause), String(stopped.cause));
+    assert.deepEqual(shape(stopped.receipts), [
+      ["completed", true, false, "completed", "11", undefined],
+      ["failed", false, false, "preflight", "12", "TypeError"],
+      ["planned", false, false, "preflight", "13", undefined],
+    ], found);
+    assert.deepEqual(writes, [["/v1/public/spaces/1/boards/2/items/11/fields", '{"Estimate":1}']], found);
+
+    const preview = await bulkUpdateItems(client, { space: 1, board: 2, updates, dryRun: true });
+    assert.deepEqual(shape(preview).map(([status, attempted]) => [status, attempted]), [["planned", false], ["failed", false], ["planned", false]], found);
+    assert.equal(writes.length, 1, found);
+  }
+});

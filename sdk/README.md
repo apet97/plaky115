@@ -113,13 +113,16 @@ A body missing one of these, or carrying it as `undefined`, is rejected with a
 same way. In `items.updateFields` an `undefined` entry is not sent, so that
 field keeps its value; send `null` to clear it.
 
-JSON cannot carry `NaN` or `Infinity`, and `JSON.stringify` writes `null` in
-their place, which would clear a value. Any JSON request body or dry-run plan
-that contains one, at any depth, is rejected with a `TypeError` before any
-request. `bulkUpdateItems` reports that update as `failed` with
-`attempted: false`. A body nested too deeply to check, several thousand levels
-depending on the runtime's stack, is rejected with a `RangeError`, also before
-any request.
+`JSON.stringify` writes `null` for values JSON cannot carry, which would clear
+a value: `NaN` or `Infinity`, an invalid `Date`, and `undefined`, a function or
+a symbol as an array element (a hole in a sparse array included). Any JSON
+request body or dry-run plan that contains one, at any depth, is rejected with
+a `TypeError` before any request. `bulkUpdateItems` reports that update as
+`failed` with `attempted: false`. Pass `null` where a clear is intended. An
+object property set to `undefined`, a function or a symbol is still omitted
+from the request, as before. A body nested too deeply to check, several
+thousand levels depending on the runtime's stack, is rejected with a
+`RangeError`, also before any request.
 
 Item Groups are paged and expose typed helpers for all six public operations:
 
