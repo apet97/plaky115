@@ -48,8 +48,8 @@ const securityHeaders = {
   "referrer-policy": "no-referrer",
 };
 
-// Requests that passed the route, Host, Origin and authentication checks of a handler created here. The listener
-// discards the rest of a refused request's body only for these.
+// Requests that passed the route, Host, Origin and authentication checks of a handler created here. When one of
+// these is refused while its body is still arriving, the listener discards the rest of the body, and only then.
 const admitted = new WeakSet<Request>();
 
 function hardened(response: Response): Response {
@@ -232,7 +232,9 @@ async function dispatchNodeRequest(
   const request = new Request(`http://${req.headers.host}${path}`, init);
   const answer = await handler.fetch(request);
   const response = declaredTooLarge || overflow ? rejection(413, "Payload too large") : answer;
-  return { response, discard: response.status === 413 && admitted.has(request) };
+  // The handler refuses a method other than POST and a media type other than JSON from the headers, with the body
+  // unread, and reads a body it serves to its end. A refusal is short and complete, so it can be written whole.
+  return { response, discard: response.status >= 400 && admitted.has(request) };
 }
 
 // Closing a connection under an upload resets it, and the reset can reach the caller before it has read the
@@ -266,8 +268,9 @@ async function serveRequest(
   res.on("close", () => { if (!res.writableEnded) controller.abort(); });
   try {
     const { response, discard } = await dispatchNodeRequest(req, controller.signal, handler, path, limit);
-    if (!req.complete || response.status === 413) res.setHeader("connection", "close");
-    if (discard) {
+    const unfinished = !req.complete || response.status === 413;
+    if (unfinished) res.setHeader("connection", "close");
+    if (discard && unfinished) {
       const body = Buffer.from(await response.arrayBuffer());
       res.writeHead(response.status, { ...Object.fromEntries(response.headers), "content-length": body.length });
       res.write(body);
