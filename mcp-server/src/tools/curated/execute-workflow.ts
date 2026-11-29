@@ -16,7 +16,7 @@ import {
   resolveItemGroupInBoard,
   resolveItemFileOnItem,
   normalizeUpload,
-  redact,
+  redactRecord,
   normalizeCommentPlan,
   normalizeItemCreatePlan,
   normalizeItemFileUpdatePlan,
@@ -415,7 +415,7 @@ export async function previewMutation(input: WorkflowArguments<MutationWorkflowI
     Object.assign(preview, { decodedBytes: upload.decodedBytes, mediaType: upload.mediaType });
   }
   const serializedInput = JSON.stringify(resolved);
-  if (redact(serializedInput) !== serializedInput) throw new UsageError("Cannot return the exact plan input because it contains a credential.");
+  if (JSON.stringify(redactRecord(resolved)) !== serializedInput) throw new UsageError("Cannot return the exact plan input because it contains a credential.");
   const writeCount = Array.isArray(resolved["updates"]) ? resolved["updates"].length : 1;
   let note = "";
   if (workflowId === "items.moveToGroup") note = " The item is appended to the end of the destination group.";

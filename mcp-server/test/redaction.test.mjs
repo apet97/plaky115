@@ -16,6 +16,7 @@ let serverURL;
 let mode = "json";
 let created = {};
 let posts = 0;
+let patches = 0;
 
 before(async () => {
   upstream = createServer((req, res) => {
@@ -25,6 +26,13 @@ before(async () => {
       req.resume().on("end", () => {
         res.writeHead(201, { "content-type": "application/json" });
         res.end(JSON.stringify(created));
+      });
+    } else if (mode === "entity") {
+      if (req.method !== "GET") patches++;
+      const id = new URL(req.url, "http://127.0.0.1").pathname.split("/").findLast((part) => /^\d+$/.test(part));
+      req.resume().on("end", () => {
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(JSON.stringify({ id: Number(id), title: "Entity" }));
       });
     } else if (mode === "json") {
       res.writeHead(404, { "content-type": "application/json", "x-request-id": `req-${key}` });
@@ -114,6 +122,33 @@ test("a completed raw create keeps its receipt and exact ID when a digits-only k
     { status: receipt.status, attempted: receipt.attempted, mayHaveCommitted: receipt.mayHaveCommitted, phase: receipt.phase },
     { status: "completed", attempted: true, mayHaveCommitted: false, phase: "completed" },
   );
+  assert.deepEqual(receipt.targetIds, { spaceId: "1", boardId: "2", itemId: String(createdId) });
+});
+
+test("a curated plan and its receipts keep an exact ID that contains a digits-only key", async () => {
+  mode = "entity";
+  patches = 0;
+  const curated = { apiKey: digitsKey, mode: "curated", scopes: ["read", "write"] };
+  const input = (body) => ({ spaceId: 1, boardId: 2, updates: [{ itemId: String(createdId), body }] });
+  const workflow = (name, body, extra = {}) =>
+    callTool(curated, name, { workflowId: "items.updateFields", input: input(body), ...extra });
+
+  const plan = await workflow("plaky_plan_mutation", { Estimate: createdId });
+  assert.notEqual(plan.isError, true, JSON.stringify(plan.structuredContent));
+  assert.deepEqual(plan.structuredContent.input.updates, [{ itemId: String(createdId), body: { Estimate: createdId } }]);
+
+  for (const body of [{ Notes: `uses ${digitsKey}` }, { Estimate: Number(digitsKey) }, { [`k${digitsKey}`]: 1 }]) {
+    const refused = await workflow("plaky_plan_mutation", body);
+    assert.equal(refused.isError, true, JSON.stringify(body));
+    assert.equal(refused.structuredContent.error.message, "Cannot return the exact plan input because it contains a credential.");
+  }
+  assert.equal(patches, 0);
+
+  const executed = await workflow("plaky_execute_mutation_workflow", { Estimate: createdId }, { dryRun: false });
+  assert.notEqual(executed.isError, true, JSON.stringify(executed.structuredContent));
+  assert.equal(patches, 1);
+  assert.deepEqual(executed.structuredContent.receipts.map((receipt) => [receipt.status, receipt.targetIds]),
+    [["completed", { spaceId: "1", boardId: "2", itemId: String(createdId) }]]);
 });
 
 test("the includeRaw bound still applies when the raw payload is redacted", async () => {

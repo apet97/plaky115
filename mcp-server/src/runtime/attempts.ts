@@ -1,5 +1,5 @@
 import {
-  PlakyAbortError, PlakyApiError, PlakyDecodeError, PlakyResponseTooLargeError, PlakyResponseContractError, redact,
+  PlakyAbortError, PlakyApiError, PlakyDecodeError, PlakyResponseTooLargeError, PlakyResponseContractError, redact, redactRecord,
   type PlakyClient, type PlakyRequestOptions, type MutationErrorSummary, type MutationPhase,
   type MutationReceipt, type MutationReceiptStatus,
 } from "plaky115";
@@ -141,7 +141,7 @@ function freezeReceipts(receipts: readonly MutationReceipt[]): readonly Mutation
 function freezeReceipt(receipt: MutationReceipt): MutationReceipt {
   const targetIds = Object.freeze(
     Object.fromEntries(
-      Object.entries(receipt.targetIds).map(([key, value]) => [boundText(key, 128), boundText(String(value), 128)]),
+      Object.entries(receipt.targetIds).map(([key, value]) => [boundText(key, 128), boundText(String(value), 128, redactRecord)]),
     ),
   );
   const error = receipt.error === undefined
@@ -176,8 +176,11 @@ function aggregatePhase(receipts: readonly MutationReceipt[]): MutationPhase {
   return "preflight";
 }
 
-function boundText(value: string, limit = MAX_ATTEMPT_TEXT_LENGTH): string {
-  const redacted = redact(value);
+// A target ID is redacted as one token (redactRecord), so an ID that merely
+// contains the digits of a configured key stays exact. Other text is redacted
+// wherever the key occurs.
+function boundText(value: string, limit = MAX_ATTEMPT_TEXT_LENGTH, redactText: (text: string) => string = redact): string {
+  const redacted = redactText(value);
   let safe = "";
   for (let index = 0; index < Math.min(redacted.length, limit); index++) {
     const character = redacted[index]!;
