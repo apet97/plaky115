@@ -186,12 +186,33 @@ function realTests(path, titles, extra = []) {
   console.log(path + ": " + titles.length + " coupled traces passed");
 }
 
+// The trace files this runner owns, and those among them that hold todo traces for a finding that is open now.
+const formalFiles = [
+  "mcp-server/test/formal-abort.test.mjs", "mcp-server/test/formal-http.test.mjs", "mcp-server/test/formal-results.test.mjs",
+  "mcp-server/test/formal-redaction.test.mjs", "mcp-server/test/formal-cli.test.mjs",
+  "sdk/test/formal-cause.test.mjs", "sdk/test/formal-preflight.test.mjs", "sdk/test/formal-redaction.test.mjs",
+];
+const openFindingFiles = [];
+
 // A trace marked todo asserts a promise that an open finding breaks. It is reported and never counted as passed.
-function openFindingTraces(path, extra = []) {
-  const output = checked(process.execPath, [...extra, "--test", "--test-reporter=tap", path]);
+function openFindingTraces(path, extra = [], base = root) {
+  const output = checked(process.execPath, [...extra, "--test", "--test-reporter=tap", join(base, path)]);
   const traces = output.split("\n").filter(line => /^(not ok|ok) \d+ - .* # TODO\b/.test(line));
   assert.ok(traces.length > 0, "No open-finding trace ran in " + path + "\n" + output);
   console.log(path + ": " + traces.length + " open-finding traces, " + traces.filter(line => line.startsWith("not ok")).length + " still failing");
+}
+
+// A todo trace outside the listed files would run in the package tests and never be reported here, so the
+// source of every trace file is held to the list in both directions.
+export function openFindings(files = formalFiles, open = openFindingFiles, base = root) {
+  for (const path of files) {
+    const marked = /\btodo\s*:/.test(readFileSync(join(base, path), "utf8"));
+    assert.equal(marked, open.includes(path), marked
+      ? path + " holds a todo trace that is not listed as an open finding"
+      : path + " is listed as holding open-finding traces and has none");
+  }
+  if (open.length === 0) console.log("open-finding traces: none in " + files.length + " trace files");
+  for (const path of open) openFindingTraces(path, path.startsWith("mcp-server/") ? ["--experimental-loader", sdkLoader()] : [], base);
 }
 
 const sdkParent = new URL("../sdk/esm/index.js", import.meta.url).href;
@@ -576,16 +597,34 @@ async function runTraces() {
     "includeRaw on a completed write that fails output validation or compaction returns the completed receipt",
     "a success body that fails the tool's own response schema is delivered as ambiguous and never retryable",
     "an incomplete update-field or override-subscriptions body is refused before any request",
+    "a tool body that cannot be sent as written is refused before any request",
     "a rejected write with a hostile error body still delivers the bounded definite rejection receipt",
     "a response body or transport failure that quotes the configured key leaves the receipt classification unchanged",
   ], ["--experimental-loader", sdkLoader()]));
+  await probe("MCP body limit option", () => realTests("mcp-server/test/formal-cli.test.mjs", [
+    "the --max-body-bytes limit admits a write of exactly that size once and refuses a larger one before dispatch",
+  ]));
   await probe("SDK causes", () => realTests("sdk/test/formal-cause.test.mjs", [
     "a failure that quotes the configured key keeps the error class, status and write receipt of one that does not",
   ]));
+  await probe("SDK preflight", () => realTests("sdk/test/formal-preflight.test.mjs", [
+    "a body the SDK cannot send as written is refused before the interceptor, the dispatch callback and fetch",
+    "a batch holding a body that cannot be sent keeps its completed prefix and never attempts that index",
+  ]));
+  await probe("SDK redaction", () => realTests("sdk/test/formal-redaction.test.mjs", [
+    "SDK batch receipts under a digits-only configured key keep each item ID that contains its digits",
+    "an SDK receipt for an item ID equal to a digits-only configured key carries the redaction marker",
+  ]));
   await probe("MCP redaction", () => realTests("mcp-server/test/formal-redaction.test.mjs", [
     "a completed create under a digits-only configured key reports an unrelated created ID exactly",
+    "a created ID 1368547750 that contains the configured key's digits is reported exactly with includeRaw false",
+    "a created ID 1368547750 that contains the configured key's digits is reported exactly with includeRaw true",
+    "a created ID 9223372036854775807 that contains the configured key's digits is reported exactly with includeRaw false",
+    "a created ID 9223372036854775807 that contains the configured key's digits is reported exactly with includeRaw true",
+    "a curated update of an item whose ID contains the configured key's digits is planned and reported exactly",
+    "a created ID equal to a digits-only configured key is delivered as the redaction marker on a completed receipt",
   ], ["--experimental-loader", sdkLoader()]));
-  await probe("open findings", () => openFindingTraces("mcp-server/test/formal-redaction.test.mjs", ["--experimental-loader", sdkLoader()]));
+  await probe("open findings", () => openFindings());
   await probe("installer replacement", () => realTests("scripts/test-installers.mjs", [
     "both installers fail closed on checksum, archive path, and test-URL boundaries",
     "Unix installer verifies the exact checksum before atomically replacing the binary",

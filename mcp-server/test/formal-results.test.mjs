@@ -37,7 +37,8 @@ async function fixture(t, reply) {
   t.after(server.close);
   let id = 0;
   // One tools/call exchange. The result is returned with the size of the response body as sent.
-  async function call(name, args) {
+  // `rewrite` edits the serialized request, for JSON text that no JavaScript value serializes to.
+  async function call(name, args, rewrite = text => text) {
     const _meta = {
       "io.modelcontextprotocol/protocolVersion": revision,
       "io.modelcontextprotocol/clientInfo": { name: "formal-results", version: "1" },
@@ -49,7 +50,7 @@ async function fixture(t, reply) {
         authorization: "Bearer " + token, "content-type": "application/json", accept: "application/json, text/event-stream",
         "mcp-protocol-version": revision, "mcp-method": "tools/call", "mcp-name": name,
       },
-      body: JSON.stringify({ jsonrpc: "2.0", id: ++id, method: "tools/call", params: { name, arguments: args, _meta } }),
+      body: rewrite(JSON.stringify({ jsonrpc: "2.0", id: ++id, method: "tools/call", params: { name, arguments: args, _meta } })),
     });
     const text = await response.text();
     assert.equal(response.status, 200, text);
@@ -209,6 +210,84 @@ test("an incomplete update-field or override-subscriptions body is refused befor
     assert.deepEqual(receiptFacts(result.structuredContent.receipts), [[operation, "completed", "completed", true, false, targets]], name);
     assert.deepEqual(requests.slice(before).map(entry => [entry.method + " " + entry.path, JSON.parse(entry.body)]), [[wire, args.body]], name);
   }
+});
+
+test("a tool body that cannot be sent as written is refused before any request", { timeout: 30_000 }, async t => {
+  const { requests, call } = await fixture(t, entry => entry.path.endsWith("/subscriptions") ? { status: 200, text: "" }
+    : { status: entry.method === "POST" ? 201 : 200, body: { id: 3, title: "Entity", name: "Entity", fields: [], groups: [] } });
+  const board = { spaceId: 1, boardId: 2 };
+  // JSON.parse reads the literal 1e999 as Infinity, and "\ud800" as an unpaired surrogate.
+  const overflow = text => text.replaceAll('"1e999"', "1e999");
+  const workflow = (workflowId, input, dryRun) => ["plaky_execute_mutation_workflow", { workflowId, input, dryRun }];
+  // One row per refused request: [tool, arguments, rewrite of the serialized request].
+  const refused = [
+    // Values the SDK serializer refuses (refuseUnfaithfulValue in serializeBody and snapshotBody).
+    ["plaky_update_item_field", { ...ids, itemFieldKey: "number-1", body: { value: "1e999" } }, overflow],
+    ["plaky_update_item_fields", { ...ids, body: { "number-1": { nested: ["1e999"] } } }, overflow],
+    ["plaky_create_item", { ...board, body: { title: "t", fields: { "number-1": "1e999" } } }, overflow],
+    ["plaky_update_item_fields", { ...ids, body: { "text-1": "a\ud800b" } }],
+    ["plaky_update_item_fields", { ...ids, body: { "a\ud800b": "text" } }],
+    ["plaky_create_item", { ...board, body: { title: "a\ud800b" } }],
+    // Arrays of int64 IDs the metadata names (request.idArrayProperties, enforced by int64IdArrays).
+    ["plaky_create_item", { ...board, body: { title: "t", subscribedUserIds: ["x"] } }],
+    ["plaky_create_item", { ...board, body: { title: "t", subscribedTeamIds: [1.5] } }],
+    ["plaky_create_item", { ...board, body: { title: "t", subscribedUserIds: null } }],
+    ["plaky_create_item", { ...board, body: { title: "t", subscribedUserIds: ["9223372036854775808"] } }],
+    ["plaky_override_subscriptions", { ...ids, body: { userIds: [1], teamIds: ["-1"] } }],
+    ["plaky_override_subscriptions", { ...ids, body: { userIds: "1", teamIds: [] } }],
+    // A stored file name (request.fileNameProperties, enforced by uploadFileName).
+    ["plaky_update_item_file", { ...ids, itemFileId: 6, body: { name: "a/b.txt" } }],
+    ["plaky_update_item_file", { ...ids, itemFileId: 6, body: { name: ".." } }],
+    // An upload whose file name or media type the multipart part would not carry as written.
+    ["plaky_upload_item_file", { ...ids, fileName: "a\ud800b.txt", fileBase64: "eA==" }],
+    ["plaky_upload_item_file", { ...ids, fileName: "a.txt", fileBase64: "eA==", contentType: 'text/plain; name="é"' }],
+    // The curated workflows refuse the same bodies for a preview and for an execution, whole.
+    ...[true, false].flatMap(dryRun => [
+      workflow("items.overrideSubscriptions", { ...ids, userIds: [] }, dryRun),
+      workflow("items.overrideSubscriptions", { ...ids, teamIds: [] }, dryRun),
+      [...workflow("items.bulkUpdate", { ...board, updates: [{ itemId: "3", body: { Estimate: 1 } }, { itemId: "4", body: { Estimate: "1e999" } }] }, dryRun), overflow],
+      workflow("items.bulkUpdate", { ...board, updates: [{ itemId: "3", body: { Notes: "fine" } }, { itemId: "4", body: { Notes: "a\ud800b" } }] }, dryRun),
+    ]),
+  ];
+  for (const [name, args, rewrite] of refused) {
+    const label = name + " " + JSON.stringify(args.body ?? args);
+    const result = await call(name, args, rewrite);
+    assert.equal(result.isError, true, label);
+    const { error } = result.structuredContent;
+    assert.deepEqual([error.attempted, error.mayHaveCommitted, error.retryable, error.phase], [false, false, false, "preflight"], label);
+    assert.ok(error.receipts.length > 0, label);
+    assert.deepEqual(error.receipts.map(receipt => [receipt.status, receipt.phase, receipt.attempted, receipt.mayHaveCommitted]),
+      error.receipts.map(() => ["failed", "preflight", false, false]), label);
+    assert.equal(result.text.includes("\\ud800"), false, label);
+    assert.deepEqual(requests, [], label);
+  }
+
+  // The bodies beside them are sent once, exactly as written.
+  const exact = "9223372036854775807";
+  for (const [name, args, rewrite, operation, wire, sent] of [
+    ["plaky_update_item_field", { ...ids, itemFieldKey: "number-1", body: { value: "1e999" } }, text => text.replaceAll('"1e999"', "1e308"),
+      "updateItemField", "PATCH /v1/public/spaces/1/boards/2/items/3/fields/number-1", '{"value":1e+308}'],
+    ["plaky_create_item", { ...board, body: { title: "a\u{1f600}b", subscribedUserIds: [1, exact], subscribedTeamIds: [] } }, undefined,
+      "createItem", "POST /v1/public/spaces/1/boards/2/items", `{"title":"a\u{1f600}b","subscribedUserIds":[1,${exact}],"subscribedTeamIds":[]}`],
+    ["plaky_override_subscriptions", { ...ids, body: { userIds: [exact], teamIds: [2] } }, undefined,
+      "overrideSubscriptions", "PUT /v1/public/spaces/1/boards/2/items/3/subscriptions", `{"userIds":[${exact}],"teamIds":[2]}`],
+    ["plaky_update_item_file", { ...ids, itemFileId: 6, body: { name: "report 2.txt" } }, undefined,
+      "updateItemFile", "PUT /v1/public/spaces/1/boards/2/items/3/files/6", '{"name":"report 2.txt"}'],
+  ]) {
+    const before = requests.length;
+    const result = await call(name, args, rewrite);
+    assert.notEqual(result.isError, true, name + ": " + result.text.slice(0, 400));
+    assert.deepEqual(result.structuredContent.receipts.map(receipt => [receipt.operation, receipt.status, receipt.attempted, receipt.mayHaveCommitted]),
+      [[operation, "completed", true, false]], name);
+    assert.deepEqual(requests.slice(before).map(entry => [entry.method + " " + entry.path, entry.body]), [[wire, sent]], name);
+  }
+  const before = requests.length;
+  const upload = await call("plaky_upload_item_file", { ...ids, fileName: "a b.txt", fileBase64: "eA==", contentType: 'text/plain; name="e"' });
+  assert.notEqual(upload.isError, true, upload.text.slice(0, 400));
+  assert.deepEqual(upload.structuredContent.receipts.map(receipt => [receipt.status, receipt.attempted]), [["completed", true]]);
+  const [sent, ...others] = requests.slice(before);
+  assert.deepEqual([sent.method + " " + sent.path, others], ["POST /v1/public/spaces/1/boards/2/items/3/files", []]);
+  assert.match(sent.body, /filename="a b\.txt"\r\nContent-Type: text\/plain; ?name="e"\r\n\r\nx\r\n/);
 });
 
 test("a rejected write with a hostile error body still delivers the bounded definite rejection receipt", { timeout: 30_000 }, async t => {

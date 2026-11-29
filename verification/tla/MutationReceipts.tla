@@ -52,6 +52,7 @@ ChangeCallerOptions(i,c) ==
 \* authentication and the declared or streamed body size are checked before createMcpHandler builds a server.
 \* @modelcontextprotocol/server@2.4.0 createMcpHandler handle() rejects the media type, an unreadable or
 \* oversized body, invalid JSON and a 2025-era request before invoke(). An admitted request continues at InvokeTool.
+\* The body bound is maxRequestBodySize, which mcp-server/src/server/stdio.ts sets from --max-body-bytes.
 HttpAdmission(i,c) ==
     /\ c.pc = "httpAdmission"
     /\ SetCall(i, [c EXCEPT !.pc = IF c.kind = "httpRejected" THEN "denied" ELSE "invokeTool"])
@@ -135,7 +136,12 @@ ResolveResult(i,c) ==
 PrepareWrite(i,c) ==
     /\ c.pc \in {"nextItem","mutate"}
     /\ SetCall(i, [c EXCEPT !.pc = "intercept", !.phase = "preflight"])
-\* A failure before the send includes a generated tool's input schema refusing an incomplete request body.
+\* A failure before the send includes a generated tool's input schema refusing a request body: an incomplete one,
+\* or an ID array or stored file name the operation metadata names (mcp-server/src/runtime/ids.ts int64IdArrays,
+\* mcp-server/src/runtime/upload.ts uploadFileName). It also includes the SDK refusing a body it cannot send as
+\* written: sdk/src/runtime/internal/request-builders.ts stringifyJsonBody, called by serializeBody and by
+\* snapshotBody in sdk/src/workflows/mutation-plans.ts, assertFieldValueBody in sdk/src/client/items.ts and
+\* normalizeOverrideSubscriptionsPlan. Each runs before the request interceptor and onBeforeDispatch.
 FailedBeforeSend(c) ==
     [c EXCEPT !.pc = "error", !.phase = "preflight", !.stopAfter = c.index,
                    !.writes[c.index].localKnowledge = "failed",

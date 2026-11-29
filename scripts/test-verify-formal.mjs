@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { checkModel, exclusive, requireViolation } from "./verify-formal.mjs";
+import { checkModel, exclusive, openFindings, requireViolation } from "./verify-formal.mjs";
 
 const runner = fileURLToPath(new URL("./verify-formal.mjs", import.meta.url));
 const jar = process.env.TLA2TOOLS_JAR;
@@ -121,6 +121,29 @@ test("the trace stage lock admits one holder at a time and is taken over from a 
   assert.equal(existsSync(lock), false);
 });
 
+test("a todo trace is reported only from a file listed as an open finding, and a listed file must hold one", t => {
+  const dir = mkdtempSync(join(tmpdir(), "plaky115-formal-test-"));
+  const context = process.env.NODE_TEST_CONTEXT;
+  delete process.env.NODE_TEST_CONTEXT;
+  t.after(() => {
+    if (context !== undefined) process.env.NODE_TEST_CONTEXT = context;
+    rmSync(dir, { recursive: true, force: true });
+  });
+  const lines = [];
+  t.mock.method(console, "log", line => lines.push(line));
+  writeFileSync(join(dir, "closed.test.mjs"), 'import { test } from "node:test";\ntest("holds", () => {});\n');
+  writeFileSync(join(dir, "open.test.mjs"), [
+    'import assert from "node:assert/strict";', 'import { test } from "node:test";',
+    'test("still broken", { todo: "open finding" }, () => assert.fail("counterexample"));',
+    'test("holds again", { todo: "open finding" }, () => {});', 'test("bound", () => {});', "",
+  ].join("\n"));
+  openFindings(["closed.test.mjs"], [], dir);
+  openFindings(["closed.test.mjs", "open.test.mjs"], ["open.test.mjs"], dir);
+  assert.deepEqual(lines, ["open-finding traces: none in 1 trace files", "open.test.mjs: 2 open-finding traces, 1 still failing"]);
+  assert.throws(() => openFindings(["closed.test.mjs", "open.test.mjs"], [], dir), /open\.test\.mjs holds a todo trace that is not listed as an open finding/);
+  assert.throws(() => openFindings(["closed.test.mjs"], ["closed.test.mjs"], dir), /closed\.test\.mjs is listed as holding open-finding traces and has none/);
+});
+
 test("the full verifier exits cleanly with both complete graphs and every named control killed", t => {
   const dir = mkdtempSync(join(tmpdir(), "plaky115-formal-test-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
@@ -157,13 +180,15 @@ test("the full verifier exits cleanly with both complete graphs and every named 
   }
   for (const [path, count] of [
     ["mcp-server/test/formal-abort.test.mjs", 1], ["mcp-server/test/formal-http.test.mjs", 15],
-    ["mcp-server/test/formal-results.test.mjs", 7], ["sdk/test/formal-cause.test.mjs", 1],
-    ["mcp-server/test/formal-redaction.test.mjs", 1],
+    ["mcp-server/test/formal-results.test.mjs", 8], ["mcp-server/test/formal-cli.test.mjs", 1],
+    ["sdk/test/formal-cause.test.mjs", 1], ["sdk/test/formal-preflight.test.mjs", 2], ["sdk/test/formal-redaction.test.mjs", 2],
+    ["mcp-server/test/formal-redaction.test.mjs", 7],
   ]) {
     assert.ok(result.stdout.includes(path + ": " + count + " coupled traces passed\n"), path);
   }
-  // An open finding is reported with its state and is not among the passed traces.
-  assert.match(result.stdout, /^mcp-server\/test\/formal-redaction\.test\.mjs: 4 open-finding traces, \d still failing$/m);
+  // No trace file holds a todo trace now. One that did would be reported with its state and not among the passed traces.
+  assert.ok(result.stdout.includes("\nopen-finding traces: none in 8 trace files\n"));
+  assert.doesNotMatch(result.stdout, /open-finding traces, \d+ still failing/);
   // The PowerShell runtime trace either ran or said that it did not.
   const installers = result.stdout.split("\n").filter(line => line.startsWith("scripts/test-installers.mjs: "));
   const skipped = result.stdout.includes("PowerShell runtime trace skipped: pwsh unavailable\n");
