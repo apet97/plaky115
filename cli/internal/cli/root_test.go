@@ -928,6 +928,40 @@ func TestFindItemsReportsTruncationAtScanLimit(t *testing.T) {
 	}
 }
 
+func TestFindItemsMatchesIntegerFieldValuesByDecimalDigits(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"data":[` +
+			`{"id":1,"title":"a","fields":[{"key":"n","value":1234567}]},` +
+			`{"id":2,"title":"b","fields":[{"key":"n","value":[{"amount":20000000}]}]},` +
+			`{"id":3,"title":"c","fields":[{"key":"n","value":7}]}` +
+			`],"hasMore":false}`))
+	}))
+	defer server.Close()
+
+	for query, wantID := range map[string]float64{"1234567": 1, "20000000": 2} {
+		out, err := executeRoot(t,
+			"--api-key", "from-flag",
+			"--server-url", server.URL,
+			"find", "--type", "item", "--query", query, "--space-id", "1", "--board-id", "2",
+		)
+		if err != nil {
+			t.Fatalf("find %s returned error: %v", query, err)
+		}
+		var got struct {
+			Data []struct {
+				ID float64 `json:"id"`
+			} `json:"data"`
+		}
+		if err := json.Unmarshal([]byte(out), &got); err != nil {
+			t.Fatalf("decode find output: %v\n%s", err, out)
+		}
+		if len(got.Data) != 1 || got.Data[0].ID != wantID {
+			t.Fatalf("find %s = %s, want only item %v", query, out, wantID)
+		}
+	}
+}
+
 func staticClientFactory(client *plakysdk.Client) clientFactory {
 	return func(*cobra.Command) (*plakysdk.Client, error) {
 		return client, nil

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/apet97/plaky115-cli/internal/plakydx"
@@ -181,7 +182,11 @@ func searchableScalars(value any) []string {
 	switch typed := value.(type) {
 	case string:
 		return []string{typed}
-	case float64, bool, json.Number:
+	case float64:
+		// Decoded safe integers arrive as float64; %v would print 1234567 as
+		// 1.234567e+06 and hide it from a search for its digits.
+		return []string{strconv.FormatFloat(typed, 'f', -1, 64)}
+	case bool, json.Number:
 		return []string{fmt.Sprint(typed)}
 	case []any:
 		out := []string{}
