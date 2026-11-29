@@ -4,7 +4,7 @@ import { test } from "node:test";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { SkillsClient } from "@modelcontextprotocol/client/ext/skills";
 import {
-  createPlakyHttpHandler, startPlakyHttpServer, MAX_MCP_HTTP_BODY_BYTES,
+  createPlakyHttpHandler, startPlakyHttpServer, DEFAULT_MCP_HTTP_MAX_BODY_BYTES, MAX_MCP_HTTP_BODY_BYTES,
 } from "../esm/server/index.js";
 
 const apiKey = "http-plaky-fixture-credential";
@@ -221,4 +221,163 @@ test("loopback HTTP streams pinned MCP calls and rejects oversized declared and 
     response.resume();
   }
   await exerciseClient(t, server.url, fetch);
+});
+
+function rpc(method, params, extraHeaders = {}) {
+  const name = params.name ?? params.uri;
+  return {
+    headers: {
+      authorization: "Bearer " + token, "content-type": "application/json", accept: "application/json, text/event-stream",
+      "mcp-protocol-version": "2026-07-28", "mcp-method": method, ...(name === undefined ? {} : { "mcp-name": name }), ...extraHeaders,
+    },
+    body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params: { ...params, _meta: {
+      "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+      "io.modelcontextprotocol/clientInfo": { name: "http-test", version: "1" },
+      "io.modelcontextprotocol/clientCapabilities": {},
+    } } }),
+  };
+}
+
+const commentWrite = { name: "plaky_execute_mutation_workflow",
+  arguments: { workflowId: "comments.add", input: { spaceId: "1", boardId: "2", itemId: "3", text: "Fixture" }, dryRun: false } };
+
+function send(server, { method = "POST", headers = {}, chunks = [], end = true } = {}) {
+  const exchange = Promise.withResolvers();
+  const req = nodeRequest(server.url, { method, headers }, res => {
+    const body = [];
+    res.on("data", chunk => body.push(chunk));
+    res.on("end", () => exchange.resolve({ status: res.statusCode, headers: res.headers, text: Buffer.concat(body).toString() }));
+    res.on("error", exchange.reject);
+  });
+  req.on("error", exchange.reject);
+  for (const chunk of chunks) req.write(chunk);
+  if (end) req.end();
+  return { req, response: exchange.promise };
+}
+
+function mockUpstream(t, respond) {
+  const calls = [];
+  t.mock.method(globalThis, "fetch", async (input, init) => {
+    assert.equal(new URL(input).origin, options.serverURL);
+    calls.push(init);
+    return respond(init);
+  });
+  return calls;
+}
+
+async function connect(t, url, fetchMcp) {
+  const client = new Client({ name: "http-test", version: "1" }, { versionNegotiation: { mode: { pin: "2026-07-28" } } });
+  t.after(() => client.close());
+  await client.connect(new StreamableHTTPClientTransport(new URL(url), {
+    requestInit: { headers: { authorization: "Bearer " + token } }, fetch: fetchMcp,
+  }));
+  return client;
+}
+
+test("a verified token's scopes neither widen nor narrow the startup scope set", async t => {
+  const calls = mockUpstream(t, () => Response.json({}));
+  const deleteItem = { name: "plaky_delete_item", arguments: { spaceId: "1", boardId: "2", itemId: "3" } };
+  for (const [startup, granted, mounted] of [
+    [["read"], ["read", "write", "destructive"], false],
+    [["read", "write", "destructive"], ["read"], true],
+  ]) {
+    const handler = createPlakyHttpHandler({ ...options, authToken: undefined, mode: "all", scopes: startup,
+      tokenVerifier: async value => ({ token: value, clientId: "fixture", scopes: granted }) });
+    t.after(handler.close);
+    const client = await connect(t, endpoint, (input, init) => {
+      const request = new Request(input, init);
+      request.headers.set("host", "localhost");
+      return handler.fetch(request);
+    });
+    const { tools } = await client.listTools();
+    assert.equal(tools.some(tool => tool.name === deleteItem.name), mounted);
+    assert.equal(tools.length, mounted ? 41 : 23);
+    calls.length = 0;
+    if (mounted) {
+      assert.equal((await client.callTool(deleteItem)).structuredContent.receipts[0].status, "completed");
+      assert.deepEqual(calls.map(init => init.method), ["DELETE"]);
+    } else {
+      await assert.rejects(client.callTool(deleteItem), /not found/i);
+      assert.equal(calls.length, 0);
+    }
+  }
+});
+
+test("loopback HTTP delivers receipts for validation, transport and post-success failures", { timeout: 5000 }, async t => {
+  const server = await startPlakyHttpServer({ ...options, mode: "all", host: "127.0.0.1", port: 0 });
+  t.after(server.close);
+  const client = await connect(t, server.url, fetch);
+  let failure;
+  const calls = mockUpstream(t, () => {
+    if (failure === "transport") throw new TypeError("fetch failed");
+    return Response.json({ id: "9007199254740993", title: "x".repeat(1048576) }, { status: 201 });
+  });
+  const expected = {
+    validation: ["validation", "failed", false, false, 0],
+    transport: ["connection", "ambiguous", true, true, 1],
+    "post-success": ["usage", "completed", true, false, 1],
+  };
+  for (failure of Object.keys(expected)) {
+    calls.length = 0;
+    const result = await client.callTool({ name: "plaky_create_item",
+      arguments: { spaceId: "1", boardId: "2", ...(failure === "validation" ? {} : { body: {} }) } });
+    assert.equal(result.isError, true);
+    const { error } = result.structuredContent;
+    const [receipt] = error.receipts;
+    assert.deepEqual([error.category, receipt.status, receipt.attempted, error.mayHaveCommitted, calls.length], expected[failure], failure);
+    assert.equal(error.retryable, false);
+    assert.equal(receipt.targetIds.itemId, failure === "post-success" ? "9007199254740993" : undefined);
+    for (const secret of [apiKey, token]) assert.ok(!JSON.stringify(result).includes(secret));
+  }
+});
+
+test("a body that overflows after a complete write message is rejected before dispatch", { timeout: 5000 }, async t => {
+  const server = await startPlakyHttpServer({ ...options, host: "127.0.0.1", port: 0, maxRequestBodySize: 4096 });
+  t.after(server.close);
+  const calls = mockUpstream(t, () => Response.json({ id: "7" }));
+  const { headers, body } = rpc("tools/call", commentWrite, { "transfer-encoding": "chunked" });
+  assert.ok(body.length < 4096);
+  const { req, response } = send(server, { headers, chunks: [body], end: false });
+  await new Promise(resolve => setTimeout(resolve, 100));
+  assert.equal(calls.length, 0);
+  req.end(" ".repeat(4096));
+  assert.equal((await response).status, 413);
+  assert.equal(calls.length, 0);
+
+  const complete = await send(server, { headers: rpc("tools/call", commentWrite).headers, chunks: [body] }).response;
+  assert.equal(complete.status, 200);
+  assert.equal(JSON.parse(complete.text).result.structuredContent.receipts[0].status, "completed");
+  assert.deepEqual(calls.map(init => init.method), ["POST"]);
+});
+
+test("the default HTTP body limit rejects a larger base64 upload before dispatch", async t => {
+  const handler = createPlakyHttpHandler({ ...options, mode: "all" });
+  t.after(handler.close);
+  const calls = mockUpstream(t, () => Response.json({ id: "7" }));
+  const { headers, body } = rpc("tools/call", { name: "plaky_upload_item_file", arguments: {
+    spaceId: "1", boardId: "2", itemId: "3", fileName: "a.bin", fileBase64: "A".repeat(DEFAULT_MCP_HTTP_MAX_BODY_BYTES),
+  } });
+  await checkError(await handler.fetch(post(headers, body)), 413);
+  assert.equal(calls.length, 0);
+});
+
+test("a client disconnect during target resolution aborts the read and dispatches no write", { timeout: 5000 }, async t => {
+  const server = await startPlakyHttpServer({ ...options, host: "127.0.0.1", port: 0 });
+  t.after(server.close);
+  const reading = Promise.withResolvers();
+  const aborted = Promise.withResolvers();
+  const calls = mockUpstream(t, init => new Promise((_, reject) => {
+    reading.resolve();
+    init.signal.addEventListener("abort", () => { aborted.resolve(); reject(init.signal.reason); }, { once: true });
+  }));
+  const byTitle = { ...commentWrite, arguments: { ...commentWrite.arguments,
+    input: { ...commentWrite.arguments.input, spaceId: "Fixture space", boardId: "Fixture board" } } };
+  const { headers, body } = rpc("tools/call", byTitle);
+  const { req, response } = send(server, { headers, chunks: [body] });
+  response.catch(() => undefined);
+  await reading.promise;
+  req.destroy();
+  await aborted.promise;
+  await new Promise(resolve => setTimeout(resolve, 100));
+  assert.deepEqual(calls.map(init => init.method), ["GET"]);
 });
