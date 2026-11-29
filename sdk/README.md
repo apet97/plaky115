@@ -69,6 +69,12 @@ const client = new PlakyClient({
 });
 ```
 
+No object the client hands out has a property whose value is the key. A string
+key is kept inside a provider function, so `client.options.apiKey` and
+`client.requestOptions().apiKey` are functions that return it. Logging,
+inspecting, serializing or cloning the client, a resource or either options
+object shows a function, and a copy of either options object still works.
+
 ## Resource API
 
 Resources are grouped under `PlakyClient`.
@@ -80,6 +86,10 @@ const boards = await client.boards.list({ spaceId: 123 });
 const item = await client.items.get({ spaceId: 123, boardId: 456, itemId: 789 });
 const users = await client.users.list({ emails: ["teammate@example.com"], status: "ACTIVE", type: "MEMBER" });
 ```
+
+Every method that returns a promise reports a refusal made before the request,
+such as an invalid ID, as a rejection and never throws synchronously. `iterate`
+returns its iterator at once and so checks `pageSize` and `limit` when called.
 
 Item creation accepts optional `subscribedUserIds` and `subscribedTeamIds`.
 For IDs above the JavaScript safe-integer limit, pass decimal strings. The SDK
@@ -124,13 +134,24 @@ from the request, as before. A body nested too deeply to check, a few thousand
 levels depending on the runtime's stack, is rejected with a `RangeError`, also
 before any request.
 
+Binary data has no JSON form: an `ArrayBuffer`, a typed array, a `DataView` or
+a `Buffer` in a JSON body, at any depth, is rejected with a `TypeError` before
+any request. Send a file with `client.itemFiles.upload`.
+
+A write body is serialized once. Every check reads that frozen JSON copy and
+the copy is what is sent, so a getter or a `toJSON` method cannot show a check
+one value and the API another.
+
 A string with an unpaired surrogate (`"a\ud800b"`) is not well-formed Unicode,
 and encoders disagree about it: `JSON.stringify` writes an escape, while URLs,
 form data and other toolkits substitute U+FFFD. The SDK refuses one before any
 request, with a `TypeError`, in a JSON body or dry-run plan (string values and
-property names), a request path, a query name or value, and a raw string body.
-An upload or rename file name is refused with `UploadValidationError`. Use
-`text.toWellFormed()` first if replacing the surrogate is what you want.
+property names), a request path or path segment, a query name or value, and a
+raw string body. An upload file name is refused with `UploadValidationError`.
+Use `text.toWellFormed()` first if replacing the surrogate is what you want.
+An upload `contentType` with a character outside printable ASCII is refused
+with `UploadValidationError` (`invalid-media-type`), because the multipart part
+would otherwise be sent as `application/octet-stream`.
 
 Item Groups are paged and expose typed helpers for all six public operations:
 
@@ -345,10 +366,13 @@ sanitizes request metadata. Undocumented 2xx write responses (such as HTTP 202)
 throw `PlakyUnexpectedStatusError` rather than assuming completion.
 
 Error messages, `problem`, `code`, `requestId` and error causes are redacted
-twice: every value shaped like a Plaky API key, and the exact key each client
-was configured with, whatever its format. A configured key shorter than 8
-characters is not tracked. `body` and `headers` hold the raw response and are
-not redacted, so do not log them.
+twice: every value shaped like a Plaky API key, and the exact key the request
+was sent with, whatever its format. A request holds its key until it settles,
+so what it produces is redacted however many other keys the process uses
+meanwhile. `redact` and `redactRecord` called on their own have no request to
+ask: they know the 64 most recently used keys of other formats. A key shorter
+than 8 characters is not tracked. `body` and `headers` hold the raw response
+and are not redacted, so do not log them.
 
 `error.problem` is the normalized body. `problem.family` is `domain` for
 `{ errorCode, errorLabel, message, status }`, `validation` when the body lists
