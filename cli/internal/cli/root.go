@@ -47,7 +47,7 @@ func newRootCommand(onWriteDispatch func()) (*cobra.Command, error) {
 	root.PersistentFlags().String("api-key", "", "Deprecated: Plaky API key in argv; prefer PLAKY115_API_KEY or --api-key-stdin")
 	root.PersistentFlags().Bool("api-key-stdin", false, "Read the Plaky API key as one line from stdin")
 	root.PersistentFlags().String("timeout", "", "HTTP timeout as a duration, for example 10s or 2m (0s uses the 30s default)")
-	root.PersistentFlags().Int("max-retries", plakysdk.DefaultMaxRetries, "Maximum retries for transient GET failures (0 disables retries)")
+	root.PersistentFlags().Var(plakydx.DecimalIntDefault(plakysdk.DefaultMaxRetries), "max-retries", "Maximum retries for transient GET failures (0 disables retries)")
 	root.PersistentFlags().String("user-agent", "", "Override the User-Agent sent to Plaky")
 	root.PersistentFlags().Bool("json", false, "Emit errors as a JSON envelope on stderr")
 	root.PersistentPreRunE = validateStdinOwnership

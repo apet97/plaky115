@@ -790,6 +790,134 @@ func TestRawIntegerFlagsAcceptOnlyCanonicalDecimals(t *testing.T) {
 	}
 }
 
+// collectFlags gathers what a flag set's VisitAll visits. The element type is
+// inferred, so the test needs no import of the flag package.
+func collectFlags[F any](visitAll func(func(F))) []F {
+	var flags []F
+	visitAll(func(flag F) { flags = append(flags, flag) })
+	return flags
+}
+
+// No integer flag anywhere in the command tree, hand-written or generated,
+// falls back to Go's base-prefix, underscore, leading-zero or plus-sign
+// spellings. The hand-written ones keep their names and defaults.
+func TestEveryIntegerFlagAcceptsOnlyCanonicalDecimals(t *testing.T) {
+	root, err := NewRootCommand()
+	if err != nil {
+		t.Fatal(err)
+	}
+	integerTypes := map[string]bool{"int": true, "int8": true, "int16": true, "int32": true, "int64": true,
+		"uint": true, "uint8": true, "uint16": true, "uint32": true, "uint64": true, "count": true}
+	defaults := map[string]string{}
+	var walk func(cmd *cobra.Command)
+	walk = func(cmd *cobra.Command) {
+		for _, flag := range append(collectFlags(cmd.Flags().VisitAll), collectFlags(cmd.PersistentFlags().VisitAll)...) {
+			if !integerTypes[flag.Value.Type()] {
+				continue
+			}
+			name := cmd.CommandPath() + " --" + flag.Name
+			defaults[name] = flag.DefValue
+			for _, value := range []string{"0x10", "0X10", "0b1", "0o7", "1_0", "010", "+1", " 1", "1 ", "1.0", "1e1", "-0", ""} {
+				if err := flag.Value.Set(value); err == nil || !strings.Contains(err.Error(), "canonical decimal integer") {
+					t.Errorf("%s accepts %q (error %v)", name, value, err)
+				}
+			}
+		}
+		for _, child := range cmd.Commands() {
+			walk(child)
+		}
+	}
+	walk(root)
+	for name, want := range map[string]string{
+		"plaky115 --max-retries":             "2",
+		"plaky115 find --page":               "1",
+		"plaky115 find --page-index":         "0",
+		"plaky115 find --limit":              "200",
+		"plaky115 items-export --page":       "1",
+		"plaky115 items-export --page-index": "0",
+		"plaky115 items-export --page-size":  "200",
+		"plaky115 items-export --max-items":  "10000",
+		"plaky115 items-export --max-bytes":  "16777216",
+	} {
+		if got, found := defaults[name]; !found || got != want {
+			t.Errorf("%s default = %q (integer flag: %v), want %q", name, got, found, want)
+		}
+	}
+
+	// End to end: the command stops before any request, and help still
+	// states the type and the default.
+	for _, command := range [][]string{
+		{"find", "--type", "item", "--query", "x", "--space-id", "1", "--board-id", "2", "--limit"},
+		{"find", "--type", "item", "--query", "x", "--space-id", "1", "--board-id", "2", "--page"},
+		{"find", "--type", "item", "--query", "x", "--space-id", "1", "--board-id", "2", "--page-index"},
+		{"items-export", "--space-id", "1", "--board-id", "2", "--page"},
+		{"items-export", "--space-id", "1", "--board-id", "2", "--page-index"},
+		{"items-export", "--space-id", "1", "--board-id", "2", "--page-size"},
+		{"items-export", "--space-id", "1", "--board-id", "2", "--max-items"},
+		{"items-export", "--space-id", "1", "--board-id", "2", "--max-bytes"},
+		{"raw", "list-spaces", "--max-retries"},
+	} {
+		for _, value := range []string{"0x10", "1_0", "010", "+1"} {
+			t.Run(strings.Join(command[len(command)-1:], "")+"="+value+" "+command[0], func(t *testing.T) {
+				server, rec := rawRecorder(t)
+				defer server.Close()
+				var stdout, stderr bytes.Buffer
+				code := Run(append(append([]string{"--api-key", "from-flag", "--server-url", server.URL}, command...), value), &stdout, &stderr)
+				if code != ExitError || rec.calls.Load() != 0 || !strings.Contains(stderr.String(), "canonical decimal integer") {
+					t.Fatalf("exit %d, %d request(s), stderr %s", code, rec.calls.Load(), &stderr)
+				}
+			})
+		}
+	}
+	// The bounds are the ones each command already stated. A negative int64
+	// is now refused when the flag is parsed, as for the generated flags.
+	export := []string{"items-export", "--space-id", "1", "--board-id", "2"}
+	find := []string{"find", "--type", "item", "--query", "x", "--space-id", "1", "--board-id", "2"}
+	for _, test := range []struct {
+		command     []string
+		flag, value string
+		want        string
+	}{
+		{export, "--page", "0", "--page must be at least 1"},
+		{export, "--page", "-1", "--page must be at least 1"},
+		{export, "--page-index", "-1", "--page-index must be non-negative"},
+		{export, "--page-size", "0", "--page-size must be at least 1"},
+		{export, "--max-items", "0", "--max-items must be at least 1"},
+		{export, "--max-items", "-1", "canonical decimal integer"},
+		{export, "--max-bytes", "0", "--max-bytes must be at least 1"},
+		{export, "--max-bytes", "9223372036854775808", "canonical decimal integer"},
+		{find, "--limit", "0", "--limit must be a positive integer"},
+		{find, "--limit", "-5", "--limit must be a positive integer"},
+		{find, "--page", "2147483648", "--page must be a positive int32"},
+		{find, "--page-index", "-1", "--page-index must be non-negative"},
+		{[]string{"raw", "list-spaces"}, "--max-retries", "11", "--max-retries must be between 0 and 10"},
+		{[]string{"raw", "list-spaces"}, "--max-retries", "-1", "--max-retries must be between 0 and 10"},
+	} {
+		t.Run(test.command[0]+" "+test.flag+"="+test.value, func(t *testing.T) {
+			server, rec := rawRecorder(t)
+			defer server.Close()
+			var stdout, stderr bytes.Buffer
+			code := Run(append(append([]string{"--api-key", "from-flag", "--server-url", server.URL}, test.command...), test.flag, test.value), &stdout, &stderr)
+			if code != ExitError || rec.calls.Load() != 0 || !strings.Contains(stderr.String(), test.want) {
+				t.Fatalf("exit %d, %d request(s), stderr %s", code, rec.calls.Load(), &stderr)
+			}
+		})
+	}
+
+	help, err := executeRoot(t, "items-export", "--help")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, line := range []string{
+		"--page int ", "(default 1)", "--page-index int ", "--page-size int ", "(default 200)",
+		"--max-items int ", "(default 10000)", "--max-bytes int ", "(default 16777216)", "--max-retries int ", "(default 2)",
+	} {
+		if !strings.Contains(help, line) || strings.Contains(help, "(default 0)") {
+			t.Fatalf("help lacks %q:\n%s", line, help)
+		}
+	}
+}
+
 func rawQuery(values ...string) map[string][]string {
 	if len(values)%2 != 0 {
 		panic("rawQuery requires key/value pairs")

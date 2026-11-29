@@ -107,9 +107,9 @@ func newFindCommand(getClient clientFactory) *cobra.Command {
 	cmd.Flags().String("query", "", "Case-insensitive needle (required)")
 	cmd.Flags().String("space-id", "", "Required when type=board or type=item")
 	cmd.Flags().String("board-id", "", "Required when type=item")
-	cmd.Flags().Int("page", 1, "Item search continuation page")
-	cmd.Flags().Int("page-index", 0, "Zero-based item index on the continuation page")
-	cmd.Flags().Int("limit", 200, "Maximum items to scan when type=item")
+	cmd.Flags().Var(plakydx.DecimalIntDefault(1), "page", "Item search continuation page")
+	cmd.Flags().Var(plakydx.DecimalInt(), "page-index", "Zero-based item index on the continuation page")
+	cmd.Flags().Var(plakydx.DecimalIntDefault(200), "limit", "Maximum items to scan when type=item")
 	markRequired(cmd, "type", "query")
 	return cmd
 }

@@ -289,11 +289,11 @@ func newItemsExportCommand(getClient clientFactory) *cobra.Command {
 	cmd.Flags().String("board-id", "", "Board ID (required)")
 	cmd.Flags().String("format", "jsonl", "Output format: jsonl | csv")
 	cmd.Flags().String("csv-safety", "spreadsheet", "CSV string safety: spreadsheet (safe) | raw")
-	cmd.Flags().Int("page", 1, "First API page or continuation page")
-	cmd.Flags().Int("page-index", 0, "Zero-based item index within the first continuation page")
-	cmd.Flags().Int("page-size", 200, "API page size")
-	cmd.Flags().Int64("max-items", 10_000, "Maximum items to emit")
-	cmd.Flags().Int64("max-bytes", 16*1024*1024, "Maximum UTF-8 output bytes")
+	cmd.Flags().Var(plakydx.DecimalIntDefault(1), "page", "First API page or continuation page")
+	cmd.Flags().Var(plakydx.DecimalInt(), "page-index", "Zero-based item index within the first continuation page")
+	cmd.Flags().Var(plakydx.DecimalIntDefault(200), "page-size", "API page size")
+	cmd.Flags().Var(plakydx.DecimalInt64Default(10_000), "max-items", "Maximum items to emit")
+	cmd.Flags().Var(plakydx.DecimalInt64Default(16*1024*1024), "max-bytes", "Maximum UTF-8 output bytes")
 	markRequired(cmd, "space-id", "board-id")
 	return cmd
 }

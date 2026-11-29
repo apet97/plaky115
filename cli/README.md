@@ -137,9 +137,11 @@ are checked before any request against the constraints the raw MCP tools
 enforce: required properties, string types, and string lengths counted in
 Unicode code points. A body ID such as `itemGroupId`, `groupId`, `parentId`, or
 `repliesToId` may be a JSON integer or a canonical digit string and is sent as
-a JSON number with every digit intact, including values above 2^53. The integer
-query flags of raw commands accept only canonical decimal integers: `0x10`,
-`0b1`, `1_0`, `010`, and `+1` are rejected.
+a JSON number with every digit intact, including values above 2^53. Every
+integer flag, on raw commands and on curated ones (`--page`, `--page-index`,
+`--page-size`, `--limit`, `--max-items`, `--max-bytes`, `--max-retries`),
+accepts only a canonical decimal integer: `0x10`, `0b1`, `1_0`, `010`, and `+1`
+are rejected.
 
 ## Exit Status and Errors
 

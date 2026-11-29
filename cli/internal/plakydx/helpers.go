@@ -97,6 +97,16 @@ func DecimalInt() *decimalValue { return &decimalValue{text: "0", typeName: "int
 // canonical non-negative decimal int64.
 func DecimalInt64() *decimalValue { return &decimalValue{text: "0", typeName: "int64"} }
 
+// DecimalIntDefault is DecimalInt with a default the help text states.
+func DecimalIntDefault(value int) *decimalValue {
+	return &decimalValue{text: strconv.Itoa(value), typeName: "int"}
+}
+
+// DecimalInt64Default is DecimalInt64 with a default the help text states.
+func DecimalInt64Default(value int64) *decimalValue {
+	return &decimalValue{text: strconv.FormatInt(value, 10), typeName: "int64"}
+}
+
 func optionalStringFlag(cmd *cobra.Command, name string) (string, error) {
 	return cmd.Flags().GetString(name)
 }
