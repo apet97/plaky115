@@ -279,13 +279,17 @@ test("HTTP body limit rejects before dispatch and never replaces a dispatched re
   assert.deepEqual(rest, []);
   assert.equal(first.status, 200);
   assert.deepEqual(decode(first).message.result.structuredContent.receipts, completedCreate);
-  assert.equal(rejected.status, 413);
+  assert.equal(rejected.status, 400);
+  assert.deepEqual(JSON.parse(rejected.text), { error: "Pipelined requests are not supported" });
   assert.deepEqual(upstream.wire(), [post1, post1]);
 
   const both = await pipelined(server, rawRequest(server, call) + rawRequest(server, second, { connection: "close" }));
-  assert.deepEqual(both.map(response => [response.status, decode(response).message.id, decode(response).message.result.structuredContent.receipts]),
-    [[200, 1, completedCreate], [200, 2, completedCreate]]);
-  assert.deepEqual(upstream.wire(), [post1, post1, post1, post1]);
+  const [served, refused, ...others] = both;
+  assert.deepEqual(others, []);
+  assert.deepEqual([served.status, decode(served).message.id, decode(served).message.result.structuredContent.receipts], [200, 1, completedCreate]);
+  assert.equal(refused.status, 400);
+  assert.deepEqual(JSON.parse(refused.text), { error: "Pipelined requests are not supported" });
+  assert.deepEqual(upstream.wire(), [post1, post1, post1]);
 });
 
 test("HTTP json, sse and auto responses deliver the same completed, rejected and ambiguous receipts", { timeout: 20_000 }, async t => {
