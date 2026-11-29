@@ -12,7 +12,6 @@ import (
 	"strconv"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	"github.com/apet97/plaky115-cli/internal/plakysdk"
 	"github.com/spf13/cobra"
@@ -27,7 +26,7 @@ type openedUpload struct {
 
 const (
 	MaxUploadBytes         int64 = 25 * 1024 * 1024
-	MaxUploadFilenameBytes       = 255
+	MaxUploadFilenameBytes       = plakysdk.MaxFileNameBytes
 	MaxJSONBytes                 = 16 * 1024 * 1024
 	MaxJSONDepth                 = 128
 )
@@ -485,19 +484,9 @@ func OpenUpload(cmd *cobra.Command) (*openedUpload, error) {
 }
 
 func ValidateUploadMetadata(fileName, contentType string) (string, error) {
-	if fileName == "" {
-		return "", fmt.Errorf("upload filename must be non-empty")
-	}
-	if fileName == "." || fileName == ".." {
-		return "", fmt.Errorf("upload filename must not be a dot segment")
-	}
-	if strings.ContainsAny(fileName, `/\\`) || !utf8.ValidString(fileName) || len([]byte(fileName)) > MaxUploadFilenameBytes {
-		return "", fmt.Errorf("upload filename must be a safe UTF-8 name of at most %d bytes", MaxUploadFilenameBytes)
-	}
-	for _, r := range fileName {
-		if r < 0x20 || (r >= 0x7f && r <= 0x9f) {
-			return "", fmt.Errorf("upload filename must not contain control characters")
-		}
+	// A rename body follows the same rule through BodySchema.
+	if problem := plakysdk.FileNameProblem(fileName); problem != "" {
+		return "", fmt.Errorf("upload filename %s", problem)
 	}
 	for _, r := range contentType {
 		if r < 0x20 || (r >= 0x7f && r <= 0x9f) {

@@ -79,6 +79,8 @@ func TestBulkUpdateChecksEveryBodyAgainstTheOperationSchemaBeforeWriting(t *test
 	plakysdk.UpdateItemFieldsBody = plakysdk.BodySchema{Required: true, Fields: []plakysdk.BodyField{
 		{Name: "name", Required: true, Kind: plakysdk.BodyString, MinLength: 1},
 		{Name: "groupId", Kind: plakysdk.BodyID},
+		{Name: "watchers", Kind: plakysdk.BodyIDArray},
+		{Name: "file", Kind: plakysdk.BodyString, FileName: true},
 	}}
 	t.Cleanup(func() { plakysdk.UpdateItemFieldsBody = generated })
 
@@ -107,6 +109,18 @@ func TestBulkUpdateChecksEveryBodyAgainstTheOperationSchemaBeforeWriting(t *test
 
 	code, report = run(`[{"spaceId":1,"boardId":1,"itemId":2,"body":{"name":"ok","groupId":"9223372036854775807"}}]`)
 	if code != 0 || len(sent) != 1 || sent[0] != `{"groupId":9223372036854775807,"name":"ok"}` {
+		t.Fatalf("exit %d, requests %v, report %s", code, sent, report)
+	}
+
+	// An ID array and a file name in an entry follow the same rules.
+	for _, body := range []string{`{"name":"ok","watchers":[5,"abc"]}`, `{"name":"ok","watchers":null}`, `{"name":"ok","file":"a/b"}`, `{"name":"ok","file":".."}`} {
+		code, report = run(`[{"spaceId":1,"boardId":1,"itemId":2,"body":{"name":"ok"}},{"spaceId":1,"boardId":1,"itemId":3,"body":` + body + `}]`)
+		if code != 1 || len(sent) != 1 || !strings.Contains(report, `bulk update /1/body: JSON body property`) || !strings.Contains(report, `"unattempted"`) {
+			t.Fatalf("%s: exit %d, requests %v, report %s", body, code, sent, report)
+		}
+	}
+	code, report = run(`[{"spaceId":1,"boardId":1,"itemId":2,"body":{"name":"ok","watchers":["9223372036854775807",5,5],"file":"a.txt"}}]`)
+	if code != 0 || len(sent) != 2 || sent[1] != `{"file":"a.txt","name":"ok","watchers":[9223372036854775807,5,5]}` {
 		t.Fatalf("exit %d, requests %v, report %s", code, sent, report)
 	}
 }

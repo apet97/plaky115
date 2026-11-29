@@ -6,6 +6,7 @@ import (
 	"maps"
 	"math"
 	"strconv"
+	"strings"
 	"unicode/utf8"
 )
 
@@ -24,16 +25,49 @@ const (
 	BodyString
 	// BodyID is a non-negative int64 ID, sent as a JSON number.
 	BodyID
+	// BodyIDArray is an array whose every element is a BodyID. It is sent
+	// with each element as a JSON number, in the caller's order, duplicates
+	// included.
+	BodyIDArray
 )
 
 // BodyField is one constrained property of a JSON request body. A zero
-// MaxLength means no upper bound.
+// MaxLength means no upper bound. FileName applies to a BodyString: the value
+// names a stored file and follows the upload file-name rule.
 type BodyField struct {
 	Name      string
 	Required  bool
 	Kind      BodyKind
 	MinLength int
 	MaxLength int
+	FileName  bool
+}
+
+// MaxFileNameBytes is the longest file name the toolkit sends, in UTF-8 bytes:
+// request.filenamePolicy.maxUtf8Bytes of uploadItemFile in the operation
+// metadata.
+const MaxFileNameBytes = 255
+
+// FileNameProblem says what is wrong with the name of a stored file, or returns
+// "" for a name the rule accepts. A name is what a client later saves a
+// download under: it is not empty and not a dot segment, has no slash,
+// backslash or control character, and is at most MaxFileNameBytes of valid
+// UTF-8. An upload and a rename share the rule.
+func FileNameProblem(name string) string {
+	switch {
+	case name == "":
+		return "must be non-empty"
+	case name == "." || name == "..":
+		return "must not be a dot segment"
+	case strings.ContainsAny(name, `/\`) || !utf8.ValidString(name) || len(name) > MaxFileNameBytes:
+		return fmt.Sprintf("must be a safe UTF-8 name of at most %d bytes", MaxFileNameBytes)
+	}
+	for _, r := range name {
+		if r < 0x20 || (r >= 0x7f && r <= 0x9f) {
+			return "must not contain control characters"
+		}
+	}
+	return ""
 }
 
 // BodySchema states what the operation metadata requires of a JSON request
@@ -46,7 +80,8 @@ type BodySchema struct {
 // Normalize checks body against the schema and returns the body to send. An
 // ID given as a canonical digit string or as an integer spelled with a
 // fraction or exponent is replaced by its decimal JSON number; an integer
-// literal is kept byte for byte. The caller's map is never modified.
+// literal is kept byte for byte. The caller's map is never modified, and
+// normalizing the result again changes nothing.
 func (s BodySchema) Normalize(body any) (any, error) {
 	if body == nil {
 		if s.Required {
@@ -80,6 +115,18 @@ func (s BodySchema) Normalize(body any) (any, error) {
 			if field.MaxLength > 0 && length > field.MaxLength {
 				return nil, fmt.Errorf("JSON body property %q must have at most %d character(s)", field.Name, field.MaxLength)
 			}
+			if problem := FileNameProblem(text); field.FileName && problem != "" {
+				return nil, fmt.Errorf("JSON body property %q %s", field.Name, problem)
+			}
+		case BodyIDArray:
+			ids, ok := bodyIDArray(value)
+			if !ok {
+				return nil, fmt.Errorf("JSON body property %q must be an array of non-negative int64 IDs", field.Name)
+			}
+			if !cloned {
+				out, cloned = maps.Clone(record), true
+			}
+			out[field.Name] = ids
 		case BodyID:
 			id, ok := bodyID(value)
 			if !ok {
@@ -94,6 +141,34 @@ func (s BodySchema) Normalize(body any) (any, error) {
 		}
 	}
 	return out, nil
+}
+
+// bodyIDArray accepts a JSON array whose every element bodyID accepts. It also
+// accepts the []json.Number a curated command builds from flags, or an earlier
+// pass returned: each of those is text, so it follows the digit-string rule.
+// The result is never nil: an empty array is sent as [], not as null.
+func bodyIDArray(value any) ([]json.Number, bool) {
+	var elements []any
+	switch typed := value.(type) {
+	case []any:
+		elements = typed
+	case []json.Number:
+		elements = make([]any, len(typed))
+		for index, id := range typed {
+			elements[index] = id.String()
+		}
+	default:
+		return nil, false
+	}
+	ids := make([]json.Number, len(elements))
+	for index, element := range elements {
+		id, ok := bodyID(element)
+		if !ok {
+			return nil, false
+		}
+		ids[index] = id
+	}
+	return ids, true
 }
 
 // bodyID accepts what the raw MCP int64 ID schema accepts: a canonical digit
