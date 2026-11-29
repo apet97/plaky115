@@ -42,9 +42,29 @@ const PARAMETER_TYPES = ["string", "integer", "number", "boolean", "array"];
 const PART_TYPES = ["string", "integer", "number", "boolean"];
 const ROOT_KINDS = ["object", "array", "string", "integer", "number", "boolean"];
 
+const SCOPES = ["read", "write", "destructive"];
+const EXPECTED_OPERATIONS_PATH = "openapi/plaky115-expected-operations.json";
+
+// The generators trust what this returns. The file must pass the per-operation rules and hold exactly the
+// operations the source root expects, so a hand-edited or stale file cannot generate a surface that is
+// missing an operation or its guard.
 export function loadOperationMetadata(root, relativePath = "openapi/plaky115-operation-metadata.json") {
   const path = isAbsolute(relativePath) ? relativePath : join(root, relativePath);
-  return validateOperationMetadata(JSON.parse(readFileSync(path, "utf8")));
+  const metadata = validateOperationMetadata(JSON.parse(readFileSync(path, "utf8")));
+  requireExpectedOperations(metadata.operations, JSON.parse(readFileSync(join(root, EXPECTED_OPERATIONS_PATH), "utf8")));
+  return metadata;
+}
+
+function requireExpectedOperations(operations, expected) {
+  if (!Array.isArray(expected?.operations)) throw new Error(`${EXPECTED_OPERATIONS_PATH}: operations must be an array`);
+  const key = ({ method, path, operationId }) => `${String(method).toUpperCase()} ${path} ${operationId}`;
+  const expectedKeys = expected.operations.map(key);
+  const actualKeys = operations.map(key);
+  const missing = expectedKeys.filter((entry) => !actualKeys.includes(entry));
+  const unexpected = actualKeys.filter((entry) => !expectedKeys.includes(entry));
+  if (missing.length === 0 && unexpected.length === 0 && actualKeys.length === expectedKeys.length) return;
+  const detail = [...missing.map((entry) => `missing ${entry}`), ...unexpected.map((entry) => `unexpected ${entry}`)].join("; ");
+  throw new Error(`metadata at operations: ${actualKeys.length} operations do not match the expected inventory of ${expectedKeys.length}; ${detail}`);
 }
 
 export function validateOperationMetadata(metadata) {
@@ -83,6 +103,7 @@ export function validateOperationMetadata(metadata) {
       if (typeof operation[key] !== "boolean") fail(id, key, "must be a boolean");
     }
     requireOneOf(operation.confirmation, CONFIRMATION_VALUES, id, "confirmation");
+    validateMethodSemantics(operation, id);
     requireOneOf(operation.compactKind, COMPACT_KINDS, id, "compactKind");
     validateRequest(operation.request, id);
     validateSuccess(operation.success, id);
@@ -102,6 +123,30 @@ export function validateOperationMetadata(metadata) {
   });
 
   return { ...structuredClone(metadata), operations };
+}
+
+// The rules scripts/generate-operation-metadata.rb applies when it writes the file, held again when the
+// file is read: the scopes select the MCP mount and the confirmation selects the raw CLI's --confirm guard,
+// so neither may disagree with the HTTP method.
+function validateMethodSemantics(operation, id) {
+  const { method, scopes, readOnly, destructiveHint } = operation;
+  if (scopes.length === 0 || new Set(scopes).size !== scopes.length || scopes.some((scope) => !SCOPES.includes(scope))) {
+    fail(id, "scopes", "must be a non-empty array of distinct known scopes");
+  }
+  if (readOnly !== (method === "GET")) fail(id, "readOnly", "must be true exactly for GET operations");
+  if (operation.mutation === readOnly) fail(id, "mutation", "must be the opposite of readOnly");
+  if (readOnly && (scopes.length !== 1 || scopes[0] !== "read")) fail(id, "scopes", "a read-only operation requires exactly the read scope");
+  if (!readOnly && (!scopes.includes("write") || scopes.includes("read"))) {
+    fail(id, "scopes", "a mutation requires the write scope without the read scope");
+  }
+  if (readOnly && destructiveHint) fail(id, "destructiveHint", "must be false for a read-only operation");
+  const guarded = scopes.includes("destructive");
+  if (method === "DELETE" && !guarded) fail(id, "scopes", "a DELETE operation requires the destructive scope");
+  if (guarded && !destructiveHint) fail(id, "destructiveHint", "is required by the destructive scope");
+  if (operation.destructive !== guarded) fail(id, "destructive", "must be true exactly when the destructive scope is present");
+  if ((operation.confirmation === "destructive") !== guarded) {
+    fail(id, "confirmation", "must be destructive exactly when the destructive scope is present");
+  }
 }
 
 function validateRequest(request, id) {

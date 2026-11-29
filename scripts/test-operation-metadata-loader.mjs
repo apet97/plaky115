@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { copyFile, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -78,6 +79,89 @@ test("destructiveHint and description must be present and correctly typed", () =
   for (const { operationId, destructiveHint, description } of accepted) {
     assert.equal(typeof destructiveHint, "boolean", operationId);
     assert.ok(description.trim().length > 0, operationId);
+  }
+});
+
+test("scopes, hints and confirmation are bound to the HTTP method, as in the metadata generator", () => {
+  const write = { method: "POST", scopes: ["write"], readOnly: false, mutation: true };
+  const removal = { ...write, method: "DELETE", scopes: ["write", "destructive"], destructive: true, destructiveHint: true, confirmation: "destructive" };
+  for (const accepted of [{}, write, { ...write, destructiveHint: true }, removal, { ...removal, method: "PUT" }]) {
+    validateOperationMetadata(metadata([{ ...operation("fixture"), ...accepted }]));
+  }
+  const cases = [
+    // The three a hand-edited file could use to generate an unguarded surface.
+    [{ ...removal, scopes: ["read"] }, /operation fixture at scopes: a mutation requires the write scope without the read scope/],
+    [{ ...write, readOnly: true }, /operation fixture at readOnly: must be true exactly for GET operations/],
+    [{ ...removal, confirmation: "none" }, /operation fixture at confirmation: must be destructive exactly when the destructive scope is present/],
+    [{ method: "DELETE" }, /operation fixture at readOnly: must be true exactly for GET operations/],
+    [{ readOnly: false, mutation: true }, /operation fixture at readOnly: must be true exactly for GET operations/],
+    [{ scopes: ["read", "write"] }, /operation fixture at scopes: a read-only operation requires exactly the read scope/],
+    [{ scopes: [] }, /operation fixture at scopes: must be a non-empty array of distinct known scopes/],
+    [{ ...write, scopes: ["write", "write"] }, /operation fixture at scopes: must be a non-empty array of distinct known scopes/],
+    [{ ...write, scopes: ["write", "admin"] }, /operation fixture at scopes: must be a non-empty array of distinct known scopes/],
+    [{ ...write, scopes: ["read", "write"] }, /operation fixture at scopes: a mutation requires the write scope without the read scope/],
+    [{ ...write, scopes: ["destructive"] }, /operation fixture at scopes: a mutation requires the write scope without the read scope/],
+    [{ destructiveHint: true }, /operation fixture at destructiveHint: must be false for a read-only operation/],
+    [{ ...removal, destructiveHint: false }, /operation fixture at destructiveHint: is required by the destructive scope/],
+    [{ ...write, method: "DELETE" }, /operation fixture at scopes: a DELETE operation requires the destructive scope/],
+    [{ ...write, method: "DELETE", destructiveHint: true }, /operation fixture at scopes: a DELETE operation requires the destructive scope/],
+    [{ ...removal, destructive: false }, /operation fixture at destructive: must be true exactly when the destructive scope is present/],
+    [{ ...write, destructive: true }, /operation fixture at destructive: must be true exactly when the destructive scope is present/],
+    [{ ...write, confirmation: "destructive" }, /operation fixture at confirmation: must be destructive exactly when the destructive scope is present/],
+    [{ ...write, mutation: false }, /operation fixture at mutation: must be the opposite of readOnly/],
+    [{ mutation: true }, /operation fixture at mutation: must be the opposite of readOnly/],
+  ];
+  for (const [changes, message] of cases) {
+    assert.throws(() => validateOperationMetadata(metadata([{ ...operation("fixture"), ...changes }])), message, JSON.stringify(changes));
+  }
+  // The accepted file, with one fact changed at a time, fails the same way.
+  const accepted = JSON.parse(readFileSync(join(root, "openapi/plaky115-operation-metadata.json"), "utf8"));
+  for (const [operationId, changes, message] of [
+    ["deleteItem", { scopes: ["read"] }, /operation deleteItem at scopes/],
+    ["createItem", { readOnly: true }, /operation createItem at readOnly/],
+    ["deleteItemGroup", { confirmation: "none" }, /operation deleteItemGroup at confirmation/],
+    ["overrideSubscriptions", { confirmation: "none" }, /operation overrideSubscriptions at confirmation/],
+  ]) {
+    const candidate = structuredClone(accepted);
+    Object.assign(candidate.operations.find((entry) => entry.operationId === operationId), changes);
+    assert.throws(() => validateOperationMetadata(candidate), message, operationId);
+  }
+});
+
+test("a metadata file is loaded only when it holds exactly the expected operations", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "plaky115-loader-inventory-"));
+  await mkdir(join(directory, "openapi"), { recursive: true });
+  await copyFile(join(root, "openapi/plaky115-expected-operations.json"), join(directory, "openapi/plaky115-expected-operations.json"));
+  const accepted = JSON.parse(readFileSync(join(root, "openapi/plaky115-operation-metadata.json"), "utf8"));
+  const load = async (change) => {
+    const candidate = structuredClone(accepted);
+    change(candidate.operations);
+    await writeFile(join(directory, "openapi/plaky115-operation-metadata.json"), JSON.stringify(candidate));
+    return () => loadOperationMetadata(directory);
+  };
+  assert.equal((await load(() => {}))().operations.length, 35);
+  assert.throws(await load((operations) => operations.splice(operations.findIndex((entry) => entry.operationId === "deleteItem"), 1)),
+    /metadata at operations: 34 operations do not match the expected inventory of 35; missing DELETE \/v1\/public\/spaces\/\{spaceId\}\/boards\/\{boardId\}\/items\/\{itemId\} deleteItem/);
+  assert.throws(await load((operations) => operations.push({
+    ...structuredClone(operations[0]), operationId: "listSpacesAgain", mcpName: "plaky_list_spaces_again", path: "/v1/public/spaces-again",
+  })), /metadata at operations: 36 operations do not match the expected inventory of 35; unexpected GET \/v1\/public\/spaces-again listSpacesAgain/);
+  assert.throws(await load((operations) => { operations.find((entry) => entry.operationId === "getItem").path = "/v1/public/items/{itemId}"; }),
+    /missing GET .* getItem; unexpected GET \/v1\/public\/items\/\{itemId\} getItem/);
+  // Without the inventory file there is nothing to hold the metadata to, so loading stops.
+  await rm(join(directory, "openapi/plaky115-expected-operations.json"));
+  assert.throws(await load(() => {}), /plaky115-expected-operations\.json/);
+  await rm(directory, { recursive: true, force: true });
+
+  for (const script of ["generate-mcp.mjs", "generate-cli.mjs", "generate-docs-index.mjs"]) {
+    const outputRoot = await mkdtemp(join(tmpdir(), "plaky115-loader-stale-"));
+    await mkdir(join(outputRoot, "openapi"), { recursive: true });
+    const stale = structuredClone(accepted);
+    stale.operations.pop();
+    await writeFile(join(outputRoot, "openapi/plaky115-operation-metadata.json"), JSON.stringify(stale));
+    const result = spawnSync(process.execPath, [`scripts/${script}`, "--source-root", root, "--output-root", outputRoot], { cwd: root, encoding: "utf8" });
+    assert.notEqual(result.status, 0, script);
+    assert.match(result.stderr, /34 operations do not match the expected inventory of 35/, script);
+    await rm(outputRoot, { recursive: true, force: true });
   }
 });
 
