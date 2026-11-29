@@ -115,5 +115,13 @@ for (const [name, args, limit] of [
     assert.notEqual(JSON.parse(atLimit.text).result.isError, true);
     const over = await docsSearch(url, { declared: limit + 1, bytes: 1024 });
     assert.equal(over.status, 413, over.text.slice(0, 200));
+    // A client in another process that uploads the whole over-limit body still reads the 413.
+    const seen = [];
+    for (let attempt = 0; attempt < 8; attempt++) {
+      seen.push(await fetch(url, { method: "POST", body: Buffer.alloc(limit + 1, 0x20),
+        headers: { authorization: "Bearer " + httpToken, "content-type": "application/json" },
+      }).then((response) => response.status, (error) => error.cause?.code ?? error.message));
+    }
+    assert.deepEqual(seen, Array(8).fill(413));
   });
 }

@@ -15,6 +15,8 @@ import { UsageError } from "./modes.js";
 export const DEFAULT_MCP_HTTP_MAX_BODY_BYTES = 4 * 1024 * 1024;
 export const MAX_MCP_HTTP_BODY_BYTES = 35 * 1024 * 1024;
 export const MCP_HTTP_SHUTDOWN_GRACE_MS = 10_000;
+export const MCP_HTTP_REFUSED_BODY_DISCARD_BYTES = 64 * 1024 * 1024;
+export const MCP_HTTP_REFUSED_BODY_DISCARD_MS = 30_000;
 
 export type HttpHandlerOptions = ServerOptions & {
   path?: string;
@@ -44,6 +46,10 @@ const securityHeaders = {
   "x-content-type-options": "nosniff",
   "referrer-policy": "no-referrer",
 };
+
+// Requests that passed the route, Host, Origin and authentication checks of a handler created here. The listener
+// discards the rest of a refused request's body only for these.
+const admitted = new WeakSet<Request>();
 
 function hardened(response: Response): Response {
   const headers = new Headers(response.headers);
@@ -152,6 +158,7 @@ export function createPlakyHttpHandler(opts: HttpHandlerOptions): PlakyHttpHandl
         }
         const authInfo = await authenticate(request);
         if (authInfo instanceof Response) return authInfo;
+        admitted.add(request);
         if (Number(request.headers.get("content-length")) > maxRequestBodySize) return rejection(413, "Payload too large");
         return hardened(await handler.fetch(request, authInfo ? { authInfo } : {}));
       } catch {
@@ -191,28 +198,62 @@ async function sendResponse(res: ServerResponse, response: Response): Promise<vo
   else res.end();
 }
 
+type NodeExchange = { response: Response; discard: boolean };
+
 async function dispatchNodeRequest(
   req: IncomingMessage, signal: AbortSignal, handler: PlakyHttpHandler, path: string, limit: number,
-): Promise<Response> {
-  if (req.url !== path) return rejection(404, "Not found");
-  if (!validAuthority(req.headers.host ?? null)) return rejection(403, "Forbidden");
-  if (Number(req.headers["content-length"]) > limit) return rejection(413, "Payload too large");
+): Promise<NodeExchange> {
+  const refused = (status: number, error: string): NodeExchange => ({ response: rejection(status, error), discard: false });
+  if (req.url !== path) return refused(404, "Not found");
+  if (!validAuthority(req.headers.host ?? null)) return refused(403, "Forbidden");
+  const declaredTooLarge = Number(req.headers["content-length"]) > limit;
 
   const headers = new Headers();
   for (let i = 0; i < req.rawHeaders.length; i += 2) headers.append(req.rawHeaders[i]!, req.rawHeaders[i + 1]!);
   const method = req.method ?? "GET";
-  if (/^(?:CONNECT|TRACE|TRACK)$/i.test(method)) return rejection(405, "Method not allowed");
+  if (/^(?:CONNECT|TRACE|TRACK)$/i.test(method)) {
+    return declaredTooLarge ? refused(413, "Payload too large") : refused(405, "Method not allowed");
+  }
   const hasBody = method !== "GET" && method !== "HEAD";
-  if (!hasBody && (headers.has("transfer-encoding") || Number(headers.get("content-length")) > 0)) {
-    return rejection(400, "Unexpected request body");
+  if (!declaredTooLarge && !hasBody && (headers.has("transfer-encoding") || Number(headers.get("content-length")) > 0)) {
+    return refused(400, "Unexpected request body");
   }
   let overflow = false;
+  // A request that declares too large a body is answered 413 whatever the handler says. The handler still sees
+  // its headers, never its body, and its Host, Origin and authentication checks decide whether the body the
+  // caller keeps sending is discarded or the connection closes at once.
   const init = {
     method, headers, signal,
-    ...(hasBody ? { body: boundedBody(req, limit, () => { overflow = true; }), duplex: "half" } : {}),
+    ...(hasBody && !declaredTooLarge ? { body: boundedBody(req, limit, () => { overflow = true; }), duplex: "half" } : {}),
   };
-  const response = await handler.fetch(new Request(`http://${req.headers.host}${path}`, init));
-  return overflow ? rejection(413, "Payload too large") : response;
+  const request = new Request(`http://${req.headers.host}${path}`, init);
+  const answer = await handler.fetch(request);
+  const response = declaredTooLarge || overflow ? rejection(413, "Payload too large") : answer;
+  return { response, discard: response.status === 413 && admitted.has(request) };
+}
+
+// Closing a connection under an upload resets it, and the reset can reach the caller before it has read the
+// response. The caller of this function has written the whole response and left it open. The rest of the request
+// body is read and dropped, never buffered, until it ends, the connection closes,
+// MCP_HTTP_REFUSED_BODY_DISCARD_BYTES were dropped or MCP_HTTP_REFUSED_BODY_DISCARD_MS passed. Ending the response
+// then closes the connection. The open response keeps the connection claimed, so a request parsed behind the
+// body is refused as pipelined.
+function discardRequestBody(req: IncomingMessage, res: ServerResponse): void {
+  let dropped = 0;
+  const count = (chunk: Buffer) => {
+    dropped += chunk.length;
+    if (dropped > MCP_HTTP_REFUSED_BODY_DISCARD_BYTES) finish();
+  };
+  const timer = setTimeout(finish, MCP_HTTP_REFUSED_BODY_DISCARD_MS);
+  function finish(): void {
+    clearTimeout(timer);
+    req.off("data", count).off("end", finish).pause();
+    res.off("close", finish);
+    if (!res.destroyed) res.end();
+  }
+  if (req.destroyed || req.readableEnded || res.destroyed) return finish();
+  res.once("close", finish);
+  req.on("data", count).once("end", finish).resume();
 }
 
 async function serveRequest(
@@ -221,9 +262,16 @@ async function serveRequest(
   const controller = new AbortController();
   res.on("close", () => { if (!res.writableEnded) controller.abort(); });
   try {
-    const response = await dispatchNodeRequest(req, controller.signal, handler, path, limit);
+    const { response, discard } = await dispatchNodeRequest(req, controller.signal, handler, path, limit);
     if (!req.complete || response.status === 413) res.setHeader("connection", "close");
-    await sendResponse(res, response);
+    if (discard) {
+      const body = Buffer.from(await response.arrayBuffer());
+      res.writeHead(response.status, { ...Object.fromEntries(response.headers), "content-length": body.length });
+      res.write(body);
+      discardRequestBody(req, res);
+    } else {
+      await sendResponse(res, response);
+    }
   } catch {
     if (!res.headersSent && !res.destroyed) await sendResponse(res, rejection(500, "Internal server error"));
     else res.destroy();
@@ -289,7 +337,9 @@ export async function startPlakyHttpServer(opts: HttpServerOptions): Promise<Pla
       faulted.add(socket);
       return;
     }
-    if (!socket.writable) return socket.destroy();
+    // A response already written for this exchange is its only answer. That is the state while a refused body
+    // is being discarded, and the connection closes without a second response.
+    if (!socket.writable || last?.res.headersSent) return socket.destroy();
     const headers = Object.entries(securityHeaders).map(([key, value]) => `${key}: ${value}`);
     return socket.end(["HTTP/1.1 400 Bad Request", ...headers, "Connection: close", "Content-Length: 0", "", ""].join("\r\n"));
   });

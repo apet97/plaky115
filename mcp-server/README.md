@@ -202,7 +202,9 @@ JSON-RPC errors.
    trailing slash or any other path returns `404`.
 2. `Host` must be present and well-formed, otherwise `403`.
 3. A declared `Content-Length` above the body limit returns `413`. `TRACE`
-   returns `405`. `GET` or `HEAD` with a body returns `400`.
+   returns `405`. `GET` or `HEAD` with a body returns `400`. For the `413`,
+   checks 4 to 6 still run on the headers, without reading the body, and decide
+   only whether the rest of the upload is discarded (see the body limit below).
 4. `Host` must name an allowed hostname, otherwise `403`. This is the
    DNS-rebinding defense.
 5. `Origin`, when present, must be a serialized `http` or `https` origin
@@ -258,6 +260,21 @@ npx --yes plaky115-mcp --transport http --host 0.0.0.0 \
   1 byte to 35 MiB (`36700160`). The limit is enforced while the body arrives,
   before anything is parsed or dispatched; an oversized chunked body returns
   `413` and no Plaky request.
+- **Over-limit uploads.** The `413` is sent at once with `Connection: close`,
+  usually while the caller is still uploading. For a request that passed the
+  `Host`, `Origin` and authentication checks, the listener keeps the
+  connection open and reads and drops the rest of the body, without buffering
+  it, so the caller can read the response. It closes the connection when the
+  body ends or the caller closes, after dropping 64 MiB (`67108864` bytes), or
+  after 30 seconds, whichever comes first. Within those bounds a client reads
+  the `413` whether the body was declared or chunked. Beyond them the
+  connection closes under the upload: a client that reads while it sends
+  already has the `413`, and one that reads only after sending sees a broken
+  pipe or a connection reset. A request that fails the `Host`, `Origin` or
+  authentication check gets no such wait under any status: none of its body is
+  read, the connection closes at once, and a client still uploading may see a
+  reset instead of the response. A programmatic `tokenVerifier` is called for
+  a request with a declared over-limit body, to make this decision.
 - **Uploads.** Base64 grows content by one third, so the 4 MiB default admits
   a decoded upload of about 3 MiB. Raise the limit for larger files: a 25 MiB
   upload is `34952536` base64 characters plus the JSON-RPC envelope, which
@@ -307,8 +324,8 @@ process.once("SIGTERM", () => void server.close());
 and applies every check and limit above. `createPlakyHttpHandler(options)`
 returns `{ fetch, close }`, a `(request: Request) => Promise<Response>` handler
 for a listener you run yourself. The handler validates the `Host` header it is
-given but cannot see the bind address, the transport timeouts or shutdown, so
-those remain the caller's responsibility.
+given but cannot see the bind address, the transport timeouts, the discard of
+an over-limit upload or shutdown, so those remain the caller's responsibility.
 
 | Option | Applies to | Meaning |
 | --- | --- | --- |

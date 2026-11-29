@@ -652,8 +652,8 @@ test("a write pipelined behind a response that closes the connection sends no Pl
   const expected = [itemsPath];
   for (const [label, first, status] of [
     ["chunked body over the limit, admitted slowly", overLimitChunked(server, itemWrite), 413],
-    // The listener stops reading this upload, so the client may see a reset in place of the 413.
-    ["declared body over the limit, write in a later read", rawRequest(server, itemWrite, { "content-length": 200000 }, "x".repeat(200000)), undefined],
+    // The listener answers, then discards this upload and refuses the write it parses behind it.
+    ["declared body over the limit, write in a later read", rawRequest(server, itemWrite, { "content-length": 200000 }, "x".repeat(200000)), 413],
     ["unsupported Expect", rawRequest(server, itemWrite, { expect: "fixture" }), 417],
   ]) {
     const admitted = Promise.withResolvers();
