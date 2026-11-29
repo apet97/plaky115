@@ -149,6 +149,40 @@ caller-supplied `params.idempotencyKey` takes precedence over the per-request
 manage a stable request identifier explicitly. `[toolkit]`
 (`sdk/test/idempotency.test.mjs`)
 
+### Repeating a write
+
+Each write below was sent three times with identical arguments and read back
+after every call. All three calls returned 200. The comparison was between
+consecutive read-backs. `[live 2026-11-29]`
+
+| Operation | Sent three times | Changed in the read-back by the second and third call |
+| --- | --- | --- |
+| `updateItemGroup` | The same title, color and ranking | Nothing |
+| `updateItemField` | The same value for a `STRING` field | Nothing, with the item read with `expand=fields` and `expand=subscriptions` |
+| `updateItemFields` | The same map for a `STRING` field | Nothing |
+| `overrideSubscriptions` | One user and one team | Nothing. A repeat of two empty arrays also changed nothing. |
+| `replaceCommentReactions` | The same single reaction | Nothing |
+| `updateItemFile` | The same name and description | Nothing; the signed download location was left out of the comparison |
+| `updateItemComment` | The same text | `updatedAt`, on every call; no other property |
+
+Only a `STRING` field was used for the two field updates. A repeated
+`moveItemToGroup` changes the item's `ranking` on every call; see
+[Item groups and subscribers](#item-groups-and-subscribers). A repeated delete
+or archive is refused and changes nothing more: 404 for an item, a comment and
+a file, 400 `ITEM_GROUP_ALREADY_DELETED` for a group, and 400
+`ITEM_GROUP_ALREADY_ARCHIVED` for an archive. `[live 2026-11-29]` Each create
+and each upload adds a record. `[documented]` Two `createItemComment` requests
+created two comments. `[live 2026-11-29]`
+
+The raw MCP `idempotentHint` follows these observations: it is `true` for a
+write only where a repeat was observed to leave the read-back as the first
+call left it. That is the six updates in the table that changed nothing, the
+four deletes and the archive. It is `false` for
+`updateItemComment`, for `moveItemToGroup`, and for the three creates and the
+upload. The hint is advice to an MCP host; nothing in the toolkit repeats a
+write because of it. `[toolkit]` (`scripts/test-operation-metadata-v2.rb`,
+`mcp-server/test/raw-tools.test.mjs`)
+
 The contract documents a limit of 200 requests per user per minute, answered
 with 429. `[documented]` No 429 and no rate-limit or request-ID response header
 was seen. `[live 2026-11-29]`
@@ -556,7 +590,8 @@ empty arrays and `updatedAt` is `null`. `createdBy` is a number.
 ### updateItemComment (HTTP 200)
 
 `PUT .../comments/{commentId}` with `text`; the response uses `content`.
-The update sets `updatedAt`. `[live 2026-11-29]`
+The update sets `updatedAt`, also when the text is the text already stored.
+`[live 2026-11-29]` See [Repeating a write](#repeating-a-write).
 
 ### deleteItem / deleteItemComment (HTTP 200)
 

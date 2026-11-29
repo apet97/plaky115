@@ -40,6 +40,19 @@ Metadata records them as `destructiveHint` (the annotation) and `destructive`
 `destructiveHint` for the annotation and fails on an operation that does not
 state it.
 
+`idempotentHint` is evidence, not a property of the HTTP method, so the
+generator copies the overlay value and derives nothing. The rule for a write
+is: `true` only where a live repeat with identical arguments was observed to
+leave the read-back as the first call left it, whatever status the repeat
+returned. A `PUT` or `PATCH` whose repeat moved a timestamp or a ranking is
+`false`, and so are the creates and the upload. Each such `false` carries a dated
+comment in the overlay and a sentence in the operation description. The two
+tests that list the non-idempotent operations by name,
+`scripts/test-operation-metadata-v2.rb` and
+`mcp-server/test/raw-tools.test.mjs`, hold the rule; the observations are in
+[Repeating a write](api-behavior.md#repeating-a-write). Do not set the hint to
+`true` for a new write before such a repeat has been observed.
+
 Each operation has one `description` in the overlay, and metadata copies it
 with whitespace collapsed. It is the MCP raw tool description and part of the
 operation's docs-index entry, so it carries the safety facts a caller needs
