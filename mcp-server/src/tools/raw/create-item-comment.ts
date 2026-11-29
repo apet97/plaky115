@@ -9,6 +9,7 @@ const args = z.strictObject({
   boardId: int64Id.describe("Represents unique board identifier across the system."),
   itemId: int64Id.describe("Represents unique item identifier across the system."),
   body: z.looseObject({ text: z.string().min(1) }).describe("JSON request body for Create item comment."),
+  includeRaw: z.boolean().describe("Also return the original API payload as raw. When it exceeds the raw size bound, rawOmitted: true is returned instead.").optional(),
 });
 const rawOutput = z.looseObject({ id: z.unknown(), reactions: z.array(z.unknown()).optional(), replies: z.array(z.unknown()).optional() });
 const output = rawOutput.extend({ receipts: z.array(z.unknown()) });
@@ -16,7 +17,7 @@ const output = rawOutput.extend({ receipts: z.array(z.unknown()) });
 export const createItemCommentTool: McpToolDefinition = {
   name: "plaky_create_item_comment",
   title: "Create item comment",
-  description: "Add a comment or reply to one Plaky item.",
+  description: "Add a comment or reply to one Plaky item. Compact by default; includeRaw: true adds the full API payload, including reactions and replies.",
   scopes: ["write"],
   sensitiveOutput: false,
   annotations: {
@@ -46,6 +47,6 @@ export const createItemCommentTool: McpToolDefinition = {
         return result;
       },
     });
-    return ctx.respond(result, { compactKind: "comment", includeReceipts: true });
+    return ctx.respond(result, { compactKind: "comment", includeReceipts: true, includeRaw: parsed.includeRaw === true });
   },
 };

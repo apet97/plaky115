@@ -8,6 +8,7 @@ const args = z.strictObject({
   spaceId: int64Id.describe("Represents unique space identifier across the system."),
   boardId: int64Id.describe("Represents unique board identifier across the system."),
   itemGroupId: int64Id.describe("Represents unique item group identifier across the system."),
+  includeRaw: z.boolean().describe("Also return the original API payload as raw. When it exceeds the raw size bound, rawOmitted: true is returned instead.").optional(),
 });
 const rawOutput = z.looseObject({});
 const output = rawOutput;
@@ -15,7 +16,7 @@ const output = rawOutput;
 export const getItemGroupTool: McpToolDefinition = {
   name: "plaky_get_item_group",
   title: "Get item group",
-  description: "Retrieve one Plaky item group by ID.",
+  description: "Retrieve one Plaky item group by ID. Compact by default; includeRaw: true adds the full API payload.",
   scopes: ["read"],
   sensitiveOutput: false,
   annotations: {
@@ -35,6 +36,6 @@ export const getItemGroupTool: McpToolDefinition = {
       operationId: "getItemGroup",
     }, ctx.requestOptions);
     rawOutput.parse(result);
-    return ctx.respond(result, { compactKind: "itemGroup" });
+    return ctx.respond(result, { compactKind: "itemGroup", includeRaw: parsed.includeRaw === true });
   },
 };

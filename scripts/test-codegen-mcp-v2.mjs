@@ -171,6 +171,39 @@ test("MCP generator takes destructiveHint from its own metadata fact, not from t
   assert.throws(() => buildRawToolModule(unstated), /getWidget: destructiveHint must be a boolean/);
 });
 
+test("MCP generator offers includeRaw only for compacted results and leaves the mutation block alone", () => {
+  const write = { method: "PUT", scopes: ["write"], readOnly: false, mutation: true, destructiveHint: true };
+  const mutateBlock = (source) => source.slice(source.indexOf("ctx.attempt.mutate({"), source.indexOf("    return ctx.respond("));
+  const compacted = buildRawToolModule(operation({ ...write, compactKind: "item" }));
+  const uncompacted = buildRawToolModule(operation({ ...write, compactKind: "raw" }));
+  assert.match(compacted, /\n {2}includeRaw: z\.boolean\(\)\.describe\("[^"]+"\)\.optional\(\),\n\}\);/);
+  assert.match(compacted, /return ctx\.respond\(result, \{ compactKind: "item", includeReceipts: true, includeRaw: parsed\.includeRaw === true \}\);/);
+  assert.match(compacted, /description: "getWidget fixture description\. Compact by default; includeRaw: true adds the full API payload, including field values\.",/);
+  assert.ok(mutateBlock(compacted).length > 100);
+  assert.equal(mutateBlock(compacted), mutateBlock(uncompacted));
+  assert.doesNotMatch(mutateBlock(compacted), /includeRaw|raw:/);
+
+  const paged = buildRawToolModule(operation({
+    compactKind: "board", success: { status: 200, kind: "paged-object", rootKind: "object", requiredProperties: ["data", "hasMore"] },
+  }));
+  assert.match(paged, /including field definitions and groups\. If rawOmitted is true, retry with a smaller pageSize\.",/);
+
+  for (const excluded of [
+    operation({ ...write, compactKind: "raw" }),
+    operation({ compactKind: "downloadLink", sensitiveOutput: true }),
+    operation({ compactKind: "downloadLink", success: { status: 200, kind: "json-object", sensitiveLink: true } }),
+    operation({ ...write, compactKind: "item", success: { status: 200, kind: "void" } }),
+  ]) {
+    assert.doesNotMatch(buildRawToolModule(excluded), /includeRaw/);
+  }
+  assert.throws(
+    () => buildRawToolModule(operation({
+      compactKind: "item", parameters: [parameter("includeRaw", "query", { type: "boolean" }, false, "Upstream flag.")],
+    })),
+    /getWidget: an API parameter named includeRaw collides with the raw payload flag/,
+  );
+});
+
 test("MCP generator uses the operation description, not the summary, as the tool description", () => {
   const source = buildRawToolModule(operation({ description: "Delete one widget and every part in it." }));
   assert.match(source, /\n {2}description: "Delete one widget and every part in it\.",\n/);

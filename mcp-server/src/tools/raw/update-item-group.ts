@@ -9,6 +9,7 @@ const args = z.strictObject({
   boardId: int64Id.describe("Represents unique board identifier across the system."),
   itemGroupId: int64Id.describe("Represents unique item group identifier across the system."),
   body: z.looseObject({ title: z.string().min(1).max(255), ranking: z.string().min(1), color: z.string() }).describe("JSON request body for Update an item group."),
+  includeRaw: z.boolean().describe("Also return the original API payload as raw. When it exceeds the raw size bound, rawOmitted: true is returned instead.").optional(),
 });
 const rawOutput = z.looseObject({});
 const output = rawOutput.extend({ receipts: z.array(z.unknown()) });
@@ -16,7 +17,7 @@ const output = rawOutput.extend({ receipts: z.array(z.unknown()) });
 export const updateItemGroupTool: McpToolDefinition = {
   name: "plaky_update_item_group",
   title: "Update item group",
-  description: "Replace the editable fields of one Plaky item group. color is required because the API answers HTTP 500 without it.",
+  description: "Replace the editable fields of one Plaky item group. color is required because the API answers HTTP 500 without it. Compact by default; includeRaw: true adds the full API payload.",
   scopes: ["write"],
   sensitiveOutput: false,
   annotations: {
@@ -44,6 +45,6 @@ export const updateItemGroupTool: McpToolDefinition = {
         return result;
       },
     });
-    return ctx.respond(result, { compactKind: "itemGroup", includeReceipts: true });
+    return ctx.respond(result, { compactKind: "itemGroup", includeReceipts: true, includeRaw: parsed.includeRaw === true });
   },
 };

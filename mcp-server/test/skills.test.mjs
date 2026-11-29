@@ -15,12 +15,12 @@ const manifests = {
   "plaky-safe-mutations": {
     description: "Plan Plaky writes against exact targets and reconcile mutation receipts.",
     reference: "references/receipts.md",
-    digests: ["bc4f3b01ea91f51cd9fdf96c5d318461f0ddc075269fa57b4da5127586f18b66","d70d0f45226c0b3e9e4d21427f5f1ec41f42baa81154854589f8c86c51f6ed29"],
+    digests: ["99b1598bae010df274faede42b98d88316124978443a07e5c9721dfa794f26f3","d70d0f45226c0b3e9e4d21427f5f1ec41f42baa81154854589f8c86c51f6ed29"],
   },
   "plaky-workspace-discovery": {
     description: "Locate Plaky records and resume bounded read-only searches and exports.",
     reference: "references/workflows.md",
-    digests: ["0cd8ef3eea49ee515a8183da82cbd278dec7db431e8a10cd54722aef25e3476e", "934463e1f19aa02606d77946d3955619583fa01afd3652df789295756318a794"],
+    digests: ["285eef604e18846c4100baa76c4077120242c837c9e004e327e9abc73914e839", "934463e1f19aa02606d77946d3955619583fa01afd3652df789295756318a794"],
   },
 };
 
@@ -44,6 +44,10 @@ test("SEP-2640 serves both manifests and their verified reference files", async 
     assert.deepEqual(await skills.get(skill.uri), { skill, ttlMs: 300_000, cacheScope: "public" });
     const manifest = await skills.read(skill);
     assert.deepEqual(manifest.frontmatter, { name, description: spec.description });
+    // Both skills say that results are compact and how to get the payload back.
+    assert.match(manifest.text, /compact by default/i, name);
+    assert.match(manifest.text, /includeRaw: true/, name);
+    if (name === "plaky-workspace-discovery") assert.match(manifest.text, /rawOmitted: true[^.]*\. Retry a list with a smaller pageSize/);
     const reference = await skills.read(skill, spec.reference);
     for (const [i, file] of [manifest, reference].entries()) {
       assert.equal(file.verified, true);

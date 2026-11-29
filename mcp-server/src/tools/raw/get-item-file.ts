@@ -9,6 +9,7 @@ const args = z.strictObject({
   boardId: int64Id.describe("Represents unique board identifier across the system."),
   itemId: int64Id.describe("Represents unique item identifier across the system."),
   itemFileId: int64Id.describe("Represents unique item file identifier across the system."),
+  includeRaw: z.boolean().describe("Also return the original API payload as raw. When it exceeds the raw size bound, rawOmitted: true is returned instead.").optional(),
 });
 const rawOutput = z.looseObject({});
 const output = rawOutput;
@@ -16,7 +17,7 @@ const output = rawOutput;
 export const getItemFileTool: McpToolDefinition = {
   name: "plaky_get_item_file",
   title: "Get item file",
-  description: "Retrieve metadata for one Plaky item file.",
+  description: "Retrieve metadata for one Plaky item file. Compact by default; includeRaw: true adds the full API payload.",
   scopes: ["read"],
   sensitiveOutput: false,
   annotations: {
@@ -36,6 +37,6 @@ export const getItemFileTool: McpToolDefinition = {
       operationId: "getItemFile",
     }, ctx.requestOptions);
     rawOutput.parse(result);
-    return ctx.respond(result, { compactKind: "itemFile" });
+    return ctx.respond(result, { compactKind: "itemFile", includeRaw: parsed.includeRaw === true });
   },
 };

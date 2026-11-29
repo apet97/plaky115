@@ -78,6 +78,12 @@ Known Plaky API failures are tool errors (`isError: true`) with structured
 details such as status, request ID, code, and retry-after values. Raw delete
 tools return `{ "ok": true }` receipts.
 
+`includeRaw: true` adds the original API payload as `raw` on `plaky_find`,
+`plaky_workspace_context` and the 22 raw tools whose result is compacted. A
+payload over 128 KiB is replaced by `rawOmitted: true`. This is how a
+generated-mode client reads item field values, board field definitions and
+comment reactions.
+
 ## Why These Layers
 
 - **Generated schema types** keep the SDK aligned with the API contract without making callers use path strings or OpenAPI response unions.

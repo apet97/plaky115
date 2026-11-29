@@ -97,6 +97,27 @@ tools for discovery, planning, and agent workflows; use raw tools for exact API
 coverage. Raw tools also register conservative `outputSchema` definitions; void
 delete operations return `{ "ok": true }` receipts.
 
+Raw results are compact by default. An item carries `id`, `title`, `group`,
+`archived` and `deleted`, a board carries field and group counts, and a comment
+omits `updatedAt`, reactions and replies. The 22 raw tools whose result is
+compacted accept `includeRaw: true` with the same contract as the curated
+tools: `raw` holds the original API payload when it fits 128 KiB, and the
+result has `rawOmitted: true` when it does not.
+
+- `plaky_get_item`, `plaky_list_items` and `plaky_list_subitems` return each
+  item's `fields`. Add `expand: ["fields"]` for expanded option, user and team
+  objects.
+- `plaky_get_board` returns the field definitions and groups.
+- A write such as `plaky_update_item_field` returns the stored record beside
+  its receipts, which are the same with or without the flag.
+- When a list returns `rawOmitted: true`, repeat it with a smaller `pageSize`.
+
+The download-link tool, the tools that return only a receipt, and the tools
+that already return the full payload (users, teams, subscribers and reactions)
+reject the key. The raw payload passes through the same redaction, exact
+`int64` handling and 1 MiB result limit as every other result, and an error
+never includes it.
+
 For item moves and subscriptions, use `plaky_move_item_to_group`,
 `plaky_get_subscriptions` and `plaky_override_subscriptions`. The replacement
 tool requires write and destructive scopes.

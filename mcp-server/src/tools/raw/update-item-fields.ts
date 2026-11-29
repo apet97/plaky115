@@ -9,6 +9,7 @@ const args = z.strictObject({
   boardId: int64Id.describe("Represents unique board identifier across the system."),
   itemId: int64Id.describe("Represents unique item identifier across the system."),
   body: z.record(z.string(), z.unknown()).describe("JSON request body for Update item fields."),
+  includeRaw: z.boolean().describe("Also return the original API payload as raw. When it exceeds the raw size bound, rawOmitted: true is returned instead.").optional(),
 });
 const rawOutput = z.looseObject({ fields: z.array(z.unknown()).optional() });
 const output = rawOutput.extend({ receipts: z.array(z.unknown()) });
@@ -16,7 +17,7 @@ const output = rawOutput.extend({ receipts: z.array(z.unknown()) });
 export const updateItemFieldsTool: McpToolDefinition = {
   name: "plaky_update_item_fields",
   title: "Update item fields",
-  description: "Update several field values on one Plaky item, keyed by field key or title. The update is atomic: one unknown field rejects the whole request. DEPENDENCY field values are read-only (HTTP 400 ILLEGAL_ATTRIBUTE_VALUE).",
+  description: "Update several field values on one Plaky item, keyed by field key or title. The update is atomic: one unknown field rejects the whole request. DEPENDENCY field values are read-only (HTTP 400 ILLEGAL_ATTRIBUTE_VALUE). Compact by default; includeRaw: true adds the full API payload, including field values.",
   scopes: ["write"],
   sensitiveOutput: false,
   annotations: {
@@ -44,6 +45,6 @@ export const updateItemFieldsTool: McpToolDefinition = {
         return result;
       },
     });
-    return ctx.respond(result, { compactKind: "item", includeReceipts: true });
+    return ctx.respond(result, { compactKind: "item", includeReceipts: true, includeRaw: parsed.includeRaw === true });
   },
 };

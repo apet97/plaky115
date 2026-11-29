@@ -9,6 +9,7 @@ const args = z.strictObject({
   status: z.enum(["OPEN","DONE"]).describe("Status filter.").optional(),
   limit: z.number().int().describe("Result limit.").optional(),
   labels: z.array(z.string()).describe("Labels to match.").optional(),
+  includeRaw: z.boolean().describe("Also return the original API payload as raw. When it exceeds the raw size bound, rawOmitted: true is returned instead.").optional(),
 });
 const rawOutput = z.looseObject({});
 const output = rawOutput;
@@ -16,7 +17,7 @@ const output = rawOutput;
 export const getWidgetTool: McpToolDefinition = {
   name: "plaky_get_widget",
   title: "getWidget",
-  description: "getWidget fixture description.",
+  description: "getWidget fixture description. Compact by default; includeRaw: true adds the full API payload, including field values.",
   scopes: ["read"],
   sensitiveOutput: false,
   annotations: {
@@ -43,6 +44,6 @@ export const getWidgetTool: McpToolDefinition = {
       operationId: "getWidget",
     }, ctx.requestOptions);
     rawOutput.parse(result);
-    return ctx.respond(result, { compactKind: "item" });
+    return ctx.respond(result, { compactKind: "item", includeRaw: parsed.includeRaw === true });
   },
 };

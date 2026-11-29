@@ -10,6 +10,7 @@ const args = z.strictObject({
   itemId: int64Id.describe("Represents unique item identifier across the system."),
   itemFieldKey: z.string().refine(value => value !== "" && value !== "." && value !== "..", "invalid path segment").describe("Represents key of the field."),
   body: z.record(z.string(), z.unknown()).describe("JSON request body for Update one item field."),
+  includeRaw: z.boolean().describe("Also return the original API payload as raw. When it exceeds the raw size bound, rawOmitted: true is returned instead.").optional(),
 });
 const rawOutput = z.looseObject({ fields: z.array(z.unknown()).optional() });
 const output = rawOutput.extend({ receipts: z.array(z.unknown()) });
@@ -17,7 +18,7 @@ const output = rawOutput.extend({ receipts: z.array(z.unknown()) });
 export const updateItemFieldTool: McpToolDefinition = {
   name: "plaky_update_item_field",
   title: "Update item field",
-  description: "Replace the stored value of one field on one Plaky item. {\"value\": null} clears it, except that STATUS, LINK and TIMELINE fields reject null (HTTP 400). DEPENDENCY field values are read-only (HTTP 400 ILLEGAL_ATTRIBUTE_VALUE).",
+  description: "Replace the stored value of one field on one Plaky item. {\"value\": null} clears it, except that STATUS, LINK and TIMELINE fields reject null (HTTP 400). DEPENDENCY field values are read-only (HTTP 400 ILLEGAL_ATTRIBUTE_VALUE). Compact by default; includeRaw: true adds the full API payload, including field values.",
   scopes: ["write"],
   sensitiveOutput: false,
   annotations: {
@@ -45,6 +46,6 @@ export const updateItemFieldTool: McpToolDefinition = {
         return result;
       },
     });
-    return ctx.respond(result, { compactKind: "item", includeReceipts: true });
+    return ctx.respond(result, { compactKind: "item", includeReceipts: true, includeRaw: parsed.includeRaw === true });
   },
 };

@@ -1,5 +1,12 @@
 import { describeOperation, slug } from "./codegen-common.mjs";
 
+// What a compacted result leaves out, named so a model knows when to ask for the payload.
+const RAW_PAYLOAD_DETAIL = {
+  item: "field values",
+  board: "field definitions and groups",
+  comment: "reactions and replies",
+};
+
 export function buildRawToolModule(op) {
   const descriptor = describeOperation(op);
   const { pathParameters, queryParameters } = descriptor;
@@ -16,6 +23,12 @@ export function buildRawToolModule(op) {
   const targetParameters = pathParameters.filter((parameter) => parameter.name.endsWith("Id"));
   const createdIdKey = descriptor.createdIdPointer !== undefined ? createdIdKeyFor(camelOp) : undefined;
   const { bodyTargetIds } = descriptor;
+  // includeRaw exists only where the result is compacted. A void receipt and a raw-kind result have
+  // nothing more to return, and the signed download link must never be copied into a second field.
+  const acceptsRaw = !isVoid && op.sensitiveOutput !== true && !descriptor.sensitiveLink && op.compactKind !== "raw";
+  if (acceptsRaw && [...pathParameters, ...queryParameters].some((parameter) => parameter.name === "includeRaw")) {
+    throw new Error(`${camelOp}: an API parameter named includeRaw collides with the raw payload flag`);
+  }
   const needsInt64Id = descriptor.sensitiveLink || Object.values(op.request?.requiredScalarSchemas ?? {}).some(usesInt64) || bodyTargetIds.length > 0 || [...pathParameters, ...queryParameters].some((parameter) => usesInt64(parameter.schema));
   const lines = [];
   lines.push(`// AUTO-GENERATED. Source: openapi/plaky115-operation-metadata.json operationId=${camelOp}`);
@@ -39,20 +52,25 @@ export function buildRawToolModule(op) {
     lines.push(`  fileName: z.string().min(1).describe("File name sent in the multipart upload."),`);
     lines.push(`  contentType: z.string().describe("Optional file media type, such as application/pdf.").optional(),`);
   }
+  if (acceptsRaw) {
+    lines.push(`  includeRaw: z.boolean().describe("Also return the original API payload as raw. When it exceeds the raw size bound, rawOmitted: true is returned instead.").optional(),`);
+  }
   lines.push(`});`);
   const receipts = "receipts: z.array(z.unknown())";
   if (isVoid) {
     lines.push(`const output = z.object({ ok: z.boolean()${isMutation ? `, ${receipts}` : ""} });`);
   } else {
     lines.push(`const rawOutput = ${isArray ? "z.array(z.unknown())" : responseObjectSchema(descriptor)};`);
-    const output = isArray ? "z.object({ data: rawOutput, hasMore: z.literal(false) })" : "rawOutput";
+    // The array wrapper is a closed object, so the raw keys must be declared. Object results are loose.
+    const rawKeys = acceptsRaw ? ", raw: rawOutput.optional(), rawOmitted: z.literal(true).optional()" : "";
+    const output = isArray ? `z.object({ data: rawOutput, hasMore: z.literal(false)${rawKeys} })` : "rawOutput";
     lines.push(`const output = ${output}${isMutation ? `.extend({ ${receipts} })` : ""};`);
   }
   lines.push(``);
   lines.push(`export const ${camelOp}Tool: McpToolDefinition = {`);
   lines.push(`  name: "${op.mcpName}",`);
   lines.push(`  title: ${JSON.stringify(op.mcpTitle ?? op.summary ?? op.operationId)},`);
-  lines.push(`  description: ${JSON.stringify(op.description)},`);
+  lines.push(`  description: ${JSON.stringify(`${op.description}${rawGuidance(op, descriptor, acceptsRaw)}`)},`);
   lines.push(`  scopes: ${JSON.stringify(op.scopes ?? [])},`);
   lines.push(`  sensitiveOutput: ${op.sensitiveOutput === true},`);
   lines.push(`  annotations: {`);
@@ -63,7 +81,7 @@ export function buildRawToolModule(op) {
   lines.push(`  },`);
   lines.push(`  inputSchema: args,`);
   lines.push(`  outputSchema: output,`);
-  const usesInput = pathParameters.length > 0 || hasQuery || hasJsonBody || hasMultipartBody;
+  const usesInput = pathParameters.length > 0 || hasQuery || hasJsonBody || hasMultipartBody || acceptsRaw;
   lines.push(`  async handler(${usesInput ? "input" : "_input"}, ctx) {`);
   if (usesInput) lines.push(`    const parsed = args.parse(input);`);
   if (hasQuery) {
@@ -133,12 +151,21 @@ export function buildRawToolModule(op) {
   if (isVoid) {
     lines.push(`    return ctx.respond({ ok: true }, { compactKind: ${JSON.stringify(op.compactKind)}${isMutation ? ", includeReceipts: true" : ""} });`);
   } else {
-    lines.push(`    return ctx.respond(result, { compactKind: ${JSON.stringify(op.compactKind)}${isMutation ? ", includeReceipts: true" : ""} });`);
+    const includeRaw = acceptsRaw ? ", includeRaw: parsed.includeRaw === true" : "";
+    lines.push(`    return ctx.respond(result, { compactKind: ${JSON.stringify(op.compactKind)}${isMutation ? ", includeReceipts: true" : ""}${includeRaw} });`);
   }
   lines.push(`  },`);
   lines.push(`};`);
   lines.push(``);
   return lines.join("\n");
+}
+
+// MCP-only suffix: the shared operation description also feeds surfaces that have no includeRaw.
+function rawGuidance(op, descriptor, acceptsRaw) {
+  if (!acceptsRaw) return "";
+  const detail = RAW_PAYLOAD_DETAIL[op.compactKind];
+  const retry = descriptor.isPaged ? " If rawOmitted is true, retry with a smaller pageSize." : "";
+  return ` Compact by default; includeRaw: true adds the full API payload${detail ? `, including ${detail}` : ""}.${retry}`;
 }
 
 function formatTsPath(path, parameters) {

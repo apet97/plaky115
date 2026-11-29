@@ -10,6 +10,7 @@ const args = z.strictObject({
   itemId: int64Id.describe("Represents unique item identifier across the system."),
   itemFileId: int64Id.describe("Represents unique item file identifier across the system."),
   body: z.looseObject({ name: z.string().min(1).max(255) }).describe("JSON request body for Update an item file."),
+  includeRaw: z.boolean().describe("Also return the original API payload as raw. When it exceeds the raw size bound, rawOmitted: true is returned instead.").optional(),
 });
 const rawOutput = z.looseObject({});
 const output = rawOutput.extend({ receipts: z.array(z.unknown()) });
@@ -17,7 +18,7 @@ const output = rawOutput.extend({ receipts: z.array(z.unknown()) });
 export const updateItemFileTool: McpToolDefinition = {
   name: "plaky_update_item_file",
   title: "Update item file",
-  description: "Replace the editable metadata of one Plaky item file.",
+  description: "Replace the editable metadata of one Plaky item file. Compact by default; includeRaw: true adds the full API payload.",
   scopes: ["write"],
   sensitiveOutput: false,
   annotations: {
@@ -45,6 +46,6 @@ export const updateItemFileTool: McpToolDefinition = {
         return result;
       },
     });
-    return ctx.respond(result, { compactKind: "itemFile", includeReceipts: true });
+    return ctx.respond(result, { compactKind: "itemFile", includeReceipts: true, includeRaw: parsed.includeRaw === true });
   },
 };

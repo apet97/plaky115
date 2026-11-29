@@ -244,6 +244,7 @@ test("listed tool input parameters include useful descriptions", async () => {
         const expected = params.map(p => p.name);
         if (op.request.kind === "json") expected.push("body");
         if (op.request.kind === "multipart") expected.push("fileBase64", "fileName", "contentType");
+        if (op.success.kind !== "void" && !op.sensitiveOutput && op.compactKind !== "raw") expected.push("includeRaw");
         assert.deepEqual(Object.keys(properties).sort(), [...new Set(expected)].sort(), tool.name);
       }
       if (properties.workflowId) {

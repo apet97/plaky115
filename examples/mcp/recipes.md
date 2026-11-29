@@ -93,6 +93,16 @@ host can pass each line separately to `tools/call`:
 { "name": "plaky_get_item_file_download", "arguments": { "spaceId": 123, "boardId": 456, "itemId": 789, "itemFileId": 654 } }
 ```
 
+Raw results are compact. Pass `includeRaw: true` to get the original payload
+as `raw`, for example an item's field values or a board's field definitions.
+If a list answers `rawOmitted: true`, repeat it with a smaller `pageSize`:
+
+```jsonl
+{ "name": "plaky_get_board", "arguments": { "spaceId": 123, "boardId": 456, "includeRaw": true } }
+{ "name": "plaky_get_item", "arguments": { "spaceId": 123, "boardId": 456, "itemId": 789, "expand": ["fields"], "includeRaw": true } }
+{ "name": "plaky_list_items", "arguments": { "spaceId": 123, "boardId": 456, "expand": ["fields"], "page": 1, "pageSize": 25, "includeRaw": true } }
+```
+
 The download result is a short-lived bearer capability. Ask the host to use it
 for the immediate user request only; never paste it into logs or ask the server
 to follow it.

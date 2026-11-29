@@ -12,6 +12,7 @@ const args = z.strictObject({
   fileBase64: z.string().describe("Canonical base64 file content; decoded size is bounded before upload."),
   fileName: z.string().min(1).describe("File name sent in the multipart upload."),
   contentType: z.string().describe("Optional file media type, such as application/pdf.").optional(),
+  includeRaw: z.boolean().describe("Also return the original API payload as raw. When it exceeds the raw size bound, rawOmitted: true is returned instead.").optional(),
 });
 const rawOutput = z.looseObject({ id: z.unknown() });
 const output = rawOutput.extend({ receipts: z.array(z.unknown()) });
@@ -19,7 +20,7 @@ const output = rawOutput.extend({ receipts: z.array(z.unknown()) });
 export const uploadItemFileTool: McpToolDefinition = {
   name: "plaky_upload_item_file",
   title: "Upload item file",
-  description: "Upload one file attachment to a Plaky item.",
+  description: "Upload one file attachment to a Plaky item. Compact by default; includeRaw: true adds the full API payload.",
   scopes: ["write"],
   sensitiveOutput: false,
   annotations: {
@@ -54,6 +55,6 @@ export const uploadItemFileTool: McpToolDefinition = {
         return result;
       },
     });
-    return ctx.respond(result, { compactKind: "itemFile", includeReceipts: true });
+    return ctx.respond(result, { compactKind: "itemFile", includeReceipts: true, includeRaw: parsed.includeRaw === true });
   },
 };
