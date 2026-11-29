@@ -71,6 +71,9 @@ export function normalizeMoveToGroupPlan(input: ItemMutationInput): NormalizedMu
 
 export function normalizeOverrideSubscriptionsPlan(input: ItemMutationInput): NormalizedMutationPlan {
   const body = { ...plainBody(input.body, "body") };
+  // The API reads an omitted array as an empty one and removes those subscribers.
+  if (body["userIds"] === undefined) throw new TypeError("body.userIds is required; pass an empty array to remove every subscribed user");
+  if (body["teamIds"] === undefined) throw new TypeError("body.teamIds is required; pass an empty array to remove every subscribed team");
   normalizeIdArrays(body, ["userIds", "teamIds"]);
   return plan("overrideSubscriptions", itemTargets(input), body);
 }

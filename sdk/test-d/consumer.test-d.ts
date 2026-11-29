@@ -132,7 +132,8 @@ expectType<Promise<ItemShape>>(client.items.create({ ...scope, body: {}, dryRun:
 await client.items.updateField({ ...scope, itemFieldKey: "status-1", body: { value: "Done" }, idempotencyKey: text });
 await client.items.updateFields({ ...scope, body: {}, idempotencyKey: text, dryRun: flag });
 await client.items.moveToGroup({ ...scope, body: { itemGroupId: 4 }, idempotencyKey: text, dryRun: flag });
-await client.items.overrideSubscriptions({ ...scope, body: { userIds: ids, teamIds: ids }, idempotencyKey: text, dryRun: flag });
+await client.items.overrideSubscriptions({ ...scope, body: { userIds: [1, "2"], teamIds: [] }, idempotencyKey: text, dryRun: flag });
+expectError(client.items.overrideSubscriptions({ ...scope, body: { userIds: ids, teamIds: ids } }));
 await client.items.delete({ ...scope, idempotencyKey: text });
 await client.comments.create({ ...scope, body: { text: "hello", repliesToId: id }, idempotencyKey: text });
 await client.comments.update({ ...scope, itemCommentId: 4, body: { text: "hello", repliesToId: id }, idempotencyKey: text });

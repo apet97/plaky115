@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test, beforeEach } from "node:test";
-import { PlakyClient, PlakyDecodeError, PlakyUnexpectedStatusError, PlakyResponseContractError, PlakyTimeoutError, SpaceId, redact, redactRecord } from "../esm/index.js";
+import { PlakyClient, PlakyDecodeError, PlakyUnexpectedStatusError, PlakyResponseContractError, PlakyTimeoutError, SpaceId, normalizeOverrideSubscriptionsPlan, redact, redactRecord } from "../esm/index.js";
 
 beforeEach(() => {
   globalThis.fetch = async (url) => {
@@ -314,12 +314,10 @@ test("move and subscription writes plan locally and dispatch once with exact int
   assert.equal(calls.length, 0);
   assert.deepEqual(await client.items.moveToGroup({ ...move, idempotencyKey: "move" }), { id: largestId });
   assert.equal(await client.items.overrideSubscriptions(override, { idempotencyKey: "override" }), undefined);
-  assert.equal(await client.items.overrideSubscriptions({ ...scope, body: {} }), undefined);
   const path = "/v1/public/spaces/1/boards/2/items/3";
   assert.deepEqual(calls, [
     [path + "/group", "PATCH", '{"itemGroupId":9223372036854775807}', "move"],
     [path + "/subscriptions", "PUT", '{"userIds":[1,9223372036854775807],"teamIds":[]}', "override"],
-    [path + "/subscriptions", "PUT", "{}", null],
   ]);
 });
 
@@ -378,10 +376,12 @@ test("query and body ID validation rejects malformed scalar and array values bef
       await assert.rejects(client.items.create({ ...scope, dryRun: true, body: { [key]: [bad] } }));
     }
     await assert.rejects(client.items.moveToGroup({ ...scope, body: { itemGroupId: bad } }));
-    for (const key of ["userIds", "teamIds"]) await assert.rejects(client.items.overrideSubscriptions({ ...scope, body: { [key]: [bad] } }));
+    for (const key of ["userIds", "teamIds"]) {
+      await assert.rejects(client.items.overrideSubscriptions({ ...scope, body: { userIds: [], teamIds: [], [key]: [bad] } }), /^(Type|Range)Error: body\.(user|team)Ids/);
+    }
     await assert.rejects(client.comments.create({ ...scope, body: { text: "hi", repliesToId: bad } }));
   }
-  await assert.rejects(client.items.overrideSubscriptions({ ...scope, body: { userIds: "1" } }));
+  await assert.rejects(client.items.overrideSubscriptions({ ...scope, body: { userIds: "1", teamIds: [] } }), /body\.userIds must be an array/);
   assert.equal(calls, 0);
   await client.items.list({ ...scope, parentId: largestId, boardViewId: largestId });
   assert.equal(calls, 1);
@@ -415,7 +415,7 @@ test("keyed move and override requests remain single-attempt on retryable status
       return new Response("{}", { status, headers: { "retry-after": "0" } });
     } });
     await assert.rejects(c.items.moveToGroup({ ...scope, body: { itemGroupId: 0 }, idempotencyKey: "move" }));
-    await assert.rejects(c.items.overrideSubscriptions({ ...scope, body: {}, idempotencyKey: "override" }));
+    await assert.rejects(c.items.overrideSubscriptions({ ...scope, body: { userIds: [], teamIds: [] }, idempotencyKey: "override" }));
   }
   assert.deepEqual(attempts, ["PATCH", "PUT", "PATCH", "PUT"]);
 });
@@ -476,7 +476,7 @@ test("field path segments and user filters are validated before dispatch", async
 test("unexpected success statuses preserve the request ID for writes and fail decoding on reads", async () => {
   const c = new PlakyClient({ apiKey: "fixture", fetch: async () =>
     new Response("{}", { status: 202, headers: { "request-id": "request-42" } }) });
-  await assert.rejects(c.items.overrideSubscriptions({ ...scope, body: {} }), error =>
+  await assert.rejects(c.items.overrideSubscriptions({ ...scope, body: { userIds: [], teamIds: [] } }), error =>
     error instanceof PlakyUnexpectedStatusError && error.status === 202 && error.requestId === "request-42");
   await assert.rejects(c.users.me(), error =>
     error instanceof PlakyDecodeError && error.status === 202 && error.requestId === "request-42");
@@ -498,16 +498,76 @@ test("explicitly undefined optional inputs are omitted from the query, body and 
   await c.items.create({ ...scope, idempotencyKey: u, dryRun: u, body: {
     title: "t", groupTitle: u, groupId: u, parentId: u, subscribedUserIds: u, subscribedTeamIds: u, fields: u,
   } });
-  await c.items.overrideSubscriptions({ ...scope, idempotencyKey: u, dryRun: u, body: { userIds: u, teamIds: u } });
+  await c.items.overrideSubscriptions({ ...scope, idempotencyKey: u, dryRun: u, body: { userIds: [], teamIds: [] } });
+  await c.items.updateFields({ ...scope, idempotencyKey: u, dryRun: u, body: { untouched: u, cleared: null } });
   await c.comments.create({ ...scope, idempotencyKey: u, body: { text: "hi", repliesToId: u } });
   await c.itemGroups.create({ ...scope, idempotencyKey: u, body: { title: "g", color: "#abcdef", ranking: u } });
   await c.itemFiles.update({ ...scope, itemFileId: 4, idempotencyKey: u, body: { name: "a.txt", description: u } });
   assert.deepEqual(wire, [
     ["GET", "", null, null], ["GET", "", null, null], ["GET", "", null, null],
     ["POST", "", '{"title":"t"}', null],
-    ["PUT", "", "{}", null],
+    ["PUT", "", '{"userIds":[],"teamIds":[]}', null],
+    ["PATCH", "", '{"cleared":null}', null],
     ["POST", "", '{"text":"hi"}', null],
     ["POST", "", '{"title":"g","color":"#abcdef"}', null],
     ["PUT", "", '{"name":"a.txt"}', null],
   ]);
+});
+
+function countingClient() {
+  const seen = { fetch: [], interceptor: 0, dispatch: 0 };
+  const client = new PlakyClient({
+    apiKey: "fixture",
+    fetch: async (_url, init) => { seen.fetch.push([init.method, init.body ?? null]); return Response.json({ id: 1 }); },
+    interceptors: { request(context) { seen.interceptor++; return context; } },
+  });
+  return { client, seen, options: { onBeforeDispatch() { seen.dispatch++; } } };
+}
+
+test("updateField refuses a body that would reach the API without value", async () => {
+  const { client, seen, options } = countingClient();
+  const field = { ...scope, itemFieldKey: "status-1" };
+  const incomplete = [
+    undefined, null, "text", '{"value":1}', 7, [], [{ value: 1 }], {}, { value: undefined }, { valeu: "typo" },
+    { value() {} }, { value: Symbol("s") }, Object.create({ value: 1 }), { value: { toJSON() { return undefined; } } },
+    { value: 1, toJSON() { return {}; } }, new URLSearchParams("value=1"), new Blob(['{"value":1}']),
+  ];
+  for (const [index, body] of incomplete.entries()) {
+    await assert.rejects(client.items.updateField({ ...field, body }, options), error =>
+      error instanceof TypeError && error.message === "body.value is required; pass { value: null } to clear the field",
+    `incomplete body ${index}`);
+  }
+  assert.deepEqual(seen, { fetch: [], interceptor: 0, dispatch: 0 });
+
+  const sent = [
+    [{ value: null }, '{"value":null}'], [{ value: 0 }, '{"value":0}'], [{ value: false }, '{"value":false}'],
+    [{ value: "" }, '{"value":""}'], [{ value: [] }, '{"value":[]}'], [{ value: {} }, '{"value":{}}'],
+    [{ value: { start: "2026-01-01", end: null } }, '{"value":{"start":"2026-01-01","end":null}}'],
+    [{ value: " Done ", note: 1 }, '{"value":" Done ","note":1}'],
+    [{ toJSON() { return { value: "x" }; } }, '{"value":"x"}'],
+  ];
+  for (const [body] of sent) assert.deepEqual(await client.items.updateField({ ...field, body }, options), { id: 1 });
+  assert.deepEqual(seen.fetch, sent.map(([, wire]) => ["PATCH", wire]));
+  assert.equal(seen.dispatch, sent.length);
+});
+
+test("overrideSubscriptions refuses a body without both arrays, in the plan and in the request", async () => {
+  const { client, seen, options } = countingClient();
+  const incomplete = [
+    [{}, "userIds"], [{ teamIds: [] }, "userIds"], [{ userIds: undefined, teamIds: [4] }, "userIds"],
+    [{ userIds: [] }, "teamIds"], [{ userIds: [7], teamIds: undefined }, "teamIds"],
+  ];
+  for (const [body, missing] of incomplete) {
+    const refused = error => error instanceof TypeError &&
+      error.message === `body.${missing} is required; pass an empty array to remove every subscribed ${missing === "userIds" ? "user" : "team"}`;
+    assert.throws(() => normalizeOverrideSubscriptionsPlan({ ...scope, body }), refused);
+    await assert.rejects(client.items.overrideSubscriptions({ ...scope, body, dryRun: true }, options), refused);
+    await assert.rejects(client.items.overrideSubscriptions({ ...scope, body }, options), refused);
+  }
+  assert.deepEqual(seen, { fetch: [], interceptor: 0, dispatch: 0 });
+
+  const clear = { ...scope, body: { userIds: [], teamIds: [] } };
+  assert.deepEqual((await client.items.overrideSubscriptions({ ...clear, dryRun: true })).payload.body, clear.body);
+  assert.equal(await client.items.overrideSubscriptions(clear, options), undefined);
+  assert.deepEqual(seen, { fetch: [["PUT", '{"userIds":[],"teamIds":[]}']], interceptor: 1, dispatch: 1 });
 });
