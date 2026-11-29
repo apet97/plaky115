@@ -1169,6 +1169,16 @@ actions:
     update: { type: string, minLength: 1 }
   - target: $.components.schemas["CommentResponse"].properties["content"]
     update: { type: string }
+  # Live-observed 2026-11-29: a comment that was never edited returns updatedAt null.
+  - target: $.components.schemas["CommentResponse"].properties["updatedAt"]
+    update:
+      type: [string, "null"]
+  # Live-observed 2026-11-29: item responses report DEPENDENCY fields, which the
+  # board-side ItemAttributeDefinition type already lists. Their values are not
+  # writable through the public API and the value schema is left as documented.
+  - target: $.components.schemas["ItemFieldResponse"].properties["type"]
+    update:
+      enum: [STRING, NUMBER, DATE_TIME, STATUS, TAG, PERSON, RICH_TEXT, TIMELINE, LINK, DEPENDENCY]
 
   - target: $.components.schemas["ItemAttributeDefinition"].properties["type"]
     remove: true

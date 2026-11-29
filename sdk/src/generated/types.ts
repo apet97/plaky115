@@ -425,7 +425,7 @@ export interface components {
             readonly pinned?: boolean;
             readonly reactions?: readonly components["schemas"]["ReactionResponse"][];
             readonly replies?: readonly components["schemas"]["CommentResponse"][];
-            readonly updatedAt?: string;
+            readonly updatedAt?: string | null;
         };
         readonly DateTimeConfiguration: components["schemas"]["ItemAttributeConfiguration"] & {
             readonly alwaysKeepAddTimeOn?: boolean;
@@ -501,7 +501,7 @@ export interface components {
         readonly ItemFieldResponse: {
             readonly key?: string;
             readonly title?: string;
-            readonly type?: "STRING" | "NUMBER" | "DATE_TIME" | "STATUS" | "TAG" | "PERSON" | "RICH_TEXT" | "TIMELINE" | "LINK";
+            readonly type?: "STRING" | "NUMBER" | "DATE_TIME" | "STATUS" | "TAG" | "PERSON" | "RICH_TEXT" | "TIMELINE" | "LINK" | "DEPENDENCY";
             readonly value?: unknown;
         };
         readonly ItemFileDownloadResponse: {

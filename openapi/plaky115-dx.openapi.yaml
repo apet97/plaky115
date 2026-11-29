@@ -160,7 +160,9 @@
         "updatedAt":
           "description": "Represents date and time of the comment update (UTC) in ISO-8601 format."
           "format": "date-time"
-          "type": "string"
+          "type":
+            - "string"
+            - "null"
       "type": "object"
     "DateTimeConfiguration":
       "allOf":
@@ -421,6 +423,7 @@
             - "RICH_TEXT"
             - "TIMELINE"
             - "LINK"
+            - "DEPENDENCY"
           "type": "string"
         "value":
           "description": "Represents the value of an item field. This field is **expandable**.\nBy default, it returns a **Short** version (primitive/simple ID).\nIf expanded, it returns a **Full** version (object with metadata).\n\n### Value Mapping Table\n\n| Field Type | Short Version (Default) | Full Version (Expanded) |\n| :--- | :--- | :--- |\n| **Text** | `string` | `string` |\n| **Number** | `number` | `number` |\n| **Date** | `string` (ISO 8601) | `string` (ISO 8601) |\n| **Status** | `string` (key) | `object` (key, label, color) |\n| **Tag** | `array<string>` (keys) | `array<object>` (key, label, color) |\n| **Link** | `object` (url, displayText) | `object` (url, displayText) |\n| **Timeline** | `object` (start, end) | `object` (start, end) |\n| **Person** | `object` (assigned IDs) | `object` (full User/Team objects) |\n"

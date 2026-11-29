@@ -79,6 +79,16 @@ test("discovery preserves zero IDs and rejects malformed successful responses", 
   }
 });
 
+test("read validation accepts live-observed dependency fields and unedited comments", async () => {
+  const responses = {
+    listItems: { data: [{ id: 1, fields: [{ key: "dependency-1", title: "Blocked by", type: "DEPENDENCY", value: null }] }], hasMore: false },
+    listItemComments: [{ id: 2, content: "Unedited", createdAt: "2026-11-29T00:00:00Z", updatedAt: null }],
+  };
+  const records = await runSurface("api", Object.keys(responses).map(operationId => ({ operationId, path: "/" })),
+    async ({ operationId }) => ({ status: 200, data: responses[operationId] }), () => {});
+  assert.deepEqual(records.map(({ operationId, status }) => [operationId, status]), [["listItems", "PASS"], ["listItemComments", "PASS"]]);
+});
+
 test("all eighteen SDK probes use their public resource methods", async () => {
   const calls = [];
   const client = new Proxy({}, { get: (_, resource) => new Proxy({}, { get: (_, method) => params => {

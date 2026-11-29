@@ -237,6 +237,9 @@ class OverlayApplicationTest < Minitest::Test
       assert_equal known, variants.map { |variant| variant.dig("properties", "type", "const") }.compact.sort
       future = variants.find { |variant| variant.dig("properties", "type", "type") == "string" }
       assert_equal known, future.fetch("properties").fetch("type").fetch("not").fetch("enum").sort
+      assert_equal known, schemas.dig("ItemFieldResponse", "properties", "type", "enum").sort
+      assert_equal({ "type" => ["string", "null"], "format" => "date-time" },
+                   schemas.dig("CommentResponse", "properties", "updatedAt").slice("type", "format"))
 
       assert_equal ["string", "null"], schemas.dig("SpaceResponse", "properties", "iconUrl", "type")
       assert_equal ["boolean", "null"], schemas.dig("ItemResponse", "properties", "deleted", "type")
