@@ -69,7 +69,12 @@ size or its timing.
   restricted.
 - Resource exhaustion: bodies are bounded during receipt (4 MiB default,
   35 MiB maximum) and header, request and keep-alive timeouts are fixed. There
-  is no connection cap.
+  is no connection cap. The operator sets the body limit with
+  `plaky115-mcp --transport http --max-body-bytes <num>`, a plain decimal
+  integer from 1 to 36700160 (default 4194304). Any other value is a usage
+  error, reported before the API key and the token are read and before the
+  port is bound, so a mistyped limit never starts a listener with a different
+  one.
 - Lost receipts: shutdown drains in-flight requests for up to 10 seconds. A
   client disconnect after dispatch, or a write that outlives the grace period,
   leaves an outcome the caller must read back. A connection serves one request
