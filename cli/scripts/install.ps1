@@ -124,12 +124,12 @@ try {
         Copy-BoundedUrl "$releaseBase/checksums.txt" $checksumsPath $MetadataMaxBytes
     } catch { throw "download failed" }
 
-    $matches = @(Get-Content -LiteralPath $checksumsPath | ForEach-Object {
+    $expectedHashes = @(Get-Content -LiteralPath $checksumsPath | ForEach-Object {
         if ($_ -match '^([0-9A-Fa-f]{64})\s+\*?(.+)$' -and $Matches[2] -ceq $archiveName) { $Matches[1] }
     })
-    if ($matches.Count -ne 1) { throw "checksums.txt must contain exactly one entry for $archiveName" }
+    if ($expectedHashes.Count -ne 1) { throw "checksums.txt must contain exactly one entry for $archiveName" }
     $actual = (Get-FileHash -Algorithm SHA256 -LiteralPath $archivePath).Hash
-    if ($actual -ine $matches[0]) { throw "checksum mismatch" }
+    if ($actual -ine $expectedHashes[0]) { throw "checksum mismatch" }
 
     Add-Type -AssemblyName System.IO.Compression.FileSystem
     $zip = [IO.Compression.ZipFile]::OpenRead($archivePath)
@@ -139,7 +139,7 @@ try {
         $names = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
         foreach ($entry in $zip.Entries) {
             if (-not $names.Add($entry.FullName)) { throw "archive contains duplicate entries" }
-            if ([IO.Path]::IsPathRooted($entry.FullName) -or $entry.FullName -match '(^|[\\/])\.\.([\\/]|$)' -or $entry.FullName.Contains('\0')) { throw "archive contains an unsafe path" }
+            if ([IO.Path]::IsPathRooted($entry.FullName) -or $entry.FullName -match '(^|[\\/])\.\.([\\/]|$)' -or $entry.FullName.Contains([char]0)) { throw "archive contains an unsafe path" }
             $destination = [IO.Path]::GetFullPath((Join-Path $tempDir $entry.FullName))
             if (-not $destination.StartsWith($root, [StringComparison]::OrdinalIgnoreCase)) { throw "archive contains an unsafe path" }
             if ($entry.Length -gt $MaxEntryBytes -or $entry.CompressedLength -gt $MaxEntryBytes) { throw "archive entry exceeds the size limit" }

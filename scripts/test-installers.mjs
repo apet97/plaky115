@@ -203,6 +203,20 @@ test("both installers fail closed on checksum, archive path, and test-URL bounda
   assert.match(powershell, /^#Requires -Version 7\.2$/m);
   assert.ok(powershell.includes("$PSVersionTable.PSVersion -lt [version]'7.2'"));
   assert.doesNotMatch(powershell, /::Replace\s*\(/i);
+  // A single-quoted '\0' is a backslash and a zero in PowerShell, not NUL.
+  assert.ok(powershell.includes("$entry.FullName.Contains([char]0)"), "archive entry names must be tested for a NUL character");
+  assert.ok(!powershell.includes("'\\0'"), "'\\0' is not a NUL character in PowerShell");
+  // Variable names are case-insensitive, so $matches is the automatic $Matches
+  // that every -match overwrites. It is only ever read, as a capture group.
+  assert.deepEqual(powershell.match(/\$matches\b(?!\[\d+\])/gi), null, "the automatic $Matches variable must not be assigned or used as a local");
+  assert.equal(powershell.match(/\$Matches\[\d+\]/gi).length, 3);
+  assert.ok(powershell.includes("$expectedHashes = @(Get-Content -LiteralPath $checksumsPath | ForEach-Object {"));
+  assert.ok(powershell.includes('if ($expectedHashes.Count -ne 1) { throw "checksums.txt must contain exactly one entry for $archiveName" }'));
+  assert.ok(powershell.includes('if ($actual -ine $expectedHashes[0]) { throw "checksum mismatch" }'));
+  const gate = powershell.indexOf("$PSVersionTable.PSVersion -lt [version]'7.2'");
+  for (const later of ["New-Item -ItemType Directory", 'Copy-BoundedUrl "$releaseBase/$archiveName"', "$expectedHashes = @(", "$entry.FullName.Contains([char]0)", "[System.IO.File]::Move($staged, $target, $true)"]) {
+    assert.ok(gate !== -1 && powershell.indexOf(later) > gate, `the PowerShell version gate must precede: ${later}`);
+  }
   const replacement = [
     '$originalHash = (Get-FileHash -Algorithm SHA256 -LiteralPath $target).Hash',
     '[System.IO.File]::Copy($target, $backup)',
