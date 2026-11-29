@@ -250,6 +250,12 @@ func (c Client) WithWriteDispatchObserver(observe func()) *Client {
 }
 
 func (c *Client) Do(ctx context.Context, req Request, out any) error {
+	// Before the retry loop, the write-dispatch observer and the masking of a
+	// sensitive operation's errors: nothing was sent, and the text names only
+	// the request part.
+	if err := req.textProblem(); err != nil {
+		return err
+	}
 	err := c.redactor.redactError(c.doWithRetries(ctx, req, out))
 	if !req.SensitiveOutput || err == nil || err == context.Canceled || err == context.DeadlineExceeded {
 		return err
@@ -347,6 +353,16 @@ func (c *Client) doOnce(ctx context.Context, req Request, out any) error {
 		httpReq.Header.Set("Idempotency-Key", req.Idempotency)
 	}
 	httpReq.Header.Set("User-Agent", c.opts.UserAgent)
+	// The transport refuses such a value without sending anything. Refusing it
+	// here keeps that failure from being counted as a dispatched write.
+	for name, values := range httpReq.Header {
+		if slices.ContainsFunc(values, hasHeaderControl) {
+			if body != nil {
+				_ = body.Close()
+			}
+			return fmt.Errorf("request header %s has a control character", name)
+		}
+	}
 
 	upload, streaming := body.(*multipartRequestBody)
 	if streaming {

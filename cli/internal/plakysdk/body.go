@@ -93,6 +93,9 @@ func (s BodySchema) Normalize(body any) (any, error) {
 	if !ok {
 		return nil, fmt.Errorf("JSON body must be a JSON object")
 	}
+	if err := bodyTextProblem(record); err != nil {
+		return nil, err
+	}
 	out, cloned := record, false
 	for _, field := range s.Fields {
 		value, present := record[field.Name]
