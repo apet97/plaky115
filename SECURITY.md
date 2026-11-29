@@ -116,11 +116,12 @@ The server does not prompt. A host that confirms calls should use
 replacement to be impossible should withhold the destructive scope.
 Annotations are hints and are not an access control.
 
-An MCP write tool sends the request body it was given or refuses the call. It
-refuses, before any request, a body with an own `__proto__` property, which a
-copy of the parsed object would drop, and a body number that is an integer
-outside the safe range, which the JSON parser has already rounded. Both give a
-failed receipt with `attempted: false` and no plan. See the
+An MCP tool never drops a `__proto__` property from a request body in silence
+and never sends an integer the JSON parser has already rounded. It refuses,
+before any request, a body with an own `__proto__` property, which a copy of
+the parsed object would drop, and a body number that is an integer outside the
+safe range. A write tool returns a failed receipt with `attempted: false`, and
+`plaky_plan_mutation` returns a validation error and no plan. See the
 [field value rules](docs/api-behavior.md#field-values).
 
 Plaky enforces field permissions for the credential used on every surface.
