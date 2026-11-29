@@ -61,6 +61,46 @@ func requiredInt64IDFlag(cmd *cobra.Command, name string) (string, error) {
 	return value, nil
 }
 
+// maxSafeInteger is the largest integer a JSON client can state exactly. The
+// raw MCP schema bounds a plain integer by it.
+const maxSafeInteger = 1<<53 - 1
+
+// decimalValue is a flag value that accepts only a canonical decimal integer:
+// "0", or an optional minus sign and digits with no leading zero. pflag's own
+// integer flags also accept base prefixes, underscores and a plus sign. The
+// type name is "int" or "int64", so GetInt, GetInt64 and the help text behave
+// as they do for pflag's integer flags.
+type decimalValue struct {
+	text     string
+	typeName string
+}
+
+func (v *decimalValue) String() string { return v.text }
+func (v *decimalValue) Type() string   { return v.typeName }
+
+func (v *decimalValue) Set(text string) error {
+	parsed, err := strconv.ParseInt(text, 10, 64)
+	canonical := err == nil && strconv.FormatInt(parsed, 10) == text
+	if v.typeName == "int64" {
+		canonical = canonical && parsed >= 0
+	} else {
+		canonical = canonical && parsed >= -maxSafeInteger && parsed <= maxSafeInteger
+	}
+	if !canonical {
+		return fmt.Errorf("must be a canonical decimal integer")
+	}
+	v.text = text
+	return nil
+}
+
+// DecimalInt returns the value of an integer flag that accepts only a canonical
+// decimal integer within the range a JSON number states exactly.
+func DecimalInt() *decimalValue { return &decimalValue{text: "0", typeName: "int"} }
+
+// DecimalInt64 returns the value of an integer flag that accepts only a
+// canonical non-negative decimal int64.
+func DecimalInt64() *decimalValue { return &decimalValue{text: "0", typeName: "int64"} }
+
 func optionalStringFlag(cmd *cobra.Command, name string) (string, error) {
 	return cmd.Flags().GetString(name)
 }

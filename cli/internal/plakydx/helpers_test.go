@@ -201,6 +201,44 @@ func (reader *trackingReader) Close() error {
 	return nil
 }
 
+func TestDecimalFlagValuesKeepPflagAccessorsAndRejectOtherSpellings(t *testing.T) {
+	cmd := &cobra.Command{Use: "fixture"}
+	cmd.Flags().Var(DecimalInt(), "page", "")
+	cmd.Flags().Var(DecimalInt64(), "cursor", "")
+	if page, err := optionalIntFlag(cmd, "page", 1, 10); err != nil || page != 0 {
+		t.Fatalf("unset page = %d, %v", page, err)
+	}
+	if cursor, err := optionalInt64Flag(cmd, "cursor"); err != nil || cursor != nil {
+		t.Fatalf("unset cursor = %v, %v", cursor, err)
+	}
+	for flag, accepted := range map[string][]string{
+		"page":   {"0", "7", "-7", "9007199254740991", "-9007199254740991"},
+		"cursor": {"0", "7", "9223372036854775807"},
+	} {
+		for _, text := range accepted {
+			if err := cmd.Flags().Set(flag, text); err != nil {
+				t.Fatalf("--%s %s: %v", flag, text, err)
+			}
+		}
+	}
+	if page, err := cmd.Flags().GetInt("page"); err != nil || page != -9007199254740991 {
+		t.Fatalf("page = %d, %v", page, err)
+	}
+	if cursor, err := optionalInt64Flag(cmd, "cursor"); err != nil || cursor == nil || *cursor != 9223372036854775807 {
+		t.Fatalf("cursor = %v, %v", cursor, err)
+	}
+	for flag, rejected := range map[string][]string{
+		"page":   {"9007199254740992", "-9007199254740992", "0x10", "0b1", "1_0", "010", "+1", "-0", "1.0", "1e1", " 1", ""},
+		"cursor": {"-1", "9223372036854775808", "0x10", "0b1", "1_0", "010", "+1", "-0", "1.0", "1e1", " 1", ""},
+	} {
+		for _, text := range rejected {
+			if err := cmd.Flags().Set(flag, text); err == nil || !strings.Contains(err.Error(), "canonical decimal integer") {
+				t.Fatalf("--%s %q: %v", flag, text, err)
+			}
+		}
+	}
+}
+
 func helperCommand() *cobra.Command {
 	cmd := &cobra.Command{Use: "fixture"}
 	cmd.Flags().String("body", "", "")

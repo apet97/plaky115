@@ -541,7 +541,34 @@ function jsonBody(operationId, name, json, expect) {
   return { name: `${operationId} ${name}`, operationId, expect, mcp: { body: JSON.parse(json) }, cli: ["--body", json] };
 }
 
+// A flag is text and a JSON argument is typed. A canonical value reaches MCP as
+// the number or digit string a client would send; any other spelling reaches it
+// as the same text, which no integer schema accepts.
+function queryFlag(operationId, name, text, mcpValue, expect) {
+  return {
+    name: `${operationId} ${name}=${JSON.stringify(text)}`, operationId, expect,
+    mcp: { [name]: mcpValue }, cli: [`--${camelToKebab(name)}`, text],
+  };
+}
+
+const NON_CANONICAL_INTEGERS = ["0x10", "0b1", "0o7", "1_0", "010", "+1", "-0", "1.0", "1e1", " 1", ""];
+
 const DECISION_PROBES = [
+  ...["parentId", "boardViewId", "page", "pageSize"].flatMap((name) =>
+    NON_CANONICAL_INTEGERS.map((text) => queryFlag("listItems", name, text, text, "reject"))),
+  queryFlag("listUsers", "page", "0x10", "0x10", "reject"),
+  queryFlag("listItems", "parentId", "16", 16, "accept"),
+  queryFlag("listItems", "parentId", "16", "16", "accept"),
+  queryFlag("listItems", "parentId", "0", 0, "accept"),
+  queryFlag("listItems", "parentId", "9007199254740993", "9007199254740993", "accept"),
+  queryFlag("listItems", "parentId", "9223372036854775807", "9223372036854775807", "accept"),
+  queryFlag("listItems", "parentId", "9223372036854775808", "9223372036854775808", "reject"),
+  queryFlag("listItems", "parentId", "-1", -1, "reject"),
+  queryFlag("listItems", "page", "7", 7, "accept"),
+  queryFlag("listItems", "page", "0", 0, "reject"),
+  queryFlag("listItems", "page", "-1", -1, "reject"),
+  queryFlag("listItems", "pageSize", "2147483647", 2147483647, "accept"),
+  queryFlag("listItems", "pageSize", "2147483648", 2147483648, "reject"),
   uploadName(".", "reject"),
   uploadName("..", "reject"),
   uploadName("...", "accept"),

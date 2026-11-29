@@ -644,6 +644,70 @@ func TestRawCommandsTableDriven(t *testing.T) {
 	}
 }
 
+// Go's base-prefix and underscore integer spellings are not decimal integers,
+// and the raw MCP schema accepts none of them.
+func TestRawIntegerFlagsAcceptOnlyCanonicalDecimals(t *testing.T) {
+	base := []string{"raw", "list-items", "--space-id", "1", "--board-id", "2"}
+	for _, flag := range []string{"--parent-id", "--board-view-id", "--page", "--page-size"} {
+		for _, value := range []string{"0x10", "0X10", "0b1", "0o7", "1_0", "010", "+1", " 1", "1 ", "1.0", "1e1", "-0", ""} {
+			t.Run(flag+"="+value, func(t *testing.T) {
+				server, rec := rawRecorder(t)
+				defer server.Close()
+				args := append([]string{"--api-key", "from-flag", "--server-url", server.URL}, base...)
+				out, err := executeRoot(t, append(args, flag, value)...)
+				if err == nil || !strings.Contains(err.Error(), "canonical decimal integer") {
+					t.Fatalf("error = %v, output %s", err, out)
+				}
+				if rec.calls.Load() != 0 {
+					t.Fatalf("%s %q reached the API with query %v", flag, value, rec.query)
+				}
+			})
+		}
+	}
+
+	for _, test := range []struct {
+		flag, value, wantErr string
+	}{
+		{"--parent-id", "0", ""},
+		{"--parent-id", "9223372036854775807", ""},
+		{"--parent-id", "9223372036854775808", "canonical decimal integer"},
+		{"--parent-id", "-1", "canonical decimal integer"},
+		{"--page", "7", ""},
+		{"--page", "0", "--page must be at least 1"},
+		{"--page", "-1", "--page must be at least 1"},
+		{"--page-size", "2147483647", ""},
+		{"--page-size", "2147483648", "--page-size must be at most 2147483647"},
+	} {
+		t.Run(test.flag+"="+test.value, func(t *testing.T) {
+			server, rec := rawRecorder(t)
+			defer server.Close()
+			args := append([]string{"--api-key", "from-flag", "--server-url", server.URL}, base...)
+			out, err := executeRoot(t, append(args, test.flag, test.value)...)
+			if test.wantErr != "" {
+				if err == nil || !strings.Contains(err.Error(), test.wantErr) || rec.calls.Load() != 0 {
+					t.Fatalf("error = %v, calls %d, output %s", err, rec.calls.Load(), out)
+				}
+				return
+			}
+			name := map[string]string{"--parent-id": "parentId", "--page": "page", "--page-size": "pageSize"}[test.flag]
+			if err != nil || rec.calls.Load() != 1 || !stringSlicesEqual(rec.query[name], []string{test.value}) {
+				t.Fatalf("error = %v, calls %d, query %v", err, rec.calls.Load(), rec.query)
+			}
+		})
+	}
+
+	help, err := executeRoot(t, "raw", "list-items", "--help")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// pflag prints both int and int64 flags as "int".
+	for _, line := range []string{"--parent-id int ", "--board-view-id int ", "--page int ", "--page-size int "} {
+		if !strings.Contains(help, line) || strings.Contains(help, "(default 0)") {
+			t.Fatalf("help changed for %q:\n%s", line, help)
+		}
+	}
+}
+
 func rawQuery(values ...string) map[string][]string {
 	if len(values)%2 != 0 {
 		panic("rawQuery requires key/value pairs")

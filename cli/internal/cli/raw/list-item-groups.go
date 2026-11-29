@@ -18,7 +18,7 @@ func newListItemGroupsCmd(getClient ClientFactory) *cobra.Command {
 	}
 	cmd.Flags().String("space-id", "", "Represents unique space identifier across the system. (required)")
 	cmd.Flags().String("board-id", "", "Represents unique board identifier across the system. (required)")
-	cmd.Flags().Int("page", 0, "Page number.")
-	cmd.Flags().Int("page-size", 0, "Page size.")
+	cmd.Flags().Var(plakydx.DecimalInt(), "page", "Page number.")
+	cmd.Flags().Var(plakydx.DecimalInt(), "page-size", "Page size.")
 	return cmd
 }

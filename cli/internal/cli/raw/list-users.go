@@ -19,7 +19,7 @@ func newListUsersCmd(getClient ClientFactory) *cobra.Command {
 	cmd.Flags().StringArray("emails", nil, "If provided, you will get list of users filtered for the provided emails")
 	cmd.Flags().String("status", "", "If provided, you will get list of users filtered for the provided status Allowed values: ACTIVE, PENDING, INACTIVE.")
 	cmd.Flags().String("type", "", "If provided, you will get list of users filtered for the provided type Allowed values: OWNER, ADMIN, MEMBER, VIEWER.")
-	cmd.Flags().Int("page", 0, "Page number.")
-	cmd.Flags().Int("page-size", 0, "Page size.")
+	cmd.Flags().Var(plakydx.DecimalInt(), "page", "Page number.")
+	cmd.Flags().Var(plakydx.DecimalInt(), "page-size", "Page size.")
 	return cmd
 }

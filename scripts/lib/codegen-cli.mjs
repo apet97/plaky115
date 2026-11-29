@@ -469,9 +469,11 @@ function cobraFlagLine(parameter) {
   const schema = parameter.schema;
   switch (schema.type) {
     case "string": return `\tcmd.Flags().String(${name}, "", ${description})`;
+    // pflag's Int and Int64 parse with base detection, so "0x10", "0b1" and
+    // "1_0" would be sent as 16, 1 and 10.
     case "integer": return schema.format === "int64"
-      ? `\tcmd.Flags().Int64(${name}, 0, ${description})`
-      : `\tcmd.Flags().Int(${name}, 0, ${description})`;
+      ? `\tcmd.Flags().Var(plakydx.DecimalInt64(), ${name}, ${description})`
+      : `\tcmd.Flags().Var(plakydx.DecimalInt(), ${name}, ${description})`;
     case "number": return `\tcmd.Flags().Float64(${name}, 0, ${description})`;
     case "boolean": return `\tcmd.Flags().Bool(${name}, false, ${description})`;
     case "array":

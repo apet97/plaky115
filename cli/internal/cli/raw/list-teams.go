@@ -16,7 +16,7 @@ func newListTeamsCmd(getClient ClientFactory) *cobra.Command {
 			return plakydx.RunListTeams(ctx, cmd, getClient)
 		},
 	}
-	cmd.Flags().Int("page", 0, "Page number.")
-	cmd.Flags().Int("page-size", 0, "Page size.")
+	cmd.Flags().Var(plakydx.DecimalInt(), "page", "Page number.")
+	cmd.Flags().Var(plakydx.DecimalInt(), "page-size", "Page size.")
 	return cmd
 }

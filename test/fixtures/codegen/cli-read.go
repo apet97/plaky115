@@ -18,8 +18,8 @@ func newGetWidgetCmd(getClient ClientFactory) *cobra.Command {
 	}
 	cmd.Flags().String("widget-id", "", "Widget identifier. Required by the API. (required)")
 	cmd.Flags().String("status", "", "Status filter. Allowed values: OPEN, DONE.")
-	cmd.Flags().Int("limit", 0, "Result limit.")
-	cmd.Flags().Int64("cursor", 0, "Numeric cursor.")
+	cmd.Flags().Var(plakydx.DecimalInt(), "limit", "Result limit.")
+	cmd.Flags().Var(plakydx.DecimalInt64(), "cursor", "Numeric cursor.")
 	cmd.Flags().StringArray("labels", nil, "Labels to match.")
 	return cmd
 }
