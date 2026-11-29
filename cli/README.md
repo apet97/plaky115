@@ -137,8 +137,18 @@ are checked before any request against the constraints the raw MCP tools
 enforce: required properties, string types, and string lengths counted in
 Unicode code points. A body ID such as `itemGroupId`, `groupId`, `parentId`, or
 `repliesToId` may be a JSON integer or a canonical digit string and is sent as
-a JSON number with every digit intact, including values above 2^53. A curated
-write command applies the same check to the body it builds before it prints a
+a JSON number with every digit intact, including values above 2^53. An array of
+IDs (`subscribedUserIds` and `subscribedTeamIds` on `create-item`, `userIds` and
+`teamIds` on `override-subscriptions`) follows the same rule for every element:
+one element that is not an ID refuses the whole body, `null` in place of the
+array is refused, `[]` is sent as `[]`, and duplicates and order are sent as
+written. The `name` in an `update-item-file` body follows the upload file-name
+rule: not empty, not `.` or `..`, no `/`, `\`, or control character, and at most
+255 UTF-8 bytes. The one difference from raw MCP is a JSON number above
+2^53 - 1 given as an ID: the CLI reads the literal and sends it exactly, while
+raw MCP receives it already rounded and refuses it, so pass such an ID to MCP
+as a digit string. A curated write command applies the same check to the body
+it builds before it prints a
 `--dry-run` plan, so a preview fails with the same message and exit status as
 execution would, and a printed plan shows the body that is sent. Every
 integer flag, on raw commands and on curated ones (`--page`, `--page-index`,
