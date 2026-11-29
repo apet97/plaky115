@@ -160,9 +160,10 @@ Controls:
   (DNS-rebinding defense). `Origin`, when present, must be an allowed `http` or
   `https` origin; `null` and extension origins are refused. No CORS headers are
   emitted. Both checks run before authentication.
-- Request bodies are limited to 4 MiB by default (35 MiB maximum,
-  programmatic) while they are received and before any tool runs. Header,
-  request and keep-alive timeouts are 15, 120 and 5 seconds.
+- Request bodies are limited to 4 MiB by default while they are received and
+  before any tool runs. `--max-body-bytes` or the programmatic
+  `maxRequestBodySize` sets the limit, up to 35 MiB. Header, request and
+  keep-alive timeouts are 15, 120 and 5 seconds.
 - Rejections are fixed strings. Responses, the startup line and errors never
   contain the token or the API key, and every response is `no-store`.
 - Shutdown waits up to 10 seconds for in-flight requests so a dispatched write

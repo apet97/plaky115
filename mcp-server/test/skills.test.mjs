@@ -15,7 +15,7 @@ const manifests = {
   "plaky-safe-mutations": {
     description: "Plan Plaky writes against exact targets and reconcile mutation receipts.",
     reference: "references/receipts.md",
-    digests: ["99b1598bae010df274faede42b98d88316124978443a07e5c9721dfa794f26f3","d70d0f45226c0b3e9e4d21427f5f1ec41f42baa81154854589f8c86c51f6ed29"],
+    digests: ["7b15d18cf6587787c7e344052692f19afc5f65be04d5ab107b265d655f1bed3a","d70d0f45226c0b3e9e4d21427f5f1ec41f42baa81154854589f8c86c51f6ed29"],
   },
   "plaky-workspace-discovery": {
     description: "Locate Plaky records and resume bounded read-only searches and exports.",

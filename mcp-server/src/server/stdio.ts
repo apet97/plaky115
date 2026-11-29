@@ -1,6 +1,6 @@
 import { serveStdio, StdioServerTransport } from "@modelcontextprotocol/server/stdio";
 import { parseArgs } from "node:util";
-import { buildServer, startPlakyHttpServer } from "./index.js";
+import { buildServer, startPlakyHttpServer, DEFAULT_MCP_HTTP_MAX_BODY_BYTES, MAX_MCP_HTTP_BODY_BYTES } from "./index.js";
 import { parseMode, UsageError } from "./modes.js";
 import { formatStartupError } from "./presentation.js";
 import { parseScopes } from "./scopes.js";
@@ -17,6 +17,7 @@ function cliOptions() {
         "allowed-host": { type: "string", multiple: true },
         "allowed-origin": { type: "string", multiple: true },
         "allow-remote-bind": { type: "boolean" },
+        "max-body-bytes": { type: "string" },
         mode: { type: "string", default: "curated" },
         scope: { type: "string", multiple: true, default: [] as string[] },
         "server-url": { type: "string" },
@@ -38,13 +39,18 @@ async function main(): Promise<void> {
   const values = cliOptions();
   const transport = values.transport;
   if (transport !== "stdio" && transport !== "http") throw new UsageError("--transport must be stdio or http.");
-  const httpFlags = ["host", "port", "path", "allowed-host", "allowed-origin", "allow-remote-bind"] as const;
+  const httpFlags = ["host", "port", "path", "allowed-host", "allowed-origin", "allow-remote-bind", "max-body-bytes"] as const;
   if (transport === "stdio" && httpFlags.some(flag => values[flag] !== undefined)) {
     throw new UsageError("HTTP options require --transport http.");
   }
   const port = values.port === undefined ? 3115 : Number(values.port);
   if (values.port !== undefined && (!/^\d+$/.test(values.port) || port > 65535)) {
     throw new UsageError("--port must be an integer between 0 and 65535.");
+  }
+  const maxBodyBytes = values["max-body-bytes"];
+  // Canonical decimal only, and short enough that Number() is exact before the range check.
+  if (maxBodyBytes !== undefined && (!/^[1-9]\d{0,7}$/.test(maxBodyBytes) || Number(maxBodyBytes) > MAX_MCP_HTTP_BODY_BYTES)) {
+    throw new UsageError(`--max-body-bytes must be an integer between 1 and ${MAX_MCP_HTTP_BODY_BYTES}.`);
   }
   const mode = parseMode(values.mode);
   const scopes = parseScopes(values.scope);
@@ -75,6 +81,7 @@ async function main(): Promise<void> {
       ...(values["allowed-host"] === undefined ? {} : { allowedHostnames: values["allowed-host"] }),
       ...(values["allowed-origin"] === undefined ? {} : { allowedOrigins: values["allowed-origin"] }),
       allowRemoteBind: values["allow-remote-bind"] === true,
+      ...(maxBodyBytes === undefined ? {} : { maxRequestBodySize: Number(maxBodyBytes) }),
     });
     const shutdown = () => {
       void listener.close().catch(() => { process.exitCode = 1; });
@@ -103,6 +110,7 @@ function helpText(): string {
     "  --allowed-host <hostname>                 Repeat for each permitted Host hostname",
     "  --allowed-origin <origin>                 Repeat for each permitted browser origin",
     "  --allow-remote-bind                       Requires --allowed-host and a 32-character or longer token",
+    `  --max-body-bytes <num>                    Request body limit in bytes, 1 to ${MAX_MCP_HTTP_BODY_BYTES} (default ${DEFAULT_MCP_HTTP_MAX_BODY_BYTES})`,
     "",
     "Environment:",
     "  PLAKY115_API_KEY        Plaky API key (preferred)",

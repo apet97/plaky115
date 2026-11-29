@@ -32,7 +32,7 @@ Call plaky_plan_mutation with workflowId and input. Review the resolved targets,
 
 plaky_execute_mutation_workflow defaults to dryRun: true. For an authorized write, pass the same workflowId and canonical input with explicit dryRun: false. Ordinary curated mutations require read and write. Replacing subscribers with items.overrideSubscriptions also requires destructive. Archive and delete exist only as raw tools in generated or all mode and require write and destructive scopes.
 
-For itemFiles.upload, supply canonical fileBase64 and a filename, never a local filesystem path. The plan binds the decoded bytes by SHA-256. Restore the same fileBase64 to the executable input and retain its sha256. The decoded upload ceiling is 25 MiB and the configured limit may be lower. Over HTTP the whole request, including fileBase64, must also fit the server's request body limit, 4 MiB by default.
+For itemFiles.upload, supply canonical fileBase64 and a filename, never a local filesystem path. The plan binds the decoded bytes by SHA-256. Restore the same fileBase64 to the executable input and retain its sha256. The decoded upload ceiling is 25 MiB and the configured limit may be lower. Over HTTP the whole request, including fileBase64, must also fit the server's request body limit, 4 MiB by default; the operator can change it with --max-body-bytes when starting the HTTP transport.
 
 Write results are compact by default and do not show stored field values. To confirm one, read the item back with plaky_find and includeRaw: true, or pass includeRaw: true to a raw write tool in generated or all mode. Receipts are the same either way, and an error never carries the payload.
 

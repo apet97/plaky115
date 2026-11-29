@@ -185,11 +185,12 @@ key, stops startup with exit 1 before the port is bound.
 | `--allowed-host <hostname>` | `localhost`, `127.0.0.1`, `[::1]` | Repeatable. Hostnames accepted in the `Host` header; the port is ignored. Passing the flag replaces the defaults. |
 | `--allowed-origin <origin>` | `localhost`, `127.0.0.1`, `[::1]` | Repeatable. Accepted `Origin` values. Passing the flag replaces the defaults. |
 | `--allow-remote-bind` | off | Required, with `--allowed-host` and a 32-character token, for a remote bind. |
+| `--max-body-bytes <num>` | `4194304` | Request body limit in bytes. A plain decimal integer from 1 to `36700160`; anything else is a usage error before the port is bound. |
 | `PLAKY115_MCP_HTTP_TOKEN` | none (required) | Shared bearer secret. At least 16 printable ASCII characters with no space or comma, and different from the API key. |
 
-The command line always uses the static bearer token, the `auto` response mode
-and the 4 MiB request body limit. The token verifier, unauthenticated loopback
-mode, response mode and body limit are options of the programmatic API only.
+The command line always uses the static bearer token and the `auto` response
+mode. The token verifier, unauthenticated loopback mode and response mode are
+options of the programmatic API only.
 
 ### Request checks
 
@@ -252,14 +253,15 @@ npx --yes plaky115-mcp --transport http --host 0.0.0.0 \
   unless the tool emits a notification first (for example progress), in which
   case the response is an SSE stream that ends with the result. `sse` always
   streams. `json` never streams and drops progress notifications.
-- **Body limit.** A request body may not exceed 4 MiB (`4194304` bytes). The
-  programmatic `maxRequestBodySize` accepts 1 byte to 35 MiB (`36700160`).
-  The limit is enforced while the body arrives, before anything is parsed or
-  dispatched; an oversized chunked body returns `413` and no Plaky request.
+- **Body limit.** A request body may not exceed 4 MiB (`4194304` bytes) by
+  default. `--max-body-bytes` and the programmatic `maxRequestBodySize` accept
+  1 byte to 35 MiB (`36700160`). The limit is enforced while the body arrives,
+  before anything is parsed or dispatched; an oversized chunked body returns
+  `413` and no Plaky request.
 - **Uploads.** Base64 grows content by one third, so the 4 MiB default admits
-  a decoded upload of about 3 MiB. The 25 MiB upload ceiling is reachable over
-  HTTP only by raising `maxRequestBodySize` programmatically; the command line
-  has no flag for it.
+  a decoded upload of about 3 MiB. Raise the limit for larger files: a 25 MiB
+  upload is `34952536` base64 characters plus the JSON-RPC envelope, which
+  fits `--max-body-bytes 36700160`.
 - **Timeouts.** Request headers must arrive within 15 seconds and the whole
   request within 120 seconds. Idle keep-alive connections close after 5
   seconds.
