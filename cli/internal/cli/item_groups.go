@@ -91,9 +91,15 @@ func newItemGroupsCreateCommand(getClient clientFactory) *cobra.Command {
 			ranking, _ := cmd.Flags().GetString("ranking")
 			idempotencyKey, _ := cmd.Flags().GetString("idempotency-key")
 			dryRun, _ := cmd.Flags().GetBool("dry-run")
-			body := map[string]any{"title": title, "color": color}
+			fields := map[string]any{"title": title, "color": color}
 			if ranking != "" {
-				body["ranking"] = ranking
+				fields["ranking"] = ranking
+			}
+			// The schema the client applies before it sends also decides
+			// whether a plan is printed.
+			body, err := plakysdk.CreateItemGroupBody.Normalize(fields)
+			if err != nil {
+				return err
 			}
 			payload := map[string]any{"spaceId": spaceID, "boardId": boardID, "body": body}
 			if dryRun {

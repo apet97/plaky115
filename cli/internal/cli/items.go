@@ -35,15 +35,19 @@ func newItemsCreateSimpleCommand(getClient clientFactory) *cobra.Command {
 				return err
 			}
 			dry, _ := cmd.Flags().GetBool("dry-run")
-			body := map[string]any{"title": title}
+			fields := map[string]any{"title": title}
 			for _, subscriber := range []struct{ flag, field string }{{"subscribed-user-id", "subscribedUserIds"}, {"subscribed-team-id", "subscribedTeamIds"}} {
 				if cmd.Flags().Changed(subscriber.flag) {
 					ids, err := idArrayFlag(cmd, subscriber.flag)
 					if err != nil {
 						return err
 					}
-					body[subscriber.field] = ids
+					fields[subscriber.field] = ids
 				}
+			}
+			body, err := plakysdk.CreateItemBody.Normalize(fields)
+			if err != nil {
+				return err
 			}
 			if dry {
 				return plakydx.EmitJSON(cmd, map[string]any{
@@ -475,7 +479,10 @@ func itemLocation(cmd *cobra.Command) (plakysdk.GetSubscriptionsOptions, error) 
 	return ids, nil
 }
 
-func itemMutationPlan(cmd *cobra.Command, operation string, ids plakysdk.GetSubscriptionsOptions, body map[string]any) error {
+// itemMutationPlan prints a --dry-run plan. The body is one the operation's
+// schema has accepted: the client applies that schema before it sends, so a
+// plan is never printed for a request execution would refuse.
+func itemMutationPlan(cmd *cobra.Command, operation string, ids plakysdk.GetSubscriptionsOptions, body any) error {
 	return plakydx.EmitJSON(cmd, map[string]any{"dryRun": true, "operation": operation, "payload": map[string]any{"spaceId": ids.SpaceId, "boardId": ids.BoardId, "itemId": ids.ItemId, "body": body}})
 }
 
@@ -494,7 +501,10 @@ func newItemsMoveToGroupCommand(getClient clientFactory) *cobra.Command {
 		if _, err := canonicalInt64(*group); err != nil {
 			return fmt.Errorf("--item-group-id: %w", err)
 		}
-		body := map[string]any{"itemGroupId": json.Number(*group)}
+		body, err := plakysdk.MoveItemToGroupBody.Normalize(map[string]any{"itemGroupId": json.Number(*group)})
+		if err != nil {
+			return err
+		}
 		if *dry {
 			return itemMutationPlan(cmd, "moveItemToGroup", ids, body)
 		}
@@ -560,7 +570,10 @@ func newItemsOverrideSubscriptionsCommand(getClient clientFactory) *cobra.Comman
 		if *clear && len(users)+len(teams) != 0 {
 			return fmt.Errorf("--clear cannot be combined with subscriber IDs")
 		}
-		body := map[string]any{"userIds": users, "teamIds": teams}
+		body, err := plakysdk.OverrideSubscriptionsBody.Normalize(map[string]any{"userIds": users, "teamIds": teams})
+		if err != nil {
+			return err
+		}
 		if *dry {
 			return itemMutationPlan(cmd, "overrideSubscriptions", ids, body)
 		}

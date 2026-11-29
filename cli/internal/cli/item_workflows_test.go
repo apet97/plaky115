@@ -13,6 +13,8 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/apet97/plaky115-cli/internal/plakysdk"
 )
 
 type workflowTransport func(*http.Request) (*http.Response, error)
@@ -336,6 +338,77 @@ func TestBulkSetupFailurePrecedesDispatch(t *testing.T) {
 	}
 	if len(rows) != 1 || rows[0]["status"] != "failed" || rows[0]["attempted"] != false || rows[0]["mayHaveCommitted"] != false {
 		t.Fatalf("pre-dispatch receipt %v", rows)
+	}
+}
+
+// A --dry-run plan describes the request execution would send, so a body the
+// operation's schema refuses fails the preview exactly as it fails execution:
+// same text, same exit status, no request. The curated flags let through
+// nothing the generated schemas refuse today, so each case installs a schema
+// that refuses the command's body.
+func TestCuratedDryRunFailsWhereExecutionFails(t *testing.T) {
+	batch := filepath.Join(t.TempDir(), "batch.json")
+	if err := os.WriteFile(batch, []byte(`[{"spaceId":1,"boardId":2,"itemId":3,"body":{"name":"n"}}]`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	item := []string{"--space-id", "1", "--board-id", "2", "--item-id", "3"}
+	for _, test := range []struct {
+		schema *plakysdk.BodySchema
+		args   []string
+		// wantBody is the body the generated schema lets through, as both
+		// the plan and the request state it.
+		wantBody string
+	}{
+		{&plakysdk.CreateItemBody, []string{"items-create-simple", "--space-id", "1", "--board-id", "2", "--title", "t", "--subscribed-user-id", "5"}, `{"subscribedUserIds":[5],"title":"t"}`},
+		{&plakysdk.MoveItemToGroupBody, append([]string{"items-move-to-group", "--item-group-id", "9223372036854775807"}, item...), `{"itemGroupId":9223372036854775807}`},
+		{&plakysdk.OverrideSubscriptionsBody, append([]string{"items-override-subscriptions", "--user-id", "5", "--confirm"}, item...), `{"teamIds":[],"userIds":[5]}`},
+		{&plakysdk.CreateItemCommentBody, append([]string{"comments-add", "--text", "hi"}, item...), `{"text":"hi"}`},
+		{&plakysdk.CreateItemGroupBody, []string{"item-groups-create", "--space-id", "1", "--board-id", "2", "--title", "t", "--color", "#112233", "--ranking", "r"}, `{"color":"#112233","ranking":"r","title":"t"}`},
+		{&plakysdk.ReplaceCommentReactionsBody, append([]string{"reactions-replace", "--comment-id", "4", "--body", `{"reactions":[{"value":"x"}]}`}, item...), `{"reactions":[{"value":"x"}]}`},
+		{&plakysdk.UpdateItemFieldsBody, []string{"items-bulk-update", "--file", batch}, ""},
+	} {
+		t.Run(test.args[0], func(t *testing.T) {
+			server, rec := rawRecorder(t)
+			defer server.Close()
+			t.Setenv("PLAKY115_API_KEY", "ci-stub-key")
+			run := func(extra ...string) (int, string, string) {
+				var stdout, stderr bytes.Buffer
+				code := Run(append(append([]string{"--server-url", server.URL}, test.args...), extra...), &stdout, &stderr)
+				return code, stdout.String(), stderr.String()
+			}
+
+			if test.wantBody != "" {
+				code, plan, stderr := run("--dry-run")
+				var planned struct {
+					Payload struct{ Body json.RawMessage }
+				}
+				if err := json.Unmarshal([]byte(plan), &planned); err != nil || code != 0 || rec.calls.Load() != 0 {
+					t.Fatalf("plan: exit %d, %v, stdout %s, stderr %s", code, err, plan, stderr)
+				}
+				var compact bytes.Buffer
+				if err := json.Compact(&compact, planned.Payload.Body); err != nil || compact.String() != test.wantBody {
+					t.Fatalf("planned body %s (%v), want %s", &compact, err, test.wantBody)
+				}
+				run()
+				if rec.calls.Load() != 1 || string(rec.rawBody) != test.wantBody {
+					t.Fatalf("%d request(s) with body %s, want the planned %s", rec.calls.Load(), rec.rawBody, test.wantBody)
+				}
+				rec.calls.Store(0)
+			}
+
+			generated := *test.schema
+			*test.schema = plakysdk.BodySchema{Required: true, Fields: []plakysdk.BodyField{{Name: "probe", Required: true}}}
+			t.Cleanup(func() { *test.schema = generated })
+			code, stdout, stderr := run()
+			dryCode, dryStdout, dryStderr := run("--dry-run")
+			// The bulk report quotes the refusal inside a JSON string.
+			if code != ExitError || !strings.Contains(strings.ReplaceAll(stdout+stderr, `\"`, `"`), `JSON body property "probe" is required`) || rec.calls.Load() != 0 {
+				t.Fatalf("execution: exit %d, %d request(s), stdout %s, stderr %s", code, rec.calls.Load(), stdout, stderr)
+			}
+			if dryCode != code || dryStdout != stdout || dryStderr != stderr {
+				t.Fatalf("the preview differs from execution:\npreview   exit %d, stdout %s, stderr %s\nexecution exit %d, stdout %s, stderr %s", dryCode, dryStdout, dryStderr, code, stdout, stderr)
+			}
+		})
 	}
 }
 
