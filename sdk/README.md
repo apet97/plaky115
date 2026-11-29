@@ -374,6 +374,12 @@ ask: they know the 64 most recently used keys of other formats. A key shorter
 than 8 characters is not tracked. `body` and `headers` hold the raw response
 and are not redacted, so do not log them.
 
+`redactRecord(value, { keepNames, keepValues })` leaves a property name that is
+exactly in `keepNames`, and a string value that is exactly in `keepValues`, as
+it is. List only constants your own code writes, such as the field names of a
+result envelope, so that a key equal to one of those words cannot rename a
+field every result has. Text that merely contains a listed word is redacted.
+
 `error.problem` is the normalized body. `problem.family` is `domain` for
 `{ errorCode, errorLabel, message, status }`, `validation` when the body lists
 `violations`, `rfc7807` for problem details, `legacy` for a bare `message` or

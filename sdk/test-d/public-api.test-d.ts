@@ -10,6 +10,7 @@ import {
   PlakyApiError,
   PlakyRateLimitError,
   bulkUpdateItems,
+  redactRecord,
   readItemChunk,
   readItemExportChunk,
   iterateItemChunks,
@@ -312,3 +313,9 @@ for (const field of boardShape.fields ?? []) {
     expectType<unknown>(field.value);
   }
 }
+
+expectType<{ status: string }>(redactRecord({ status: "completed" }));
+expectType<{ status: string }>(redactRecord({ status: "completed" }, { keepNames: new Set(["status"]), keepValues: new Set(["completed"]) }));
+expectType<{ status: string }>(redactRecord({ status: "completed" }, { keepValues: new Set<string>() }));
+expectError(redactRecord({ status: "completed" }, { keepNames: ["status"] }));
+expectError(redactRecord({ status: "completed" }, { keep: new Set(["status"]) }));

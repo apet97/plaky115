@@ -321,6 +321,25 @@ test("mutation receipts keep an exact target ID that contains a digits-only key"
   assert.equal(partial.receipts[0].targetIds.itemId, exact);
 });
 
+test("redactRecord leaves a listed constant alone only as an exact property name or string value", () => {
+  const name = opaqueKey("name");
+  const value = opaqueKey("value");
+  const digits = "5550001234";
+  for (const key of [name, value, digits]) new PlakyClient({ apiKey: key });
+  const record = {
+    [name]: value, other: name, list: [value, `x${value}`, name], [`x${name}`]: 1, nested: { [value]: name, [name]: `${value}.` },
+    id: Number(digits), text: digits,
+  };
+  const keep = { keepNames: new Set([name]), keepValues: new Set([value, digits]) };
+  assert.deepEqual(redactRecord(record, keep), {
+    [name]: value, other: MARKER, list: [value, `x${MARKER}`, MARKER], [`x${MARKER}`]: 1, nested: { [MARKER]: MARKER, [name]: `${MARKER}.` },
+    id: MARKER, text: digits,
+  });
+  assert.deepEqual(redactRecord({ [name]: value, text: digits }), { [MARKER]: MARKER, text: MARKER });
+  assert.deepEqual(redactRecord({ [name]: value }, {}), { [MARKER]: MARKER });
+  assert.deepEqual(redactRecord({ [name]: value }, { keepNames: new Set([value]), keepValues: new Set([name]) }), { [MARKER]: MARKER });
+});
+
 // Every way a value is commonly looked at without asking for the key by name.
 function views(subject) {
   const attempt = (run) => {

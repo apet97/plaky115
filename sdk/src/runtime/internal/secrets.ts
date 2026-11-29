@@ -97,7 +97,14 @@ const DECIMAL_INTEGER = /^-?(?:0|[1-9]\d*)$/;
 // because a longer ID that merely contains a digits-only key is not the key.
 // The walk keeps its own stack, so nesting depth cannot overflow the call
 // stack.
-export function redactJsonSecrets(root: unknown): unknown {
+//
+// `keep` names whole tokens the caller writes itself as constants: a property
+// name in `names` or a string value in `values` is left as it is. A token that
+// only contains one, or holds one in the other position, is redacted as usual.
+export type KeptTokens = { names?: ReadonlySet<string> | undefined; values?: ReadonlySet<string> | undefined };
+
+export function redactJsonSecrets(root: unknown, keep: KeptTokens = {}): unknown {
+  const name = (text: string) => (keep.names?.has(text) === true ? text : redactToken(text));
   const holder: unknown[] = [root];
   const pending: [container: object, key: string | number][] = [[holder, 0]];
   for (let next = pending.pop(); next !== undefined; next = pending.pop()) {
@@ -105,7 +112,7 @@ export function redactJsonSecrets(root: unknown): unknown {
     const slot = container as Record<string | number, unknown>;
     const value = slot[key];
     if (typeof value === "string") {
-      slot[key] = redactToken(value);
+      if (keep.values?.has(value) !== true) slot[key] = redactToken(value);
     } else if (typeof value === "number") {
       if (isTrackedKey(String(value))) slot[key] = PLAKY_API_KEY_REDACTION_MARKER;
     } else if (Array.isArray(value)) {
@@ -113,12 +120,12 @@ export function redactJsonSecrets(root: unknown): unknown {
     } else if (value !== null && typeof value === "object") {
       const source = value as Record<string, unknown>;
       const keys = Object.keys(source);
-      const names = keys.map(redactToken);
-      const renamed = names.some((name, index) => name !== keys[index])
-        ? Object.fromEntries(keys.map((name, index) => [names[index], source[name]]))
+      const names = keys.map(name);
+      const renamed = names.some((redacted, index) => redacted !== keys[index])
+        ? Object.fromEntries(keys.map((original, index) => [names[index], source[original]]))
         : source;
       if (renamed !== source) slot[key] = renamed;
-      for (const name of Object.keys(renamed)) pending.push([renamed, name]);
+      for (const member of Object.keys(renamed)) pending.push([renamed, member]);
     }
   }
   return holder[0];
