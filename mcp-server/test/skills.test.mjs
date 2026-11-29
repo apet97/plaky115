@@ -56,11 +56,15 @@ test("SEP-2640 serves both manifests and their verified reference files", async 
 
 test("skills are served only with the curated tools they name and agree with scopes and limits", async t => {
   const served = {};
-  for (const mode of ["curated", "all", "generated"]) {
+  const every = ["read", "write", "destructive"];
+  for (const [mode, scopes, unmounted] of [
+    ["curated", every, []], ["all", every, []], ["generated", every, []],
+    ["curated", ["read"], ["plaky_execute_mutation_workflow"]],
+  ]) {
     const client = new Client({ name: "skills-test", version: "1" }, { versionNegotiation: { mode: { pin: "2026-07-28" } } });
     const skills = new SkillsClient(client);
     const [local, remote] = InMemoryTransport.createLinkedPair();
-    const server = serveStdio(() => buildServer({ mode, scopes: ["read", "write", "destructive"], apiKey: "fixture" }).server,
+    const server = serveStdio(() => buildServer({ mode, scopes, apiKey: "fixture" }).server,
       { legacy: "reject", transport: remote });
     t.after(async () => { await client.close(); await server.close(); });
     await client.connect(local);
@@ -72,9 +76,9 @@ test("skills are served only with the curated tools they name and agree with sco
       const name = skill.frontmatter.name;
       served[mode] += (await skills.read(skill)).text + (await skills.read(skill, manifests[name].reference)).text;
     }
-    const named = served[mode].match(/\bplaky_[a-z_]+\b/g);
+    const named = [...new Set(served[mode].match(/\bplaky_[a-z_]+\b/g))];
     assert.ok(named.length >= 6);
-    for (const tool of named) assert.ok(mounted.has(tool), `${mode}: ${tool}`);
+    assert.deepEqual(named.filter(tool => !mounted.has(tool)), unmounted, `${mode} ${scopes}`);
   }
   const text = served.curated;
   assert.equal(served.all, text);
