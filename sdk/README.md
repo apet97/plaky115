@@ -89,7 +89,9 @@ const users = await client.users.list({ emails: ["teammate@example.com"], status
 
 Every method that returns a promise reports a refusal made before the request,
 such as an invalid ID, as a rejection and never throws synchronously. `iterate`
-returns its iterator at once and so checks `pageSize` and `limit` when called.
+returns its iterator at once: it checks its own `pageSize` and `limit` when
+called, and an invalid ID rejects from the first read (`next`, `firstPage`,
+`toArray`, `pages` or `for await`).
 
 Item creation accepts optional `subscribedUserIds` and `subscribedTeamIds`.
 For IDs above the JavaScript safe-integer limit, pass decimal strings. The SDK
@@ -134,9 +136,12 @@ from the request, as before. A body nested too deeply to check, a few thousand
 levels depending on the runtime's stack, is rejected with a `RangeError`, also
 before any request.
 
-Binary data has no JSON form: an `ArrayBuffer`, a typed array, a `DataView` or
-a `Buffer` in a JSON body, at any depth, is rejected with a `TypeError` before
-any request. Send a file with `client.itemFiles.upload`.
+Binary data has no JSON form. A typed array, a `DataView` or a `Buffer` passed
+as a body, and any of those or an `ArrayBuffer` inside a JSON body at any
+depth, is rejected with a `TypeError` before any request. Send a file with
+`client.itemFiles.upload`. An `ArrayBuffer` passed as the whole body of
+`client.request` is a raw body, as a string or a `Blob` is: its bytes are sent
+as they are and no JSON content type is added.
 
 A write body is serialized once. Every check reads that frozen JSON copy and
 the copy is what is sent, so a getter or a `toJSON` method cannot show a check

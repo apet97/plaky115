@@ -101,6 +101,35 @@ test("an invalid ID reaches a catch handler from every method that takes one", a
   assert.equal(fetches(), 0);
 });
 
+test("every read of an iterator made with an invalid ID rejects, and iterate itself refuses only its own page options", async () => {
+  const { client, fetches } = fixture();
+  const iterating = publicMethods(client).filter(method => method.name === "iterate");
+  assert.ok(iterating.length >= 6, String(iterating.length));
+  // With these IDs only a list that needs no ID sends a request.
+  const needsNoId = ["spaces.iterate", "teams.iterate", "users.iterate"];
+  const reads = {
+    next: iterator => iterator.next(),
+    firstPage: iterator => iterator.firstPage(),
+    toArray: iterator => iterator.toArray(),
+    pages: iterator => iterator.pages().next(),
+    "for await": async iterator => { for await (const _ of iterator) break; },
+  };
+  for (const { label, object } of iterating) {
+    for (const [read, run] of Object.entries(reads)) {
+      const before = fetches();
+      let pending;
+      assert.doesNotThrow(() => { pending = run(object.iterate(invalidIds)); }, `${label} ${read}`);
+      const outcome = await Promise.resolve(pending).then(value => ({ value }), error => ({ error }));
+      if (needsNoId.includes(label)) assert.equal(outcome.error, undefined, `${label} ${read}`);
+      else assert.ok(outcome.error instanceof RangeError && fetches() === before, `${label} ${read}: ${outcome.error}`);
+    }
+    // The iterator is returned at once, so its own limit and page size are checked when it is made.
+    assert.throws(() => object.iterate({ ...invalidIds, limit: -1 }), RangeError, label);
+    // The comment list is not paged and takes no page size.
+    if (label !== "comments.iterate") assert.throws(() => object.iterate({ ...invalidIds, pageSize: 0 }), RangeError, label);
+  }
+});
+
 test("an exported function that returns a promise or an async iterator is async, and none throws synchronously", async () => {
   const { client } = fixture();
   for (const [moduleName, exports] of Object.entries({ index: sdk, chunks, http, pagination, retries })) {

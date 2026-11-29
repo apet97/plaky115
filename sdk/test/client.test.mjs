@@ -948,6 +948,15 @@ test("binary data is refused as a JSON body, at the root and nested, before any 
   assert.deepEqual(seen.fetch.at(-1), ["PATCH", '{"Shape":{"type":"Buffer","data":[1,2,3]}}']);
   await client.request({ ...echo, body: new Uint8Array([7, 8]).buffer, expectedStatuses: [201] }, options);
   assert.deepEqual([...new Uint8Array(seen.fetch.at(-1)[1])], [7, 8]);
+  // That ArrayBuffer is a raw body, not a JSON one: no JSON content type goes out with it.
+  const contentTypes = [];
+  const raw = new PlakyClient({ apiKey: "fixture", serverURL: "https://example.test", fetch: async (_url, init) => {
+    contentTypes.push(new Headers(init.headers).get("content-type"));
+    return Response.json({ id: 1 });
+  } });
+  await raw.request({ ...echo, body: new Uint8Array([7, 8]).buffer });
+  await raw.request({ ...echo, body: { a: 1 } });
+  assert.deepEqual(contentTypes, [null, "application/json"]);
   await client.itemFiles.upload({ ...scope, file: new Blob([new Uint8Array([1, 2, 3])]), fileName: "bytes.bin" }, options);
   assert.deepEqual([...new Uint8Array(await seen.fetch.at(-1)[1].get("file").arrayBuffer())], [1, 2, 3]);
 });
