@@ -154,12 +154,32 @@ one element that is not an ID refuses the whole body, `null` in place of the
 array is refused, `[]` is sent as `[]`, and duplicates and order are sent as
 written. The `name` in an `update-item-file` body follows the upload file-name
 rule: not empty, not `.` or `..`, no `/`, `\`, or control character, and at most
-255 UTF-8 bytes. The cross-surface parity table
-(`scripts/test-cross-surface-parity.mjs`) states one decision that differs from
-raw MCP, a JSON number above 2^53 - 1 given as an ID: the CLI reads the literal
-and sends it exactly, while
-raw MCP receives it already rounded and refuses it, so pass such an ID to MCP
-as a digit string. A curated write command applies the same check to the body
+255 UTF-8 bytes.
+
+The CLI reads the JSON text itself, where a raw MCP tool receives the value its
+client's JSON parser built from that text. The body text may be at most 16 MiB
+and nested at most 128 levels deep, and no object in it may state a key twice.
+A number that is not an ID is sent with the digits as written (`1.50` stays
+`1.50`), and a number whose value is outside the range of a double (`1e400`,
+`-1e999`) is refused before any request, as raw MCP and the SDK refuse it. An empty value of
+a flag that can be repeated (`--emails ""`, `--expand ""`, `--user-id ""`) is
+refused, so an unset shell variable cannot stand for "no filter" or "no
+subscribers". The cross-surface parity table
+(`scripts/test-cross-surface-parity.mjs`) compares each raw command with its
+raw MCP tool and states every case in which the two differ: a JSON number
+above 2^53 - 1 given as an ID, which the CLI sends exactly and raw MCP receives
+already rounded and refuses (pass such an ID to MCP as a digit string); a
+repeated object key, which the CLI refuses and raw MCP receives as the last
+value; nesting deeper than 128 levels, which the CLI refuses and raw MCP sends;
+a body larger than 16 MiB, which the CLI refuses and raw MCP sends; a number
+outside an ID that JavaScript would spell another way (`1.0`, `1E2`, `100.00`,
+`-0`), which both send as the same number, the CLI as written and raw MCP as
+`1`, `100`, `100` and `0`; an empty entry in a list of plain strings
+(`--emails ""`), which the CLI refuses and raw MCP sends as `emails=`. In every
+other row of the table the two reach the same decision and send the same
+request.
+
+A curated write command applies the same check to the body
 it builds before it prints a
 `--dry-run` plan, so a preview fails with the same message and exit status as
 execution would, and a printed plan shows the body that is sent. Every
