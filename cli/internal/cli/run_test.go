@@ -234,6 +234,7 @@ func TestRunExitCodesSeparateLocalAPIAndUncertainWriteFailures(t *testing.T) {
 		{name: "write undocumented status", args: create("202"), code: 4, attempted: &yes, mayHaveCommitted: &yes},
 		{name: "write connection lost", args: create("599"), code: 4, attempted: &yes, mayHaveCommitted: &yes},
 		{name: "write undecodable result", args: create("200"), code: 4, attempted: &yes, mayHaveCommitted: &yes},
+		{name: "write unreachable", url: closed.URL, args: create("1"), code: 4, attempted: &yes, mayHaveCommitted: &yes},
 		{name: "bulk applied in part", args: []string{"items-bulk-update", "--file", bulk}, code: 4},
 	} {
 		t.Run(test.name, func(t *testing.T) {

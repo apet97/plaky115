@@ -135,9 +135,15 @@ Data goes to stdout and diagnostics to stderr.
 | Status | Meaning |
 | --- | --- |
 | `0` | Success, including `--dry-run` plans and help. |
-| `1` | Usage, validation, configuration, or local I/O error; cancellation before a write was sent; or an export stopped by `--max-items`/`--max-bytes`. |
+| `1` | Any failure not listed below: usage, validation, configuration, or local I/O error; cancellation before a write was started; or an export stopped by `--max-items`/`--max-bytes`. |
 | `3` | The API request failed: an HTTP error status, an unreachable host or timeout, or a response that could not be read or decoded. No write is left in doubt. |
-| `4` | A write was sent and its outcome is unconfirmed (timeout, connection loss, cancellation, HTTP 408/429/5xx, an undocumented 2xx, or an unreadable result), or `items-bulk-update` stopped after sending at least one write. Check the item or the bulk report before retrying. |
+| `4` | A write was started and its outcome is unconfirmed (timeout, connection failure, cancellation, HTTP 408/429/5xx, an undocumented 2xx, or an unreadable result), or `items-bulk-update` stopped after starting at least one write. Check the item or the bulk report before retrying. |
+
+Status `4` is conservative: a write counts as started once it is handed to the
+HTTP client, so a refused connection also reports `4`. Only a 4xx other than
+408 and 429 proves a write was rejected, and that reports `3`. A read whose
+decoded response fails a per-field check (for example a `boards` value that is
+not an array) reports `1`.
 
 `--json` prints an error as one JSON object on stderr:
 `{"error":{"message":"..."}}`. It adds `category`, `status`, `requestId`, and
