@@ -127,6 +127,11 @@ const mutationControls = [
     "rounded created ID confirmed"],
   ["DefiniteRejectionReported", 'c.fault \\in {"400","oversized400"} -> "failed"', 'c.fault = "400" -> "failed"',
     "oversized HTTP 400 classified as ambiguous"],
+  ["DryRunAndDeniedZeroWrites", 'IF c.kind = "httpRejected" THEN "denied" ELSE "invokeTool"', '"invokeTool"',
+    "rejected HTTP request admitted"],
+  ["NoDispatchAfterDisconnect", '/\\ c.pc = "fetch" /\\ c.connected', '/\\ c.pc = "fetch"', "write dispatched after client disconnect"],
+  ["ConnectedResultReachesWire", "!.wire = IF c.connected THEN c.delivered",
+    "!.wire = IF c.connected /\\ (\\A k \\in Indices : c.writes[k].dispatchCount = 0) THEN c.delivered", "response replaced after dispatch"],
 ];
 const installerControls = [
   ["UnsupportedPowerShellStops", "v[2] >= 2", "v[2] >= 1", "PowerShell 7.1 admitted"],
@@ -423,6 +428,15 @@ async function runTraces() {
     "raw comment tools publish nonempty string text and reject invalid bodies before fetch",
     "a committed create exceeding the MCP limit returns only its bounded receipt",
     "output validation, compaction and SDK size errors retain the completed mutation receipt",
+  ], ["--experimental-loader", sdkLoader()]));
+  await probe("MCP HTTP", () => realTests("mcp-server/test/formal-http.test.mjs", [
+    "HTTP rejections before tool dispatch send no upstream request",
+    "HTTP tool gating uses the startup scopes and verified token scopes cannot widen them",
+    "HTTP client disconnect during preflight aborts the resolver read and sends no write",
+    "HTTP client disconnect after dispatch aborts one write and leaves later batch items unsent",
+    "HTTP body limit rejects before dispatch and never replaces a dispatched receipt",
+    "HTTP json, sse and auto responses deliver the same completed, rejected and ambiguous receipts",
+    "HTTP skills and documentation resources send no upstream request",
   ], ["--experimental-loader", sdkLoader()]));
   await probe("installer replacement", () => realTests("scripts/test-installers.mjs", [
     "both installers fail closed on checksum, archive path, and test-URL boundaries",

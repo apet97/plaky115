@@ -13,7 +13,7 @@ function cli(args, env) {
   const childEnv = { ...process.env, ...env };
   delete childEnv.NODE_TEST_CONTEXT;
   const result = spawnSync(process.execPath, [runner, ...args], {
-    encoding: "utf8", timeout: 180_000, maxBuffer: 8 * 1024 * 1024, env: childEnv,
+    encoding: "utf8", timeout: 300_000, maxBuffer: 8 * 1024 * 1024, env: childEnv,
   });
   assert.ifError(result.error);
   return result;
@@ -53,7 +53,8 @@ test("the full verifier exits cleanly with both complete graphs and every named 
   assert.doesNotMatch(result.stderr, /BASELINE VIOLATION/);
   const invariants = {
     MutationReceipts: ["SingleWriteDispatch", "DryRunAndDeniedZeroWrites", "NoAttemptBeforeSend",
-      "ConfirmedEffectReported", "AmbiguousNeverRetryable", "DefiniteRejectionReported", "CompletedPrefixPreserved"],
+      "ConfirmedEffectReported", "AmbiguousNeverRetryable", "DefiniteRejectionReported", "CompletedPrefixPreserved",
+      "NoDispatchAfterDisconnect", "ConnectedResultReachesWire"],
     InstallerReplacement: ["OnlyVerifiedPublished", "ExecutableAlwaysPresentOrRecoverable",
       "CleanupNeverDestroysActiveOrLastBackup", "ReportedBackupExists", "UnsupportedPowerShellStops"],
   };
@@ -64,10 +65,14 @@ test("the full verifier exits cleanly with both complete graphs and every named 
     assert.ok(result.stdout.includes(model + " control reference: " + counts + ","));
   }
   assert.deepEqual([...result.stdout.matchAll(/^MUTANT \w+ -> (\w+) /gm)].map(hit => hit[1]).sort(), [
-    ...Object.values(invariants).flat(), "DryRunAndDeniedZeroWrites", "DryRunAndDeniedZeroWrites",
+    ...Object.values(invariants).flat(), ...Array(3).fill("DryRunAndDeniedZeroWrites"),
     "NoAttemptBeforeSend", "ConfirmedEffectReported", ...Array(4).fill("AmbiguousNeverRetryable"),
     "SingleWriteDispatch", "SingleWriteDispatch", "ConfirmedEffectReported",
     "ExecutableAlwaysPresentOrRecoverable",
   ].sort());
+  for (const label of ["rejected HTTP request admitted", "write dispatched after client disconnect", "response replaced after dispatch"]) {
+    assert.ok(result.stdout.split("\n").some(line => line.startsWith("MUTANT MutationReceipts -> ") && line.endsWith(") " + label)), label);
+  }
+  assert.ok(result.stdout.includes("mcp-server/test/formal-http.test.mjs: 7 coupled traces passed\n"));
   assert.deepEqual(readdirSync(dir).filter(name => name.startsWith("plaky115-tlc-")), []);
 });

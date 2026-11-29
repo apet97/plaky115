@@ -19,15 +19,23 @@ Fresh(kind) ==
                                  [] OTHER -> "curated",
      scope |-> IF kind = "denied" THEN "read" ELSE "write",
      dryRun |-> kind \in {"preview", "sdkPreview"}, callerDryRun |-> kind \in {"preview", "sdkPreview"}, cancelled |-> FALSE,
-     pc |-> "invokeTool", phase |-> "preflight", index |-> 1, stopAfter |-> 2,
+     pc |-> IF kind = "httpRejected" THEN "httpAdmission" ELSE "invokeTool", phase |-> "preflight", index |-> 1, stopAfter |-> 2,
      declared |-> "GET", effective |-> "GET", retries |-> 0, resolverWrites |-> 0, resolverCalls |-> 0,
      resolverFailed |-> FALSE, fault |-> "none", attempted |-> FALSE,
      mayHaveCommitted |-> FALSE, outcome |-> "pending", retryable |-> FALSE,
      writes |-> [k \in Indices |-> [targetId |-> Ids[k], dispatchCount |-> 0,
                                    remoteEffect |-> "none", localKnowledge |-> "unsent"]],
-     receipts |-> <<Empty, Empty>>, delivered |-> <<Empty, Empty>>]
+     receipts |-> <<Empty, Empty>>, delivered |-> <<Empty, Empty>>,
+     connected |-> TRUE, lateDispatch |-> FALSE, wire |-> <<Empty, Empty>>]
 Init == \E kind \in Scenarios : calls = <<Fresh(kind), Fresh("peer")>>
-SetCall(i, c) == calls' = [calls EXCEPT ![i] = c]
+\* @modelcontextprotocol/server@2.4.0 Protocol._onrequest sends the handler result in the microtask after the
+\* handler settles, unless its abort signal fired. mcp-server/src/server/http.ts dispatchNodeRequest returns that
+\* response unless the bounded body overflowed, and createMcpHandler reads the body to its end before dispatch.
+\* SDK kinds return to their caller without a protocol layer.
+ProtocolSend(c) ==
+    IF c.pc = "done" /\ c.kind \notin {"transport","sdkPreview"}
+    THEN [c EXCEPT !.wire = IF c.connected THEN c.delivered ELSE <<Empty,Empty>>] ELSE c
+SetCall(i, c) == calls' = [calls EXCEPT ![i] = ProtocolSend(c)]
 Count(c) == IF c.kind = "bulk" THEN 2 ELSE 1
 Last(c) == c.index = Count(c)
 Batch == {"bulk", "sdkPreview"}
@@ -36,6 +44,22 @@ CanRetry(c) == c.declared = "GET" /\ c.effective = "GET" /\ c.retries = 0
 ChangeCallerOptions(i,c) ==
     /\ c.kind = "sdkPreview" /\ c.callerDryRun /\ c.pc # "done"
     /\ SetCall(i,[c EXCEPT !.callerDryRun = FALSE])
+
+\* mcp-server/src/server/http.ts createPlakyHttpHandler.fetch and dispatchNodeRequest: route, Host, Origin,
+\* authentication and the declared or streamed body size are checked before createMcpHandler builds a server.
+\* @modelcontextprotocol/server@2.4.0 createMcpHandler handle() rejects the media type, an unreadable or
+\* oversized body, invalid JSON and a 2025-era request before invoke(). An admitted request continues at InvokeTool.
+HttpAdmission(i,c) ==
+    /\ c.pc = "httpAdmission"
+    /\ SetCall(i, [c EXCEPT !.pc = IF c.kind = "httpRejected" THEN "denied" ELSE "invokeTool"])
+
+\* mcp-server/src/server/http.ts serveRequest: a response "close" before the response ended aborts the request
+\* signal. PerRequestHTTPServerTransport.close() runs Protocol._onclose(), which aborts the handler's
+\* mcpReq.signal. Stdio reaches the same Protocol abort through notifications/cancelled or a transport close.
+McpKinds == {"bulk","curated","raw","preview","denied","httpRejected"}
+ClientDisconnect(i,c) ==
+    /\ c.kind \in McpKinds /\ c.connected /\ c.pc # "done"
+    /\ SetCall(i, [c EXCEPT !.connected = FALSE])
 
 InvokeTool(i,c) ==
     /\ c.pc = "invokeTool"
@@ -103,9 +127,12 @@ RequestInterceptor(i,c) ==
         ELSE IF c.kind = "transport"
              THEN SetCall(i, [c EXCEPT !.pc = "transportReturn", !.fault = "methodChange", !.phase = "preflight"])
              ELSE SetCall(i, [FailedBeforeSend(c) EXCEPT !.fault = "methodChange"])
+\* mcp-server/src/runtime/attempts.ts onBeforeDispatch throws PlakyAbortError when the call's signal is aborted.
+\* sdk/src/runtime/http.ts checks the deadline signal, calls onBeforeDispatch and invokes fetch without an await.
 OnBeforeDispatchAndFetch(i,c) ==
-    /\ c.pc = "fetch"
+    /\ c.pc = "fetch" /\ c.connected
     /\ SetCall(i, [c EXCEPT !.pc = "inFlight", !.phase = "request",
+                   !.lateDispatch = @ \/ (~c.connected /\ c.effective # "GET"),
                    !.receipts[c.index] = IF c.kind = "transport" THEN @ ELSE CallReceipt(c,c.index,"request-started"),
                    !.writes[c.index].dispatchCount = IF c.effective = "GET" THEN @ ELSE @+1])
 RemoteEffect(i,c) ==
@@ -169,7 +196,7 @@ ReturnResult(i,c) ==
                    !.phase = IF c.pc = "denied" THEN "failed" ELSE @])
 
 Step(i) == LET c == calls[i] IN
-    ChangeCallerOptions(i,c) \/ InvokeTool(i,c) \/ ResolveSpaceAndBoard(i,c) \/ ResolverInterceptor(i,c) \/ ResolverFetch(i,c) \/ ResolveResult(i,c)
+    HttpAdmission(i,c) \/ ClientDisconnect(i,c) \/ ChangeCallerOptions(i,c) \/ InvokeTool(i,c) \/ ResolveSpaceAndBoard(i,c) \/ ResolverInterceptor(i,c) \/ ResolverFetch(i,c) \/ ResolveResult(i,c)
     \/ PrepareWrite(i,c) \/ PreDispatchFailure(i,c) \/ StopBeforeNextWrite(i,c) \/ RequestInterceptor(i,c) \/ OnBeforeDispatchAndFetch(i,c)
     \/ RemoteEffect(i,c) \/ RemoteReply(i,c) \/ LateCommit(i,c) \/ RetryPolicy(i,c) \/ RecordReceipt(i,c) \/ ReportBulkProgress(i,c)
     \/ Respond(i,c) \/ ToToolErrorResponse(i,c) \/ ReturnResult(i,c)
@@ -179,7 +206,7 @@ SingleWriteDispatch == \A c \in {calls[1],calls[2]} :
     /\ \A k \in Indices : c.writes[k].dispatchCount \in 0..1
     /\ c.resolverWrites = 0
     /\ (c.pc = "inFlight" => c.effective = c.declared)
-DryRunAndDeniedZeroWrites == \A c \in {calls[1],calls[2]} : c.kind \in {"preview","sdkPreview"} \/ c.scope = "read" =>
+DryRunAndDeniedZeroWrites == \A c \in {calls[1],calls[2]} : c.kind \in {"preview","sdkPreview","httpRejected"} \/ c.scope = "read" =>
     c.resolverWrites = 0 /\ (\A k \in Indices : c.writes[k].dispatchCount = 0)
 NoAttemptBeforeSend == \A c \in {calls[1],calls[2]} :
     /\ (\A k \in Indices : c.writes[k].dispatchCount = 0 =>
@@ -204,4 +231,8 @@ CompletedPrefixPreserved == \A c \in {calls[1],calls[2]}, k \in Indices : c.kind
         /\ (c.pc = "done" => c.delivered[k] = Receipt(k,"completed")))
     /\ (k > c.stopAfter => c.writes[k].dispatchCount = 0 /\ c.receipts[k] = Receipt(k,"planned")
         /\ (c.pc = "done" => c.delivered[k] = Receipt(k,"planned")))
+NoDispatchAfterDisconnect == \A c \in {calls[1],calls[2]} : ~c.lateDispatch
+ConnectedResultReachesWire == \A c \in {calls[1],calls[2]}, k \in Indices :
+    /\ (c.pc = "done" /\ c.connected /\ c.kind \in McpKinds \cup {"peer"} => c.wire = c.delivered)
+    /\ (c.wire[k] # Empty => c.pc = "done" /\ c.connected /\ c.wire[k] = c.delivered[k])
 =============================================================================
