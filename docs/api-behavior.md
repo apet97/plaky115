@@ -48,7 +48,7 @@ contract; `archiveItemGroup` was exercised separately. `[live 2026-11-29]`
 | --- | --- | --- |
 | `moveItemToGroup` | `PATCH /group` | Send `{"itemGroupId":321}` to append the item to a group on its board. Returns the updated item. `[documented]` Every call returns 200 and gives the item a new `ranking`, also when it is already in that group. An unknown group returns 400 `INVALID_ARGUMENT`. `[live 2026-11-29]` |
 | `getSubscriptions` | `GET /subscriptions` | Returns active subscribers grouped into `users` and `teams`. `[documented]` User entries are `{id, email, name, type}` and team entries are `{id, title, allUsersTeam}`. `[live 2026-11-29]` |
-| `overrideSubscriptions` | `PUT /subscriptions` | Replaces all subscribers. `[documented]` Send the full desired `userIds` and `teamIds` arrays. Two empty arrays clear them. `[inferred]` Success has an empty body. `[documented]` `[live 2026-11-29]` An unknown user ID returns 400. `[live 2026-11-29]` |
+| `overrideSubscriptions` | `PUT /subscriptions` | Replaces all subscribers. `[documented]` Send the full desired `userIds` and `teamIds` arrays. `{"userIds":[],"teamIds":[]}` returned 200 and a read-back showed no users and no teams, from one user and one team and again from one user; repeating the same body returned 200 with the same result. `[live 2026-11-29]` Success has an empty body. `[documented]` `[live 2026-11-29]` An unknown user ID returns 400. `[live 2026-11-29]` |
 
 On create, `ItemCreateRequest` accepts `subscribedUserIds` and
 `subscribedTeamIds`. Omitting `subscribedUserIds` uses the creator and
