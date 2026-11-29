@@ -3,6 +3,9 @@ import { buildUserAgent } from "../user-agent.js";
 import type { PlakyRequestOptions, RawRequest } from "../http.js";
 import type { HeaderProvider, QueryParams } from "../types.js";
 
+type HeadersInput = NonNullable<ConstructorParameters<typeof Headers>[0]>;
+type BodyInput = NonNullable<RequestInit["body"]>;
+
 export async function buildHeaders(req: RawRequest, opts: PlakyRequestOptions): Promise<Headers> {
   const headers = new Headers();
   headers.set("Accept", "application/json");
@@ -54,12 +57,12 @@ export function buildUrl(server: string, path: string, query?: QueryParams, arra
   return url.toString();
 }
 
-export async function resolveHeaders(headers: HeaderProvider | undefined): Promise<HeadersInit | undefined> {
+export async function resolveHeaders(headers: HeaderProvider | undefined): Promise<HeadersInput | undefined> {
   if (!headers) return undefined;
   return typeof headers === "function" ? headers() : headers;
 }
 
-export function mergeHeadersInto(target: Headers, source?: HeadersInit): void {
+export function mergeHeadersInto(target: Headers, source?: HeadersInput): void {
   if (!source) return;
 
   new Headers(source).forEach((value, key) => {
@@ -68,7 +71,7 @@ export function mergeHeadersInto(target: Headers, source?: HeadersInit): void {
   });
 }
 
-export function serializeBody(body: unknown, headers: Headers, operationId?: string): BodyInit | undefined {
+export function serializeBody(body: unknown, headers: Headers, operationId?: string): BodyInput | undefined {
   if (body === undefined || body === null) return undefined;
   if (isBodyInit(body)) return body;
 
@@ -132,7 +135,7 @@ function isQueryArray(value: QueryParams[string]): value is readonly (string | n
   return Array.isArray(value);
 }
 
-function isBodyInit(value: unknown): value is BodyInit {
+function isBodyInit(value: unknown): value is BodyInput {
   return (
     typeof value === "string" ||
     value instanceof URLSearchParams ||
