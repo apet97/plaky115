@@ -196,6 +196,20 @@ validation shape, and no operation references it. `[documented]`
 | Validation | `errorCode`, `errorLabel`, `violations: [{fieldName, message}]`, with no `message` or `status` | 400 `INVALID_ARGUMENT` and 400 `INVALID_CONSTRAINT`. |
 | Problem details | `detail`, `instance`, `status`, `title` | Non-numeric or out-of-range path IDs, a non-numeric `pageSize`, a `pageSize` above 1000 on the five paged lists other than `listItems` and `listSubitems`, a `page` or `pageSize` above the `int32` range, a zero-byte upload and unknown routes. |
 
+The SDK reports the shape as `error.problem.family` on a `PlakyApiError`. It
+tests the body in this order and takes the first match:
+
+| `problem.family` | Body |
+| --- | --- |
+| `rfc7807` | Problem details: any of `detail`, `title`, `type` or `instance`. |
+| `validation` | `violations` is present. The validation shape lands here. |
+| `domain` | `errorCode` or `errorLabel` without `violations`. The domain shape lands here. |
+| `legacy` | Only `message` or `error`. Not seen from the live API. |
+| `unknown` | An empty or non-JSON body. |
+
+`[toolkit]` (`sdk/test/http.test.mjs`: "each observed error body lands in its
+own problem family" covers `domain`, `validation`, `rfc7807` and `unknown`)
+
 MCP tool errors carry the HTTP status, the numeric `errorCode` as `code`, the
 `errorLabel` as `label` and, for the validation shape, up to eight
 `violations` reduced to `fieldName` and `message`, each redacted and
