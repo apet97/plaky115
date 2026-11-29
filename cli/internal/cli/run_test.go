@@ -3,6 +3,7 @@ package cli
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"os"
@@ -87,6 +88,32 @@ func TestCanceledStdinConsumers(t *testing.T) {
 				t.Fatal("command did not return while stdin was still open")
 			}
 		})
+	}
+}
+
+func TestRunJSONEnvelopeSurvivesParseFailures(t *testing.T) {
+	for _, args := range [][]string{
+		{"--json", "nonsense"},
+		{"raw", "list-spaces", "--bogus", "--json"},
+		{"--json=true", "raw", "list-spaces", "--page", "x"},
+	} {
+		var stdout, stderr bytes.Buffer
+		code := Run(args, &stdout, &stderr)
+		var envelope struct {
+			Error struct {
+				Message string `json:"message"`
+			} `json:"error"`
+		}
+		if err := json.Unmarshal(stderr.Bytes(), &envelope); code == 0 || err != nil || envelope.Error.Message == "" || stdout.Len() != 0 {
+			t.Fatalf("%v: exit %d, decode %v, stdout %q, stderr %q", args, code, err, &stdout, &stderr)
+		}
+	}
+
+	for _, args := range [][]string{{"nonsense"}, {"--json=false", "nonsense"}, {"nonsense", "--", "--json"}} {
+		var stdout, stderr bytes.Buffer
+		if code := Run(args, &stdout, &stderr); code == 0 || strings.Contains(stderr.String(), `"error"`) {
+			t.Fatalf("%v: exit %d, stderr %q", args, code, &stderr)
+		}
 	}
 }
 
