@@ -4,6 +4,7 @@ import { createServer } from "node:http";
 import { Writable } from "node:stream";
 import { after, before, test } from "node:test";
 import { format, inspect } from "node:util";
+import metadata from "../../openapi/plaky115-operation-metadata.json" with { type: "json" };
 import * as sdk from "../esm/index.js";
 import { request, requestWithResponse } from "../esm/runtime/http.js";
 import * as redaction from "../esm/runtime/redact.js";
@@ -506,4 +507,49 @@ test("a key a provider returns after its request has settled is not held for the
   assert.equal(redact(key), MARKER);
   for (let index = 0; index < 64; index++) new PlakyClient({ apiKey: opaqueKey("other") });
   assert.equal(redact(key), key);
+});
+
+// Runs last: it configures words of the SDK's own vocabulary as keys.
+test("a receipt keeps an operation ID, a target-ID name and an error name that equal a configured key, and redacts everything else", () => {
+  const { PlakyPartialMutationError } = sdk;
+  const frozen = (receipt) => new PlakyPartialMutationError("stopped", [{
+    operation: "createItem", index: 0, status: "failed", attempted: false, mayHaveCommitted: false, phase: "preflight", targetIds: {}, ...receipt,
+  }]).receipts[0];
+  // A key is tracked from 8 characters; a shorter word is never replaced anywhere.
+  const marked = (word) => (word.length >= 8 ? MARKER : word);
+  assert.equal(metadata.operations.length, 35);
+  const operations = [...metadata.operations.map((operation) => operation.operationId), "items.updateFields"];
+  const targetNames = [...new Set(metadata.operations.flatMap((operation) => [
+    ...(operation.parameters ?? []).filter((parameter) => parameter.in === "path").map((parameter) => parameter.name),
+    ...(operation.request?.targetIdProperties ?? []),
+  ])), "commentId"];
+  const errorNames = [
+    ...Object.entries(sdk).filter(([, value]) => typeof value === "function" && value.prototype instanceof Error).map(([name]) => name),
+    ...[Error, TypeError, RangeError, SyntaxError].map((type) => type.name),
+  ];
+  assert.ok(targetNames.includes("itemCommentId") && targetNames.includes("repliesToId") && errorNames.length >= 28, `${targetNames} ${errorNames}`);
+
+  for (const word of operations) {
+    new PlakyClient({ apiKey: word });
+    const receipt = frozen({ operation: word, targetIds: { [`x${word}`]: word }, error: { name: `Not${word}`, message: `see ${word}` } });
+    assert.equal(receipt.operation, word);
+    assert.deepEqual([receipt.targetIds, receipt.error], [{ [`x${marked(word)}`]: marked(word) }, { name: `Not${marked(word)}`, message: `see ${marked(word)}` }]);
+    assert.equal(frozen({ operation: `${word} again` }).operation, `${marked(word)} again`);
+  }
+  for (const word of targetNames) {
+    new PlakyClient({ apiKey: word });
+    const receipt = frozen({ operation: `x.${word}`, targetIds: { [word]: "7", other: word }, error: { name: word, message: word } });
+    assert.deepEqual(Object.keys(receipt.targetIds), [word, "other"]);
+    assert.deepEqual([receipt.operation, receipt.targetIds.other, receipt.error], [`x.${marked(word)}`, marked(word), { name: marked(word), message: marked(word) }]);
+  }
+  for (const word of errorNames) {
+    new PlakyClient({ apiKey: word });
+    const receipt = frozen({ operation: `x.${word}`, targetIds: { [word]: word }, error: { name: word, message: `${word}: failed` } });
+    assert.equal(receipt.error.name, word);
+    assert.deepEqual([receipt.operation, receipt.targetIds, receipt.error.message], [`x.${marked(word)}`, { [marked(word)]: marked(word) }, `${marked(word)}: failed`]);
+  }
+  // An error name the SDK does not write is text like any other.
+  const unknown = opaqueKey("ErrorName");
+  new PlakyClient({ apiKey: unknown });
+  assert.equal(frozen({ error: { name: unknown, message: "m" } }).error.name, MARKER);
 });
