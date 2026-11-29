@@ -11,9 +11,11 @@ import (
 	"strings"
 )
 
+// itemResponseColumns are the top-level columns every export has: the
+// ItemResponse keys other than fields, whose entries are the per-field columns.
 var itemResponseColumns = []string{
 	"archived", "board", "commentCount", "createdAt", "createdBy", "deleted", "deletedAt",
-	"fields", "fileCount", "group", "id", "parent", "ranking", "space", "subitems",
+	"fileCount", "group", "id", "parent", "ranking", "space", "subitems",
 	"subscribedTeams", "subscribedUsers", "title",
 }
 
@@ -54,7 +56,9 @@ func newCSVRenderer(items []map[string]any, board any, safety string) *csvRender
 	}
 	for _, item := range items {
 		for key := range item {
-			topSet[key] = struct{}{}
+			if key != "fields" {
+				topSet[key] = struct{}{}
+			}
 		}
 		collectCSVFieldValues(item, descriptors, true)
 	}
@@ -72,7 +76,7 @@ func (e *csvSchemaChangeError) Error() string {
 
 func (r *csvRenderer) renderRow(item map[string]any, page, index int) ([]byte, error) {
 	for key, value := range item {
-		if _, found := slices.BinarySearch(r.topKeys, key); !found && value != nil {
+		if _, found := slices.BinarySearch(r.topKeys, key); !found && value != nil && key != "fields" {
 			return nil, &csvSchemaChangeError{Page: page, Index: index, Column: key}
 		}
 	}

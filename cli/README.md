@@ -109,6 +109,10 @@ Item search accepts `--limit` (default 200) and reports `data`, `scanned`,
 export is deterministic, fetches board field definitions before writing, and defaults to `--csv-safety spreadsheet`, which
 neutralizes leading formula characters in headers and string cells. Use `--csv-safety raw`
 only for a trusted consumer that explicitly requires the unmodified strings.
+The CSV columns are the top-level item keys, sorted, followed by one column per
+board field. The item's `fields` array is not a column of its own: the
+per-field columns carry it. The documented top-level keys are always printed,
+empty where an item does not state one.
 
 Generated raw commands cover the remaining exact group/file operations:
 `get-item-group`, `update-item-group`, `delete-item-group`, `get-item-file`,

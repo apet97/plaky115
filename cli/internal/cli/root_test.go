@@ -223,7 +223,7 @@ func TestItemsExportCSV(t *testing.T) {
 			if err != nil {
 				t.Fatalf("items-export csv returned error: %v", err)
 			}
-			want := streamingExportFixture(t, tc.want, fixtureItems)
+			want := streamingExportFixture(t, tc.want)
 			if out != want {
 				t.Fatalf("csv output mismatch.\n got: %q\nwant: %q", out, want)
 			}
@@ -335,34 +335,26 @@ func TestItemsExportCSVFetchesBoardBeforeStreamingRows(t *testing.T) {
 	}
 }
 
-func streamingExportFixture(t *testing.T, name string, fixtureItems []byte) string {
+// streamingExportFixture is the shared SDK fixture with the columns the CLI
+// always prints: every ItemResponse key other than fields, empty when absent.
+func streamingExportFixture(t *testing.T, name string) string {
 	t.Helper()
 	rows, err := csv.NewReader(bytes.NewReader(readExportFixture(t, name))).ReadAll()
 	if err != nil {
 		t.Fatal(err)
 	}
-	var items []map[string]any
-	if err := json.Unmarshal(fixtureItems, &items); err != nil {
-		t.Fatal(err)
-	}
-	header := strings.Split("Status,archived,board,commentCount,createdAt,createdBy,deleted,deletedAt,fields,fileCount,flag,group,id,minus,notes,nothing,parent,ranking,space,subitems,subscribedTeams,subscribedUsers,tabbed,title,unicode", ",")
+	header := strings.Split("Status,archived,board,commentCount,createdAt,createdBy,deleted,deletedAt,fileCount,flag,group,id,minus,notes,nothing,parent,ranking,space,subitems,subscribedTeams,subscribedUsers,tabbed,title,unicode", ",")
 	header = append(header, rows[0][slices.Index(rows[0], "Boolean"):]...)
 	var out bytes.Buffer
 	writer := csv.NewWriter(&out)
 	if err := writer.Write(header); err != nil {
 		t.Fatal(err)
 	}
-	for i, fixture := range rows[1:] {
+	for _, fixture := range rows[1:] {
 		row := make([]string, len(header))
 		for j, column := range header {
 			if index := slices.Index(rows[0], column); index >= 0 {
 				row[j] = fixture[index]
-			} else if column == "fields" {
-				data, err := json.Marshal(items[i]["fields"])
-				if err != nil {
-					t.Fatal(err)
-				}
-				row[j] = string(data)
 			}
 		}
 		if err := writer.Write(row); err != nil {

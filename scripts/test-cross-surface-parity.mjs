@@ -1,4 +1,5 @@
 import { connectMcpServer } from "./lib/mcp-protocol.mjs";
+import { defineCsvParity } from "./test-cross-surface-csv.mjs";
 import assert from "node:assert/strict";
 import { test, describe, before, after } from "node:test";
 import { execFile, execFileSync } from "node:child_process";
@@ -307,6 +308,7 @@ function ensureBuild(prefix) {
 const metadata = JSON.parse(readFileSync(join(root, "openapi/plaky115-operation-metadata.json"), "utf8"));
 const operations = metadata.operations.map(describeOperation);
 
+let sdkModule;
 let sdkClient;
 let mcpServer;
 let mcpClient;
@@ -324,7 +326,7 @@ before(async () => {
   ensureBuild("sdk");
   ensureBuild("mcp-server");
 
-  const sdkMod = await import(pathToFileURL(join(root, "sdk/esm/index.js")).href);
+  const sdkMod = sdkModule = await import(pathToFileURL(join(root, "sdk/esm/index.js")).href);
   sdkClient = new sdkMod.PlakyClient({
     apiKey: "test-api-key",
     serverURL: "http://127.0.0.1",
@@ -921,6 +923,8 @@ describe("raw CLI and raw MCP reach the same decision", () => {
     });
   }
 });
+
+defineCsvParity({ start: startCliRecorder, sdk: () => sdkModule, fetch: () => savedFetch, bin: () => binPath });
 
 for (const [surface, capture] of [["SDK", captureSdk], ["MCP", captureMcp], ["CLI", captureCli]]) {
   describe(`${surface} wire parity`, () => {
