@@ -448,7 +448,9 @@
           "type": "string"
         "description":
           "description": "Represents item file description."
-          "type": "string"
+          "type":
+            - "string"
+            - "null"
         "extension":
           "description": "Represents item file extension."
           "example": "pdf"

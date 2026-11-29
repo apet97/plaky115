@@ -187,6 +187,7 @@ test("generated attribute fields narrow by type and reject invalid dependency mo
     'declare const field: components["schemas"]["ItemFieldResponse"];',
     'if (field.type === "DEPENDENCY") { const value: unknown = field.value; }',
     'const unedited: components["schemas"]["CommentResponse"] = { updatedAt: null };',
+    'const undescribed: components["schemas"]["ItemFileResponse"] = { description: null };',
     '// @ts-expect-error invalid dependency mode',
     'const invalid: Attribute = { type: "DEPENDENCY", configuration: { mode: "INVALID" } };',
   ].join("\n"));

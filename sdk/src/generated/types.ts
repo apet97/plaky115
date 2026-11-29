@@ -510,7 +510,7 @@ export interface components {
         };
         readonly ItemFileResponse: {
             readonly createdAt?: string;
-            readonly description?: string;
+            readonly description?: string | null;
             readonly extension?: string;
             readonly fileType?: string;
             readonly id?: number;

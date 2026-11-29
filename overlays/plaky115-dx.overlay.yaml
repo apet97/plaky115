@@ -1173,6 +1173,10 @@ actions:
   - target: $.components.schemas["CommentResponse"].properties["updatedAt"]
     update:
       type: [string, "null"]
+  # Live-observed 2026-11-29: a file uploaded without a description returns description null.
+  - target: $.components.schemas["ItemFileResponse"].properties["description"]
+    update:
+      type: [string, "null"]
   # Live-observed 2026-11-29: item responses report DEPENDENCY fields, which the
   # board-side ItemAttributeDefinition type already lists. Their values are not
   # writable through the public API and the value schema is left as documented.
