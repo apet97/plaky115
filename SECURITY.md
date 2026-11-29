@@ -84,9 +84,11 @@ The MCP server can also listen on HTTP for a single operator; see
 
 ### Webhooks (none exposed)
 
-- Plaky's public API exposes no webhooks endpoint: `GET /v1/public/webhooks`
-  returns `404` on both the generic and tenant hosts, and the generated OpenAPI
-  types declare no webhooks. The SDK ships no webhook-verification helper.
+- Plaky's public API exposes no webhooks endpoint, and the generated OpenAPI
+  types declare no webhooks. `GET /v1/public/webhooks` returned `404` on the
+  generic host on 2026-11-29 (`[live 2026-11-29]`). On the tenant host it
+  returned `404` in June 2026 (`[live June 2026]`) and has not been probed
+  since. The SDK ships no webhook-verification helper.
 - If Plaky later documents webhooks and a signing scheme, add a verifier aligned
   to the confirmed scheme. See `docs/api-behavior.md`.
 
