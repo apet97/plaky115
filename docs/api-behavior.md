@@ -192,9 +192,9 @@ validation shape, and no operation references it. `[documented]`
 
 | Shape | Keys | Seen for |
 | --- | --- | --- |
-| Domain | `errorCode` (number), `errorLabel`, `message`, `status` | 401 `MISSING_AUTHORIZATION`, 403 `FORBIDDEN`, 404 `ITEM_NOT_FOUND`, 400 `UNKNOWN_EXPAND_FIELD`, 400 `ILLEGAL_ATTRIBUTE_VALUE`, 400 `INVALID_PAGE_SIZE` and 500 `INTERNAL_SERVER_ERROR`, among others. |
+| Domain | `errorCode` (number), `errorLabel`, `message`, `status` | 401 `MISSING_AUTHORIZATION`, 403 `FORBIDDEN`, 404 `ITEM_NOT_FOUND`, 400 `UNKNOWN_EXPAND_FIELD`, 400 `ILLEGAL_ATTRIBUTE_VALUE`, 400 `INVALID_PAGE_SIZE` (`listItems` and `listSubitems` only) and 500 `INTERNAL_SERVER_ERROR`, among others. |
 | Validation | `errorCode`, `errorLabel`, `violations: [{fieldName, message}]`, with no `message` or `status` | 400 `INVALID_ARGUMENT` and 400 `INVALID_CONSTRAINT`. |
-| Problem details | `detail`, `instance`, `status`, `title` | Non-numeric or out-of-range path IDs, a non-numeric `pageSize`, a `page` or `pageSize` above the `int32` range, a zero-byte upload and unknown routes. |
+| Problem details | `detail`, `instance`, `status`, `title` | Non-numeric or out-of-range path IDs, a non-numeric `pageSize`, a `pageSize` above 1000 on the five paged lists other than `listItems` and `listSubitems`, a `page` or `pageSize` above the `int32` range, a zero-byte upload and unknown routes. |
 
 MCP tool errors carry the HTTP status, the numeric `errorCode` as `code`, the
 `errorLabel` as `label` and, for the validation shape, up to eight
@@ -261,10 +261,13 @@ and no other paging parameter. `[documented]`
 - `page` and `pageSize` must be at least 1; 0 or a negative value returns 400.
   `[live 2026-11-29]`
 - `pageSize=1000` is the largest accepted value and `pageSize=1001` returns 400
-  `INVALID_PAGE_SIZE` ("Page size is bigger than maximum allowed"), on
-  `listItems`, `listSpaces`, `listUsers` and `listItemGroups`. The other paged
-  lists were not probed. `[live 2026-11-29]` The contract documents no maximum
-  below `int32`. `[documented]`
+  on all seven paged operations: `listSpaces`, `listBoards`, `listItemGroups`,
+  `listItems`, `listSubitems`, `listTeams` and `listUsers`. The 400 body
+  differs by operation. `listItems` and `listSubitems` answer with the domain
+  shape `INVALID_PAGE_SIZE` (4000725, "Page size is bigger than maximum
+  allowed"); the other five answer with the problem-details shape, which has no
+  `errorCode` or `errorLabel`. `[live 2026-11-29]` The contract documents no
+  maximum below `int32`. `[documented]`
 - `pageSize=2147483648` or larger and `page=2147483648` return a 400 problem
   body. `page=2147483647` returns 200 with an empty page. `[live 2026-11-29]`
 - `limit` is not a server parameter. `limit=2` returned the full result set
@@ -569,9 +572,6 @@ statements above as their tags say.
 - **IDs above 2^53 as real entity IDs.** A `NUMBER` field value above 2^53
   round-trips exactly, but no real entity ID that large has been seen.
 - **Rate limiting.** The 429 body and any `Retry-After` header.
-- **`pageSize` limit on the other paged lists.** The limit of 1000 was observed
-  on four operations; `listBoards`, `listSubitems` and `listTeams` were not
-  probed.
 - **Tenant host.** Whether the generic host ever fails to route for an account,
   and the webhooks 404 on the tenant host, last observed in June 2026.
 - **`UserDetails.customFields` item shape**, marked

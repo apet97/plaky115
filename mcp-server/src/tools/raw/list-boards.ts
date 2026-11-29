@@ -16,7 +16,7 @@ const output = rawOutput;
 export const listBoardsTool: McpToolDefinition = {
   name: "plaky_list_boards",
   title: "List boards",
-  description: "List boards in a Plaky space. Other list operations rejected pageSize above 1000 on 2026-11-29. Compact by default; includeRaw: true adds the full API payload, including field definitions and groups. If rawOmitted is true, retry with a smaller pageSize.",
+  description: "List boards in a Plaky space. The API rejected pageSize above 1000 on 2026-11-29. Compact by default; includeRaw: true adds the full API payload, including field definitions and groups. If rawOmitted is true, retry with a smaller pageSize.",
   scopes: ["read"],
   sensitiveOutput: false,
   annotations: {

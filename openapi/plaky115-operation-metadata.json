@@ -209,7 +209,7 @@
       "method": "GET",
       "path": "/v1/public/spaces/{spaceId}/boards",
       "summary": "List space boards",
-      "description": "List boards in a Plaky space. Other list operations rejected pageSize above 1000 on 2026-11-29.",
+      "description": "List boards in a Plaky space. The API rejected pageSize above 1000 on 2026-11-29.",
       "mcpName": "plaky_list_boards",
       "mcpTitle": "List boards",
       "scopes": [
@@ -2555,7 +2555,7 @@
       "method": "GET",
       "path": "/v1/public/spaces/{spaceId}/boards/{boardId}/items/{itemId}/sub-items",
       "summary": "List subitems",
-      "description": "List subitems under one Plaky item. Other list operations rejected pageSize above 1000 on 2026-11-29.",
+      "description": "List subitems under one Plaky item. The API rejected pageSize above 1000 on 2026-11-29.",
       "mcpName": "plaky_list_subitems",
       "mcpTitle": "List subitems",
       "scopes": [
@@ -2870,7 +2870,7 @@
       "method": "GET",
       "path": "/v1/public/teams",
       "summary": "List workspace teams",
-      "description": "List Plaky teams visible to the API key. Other list operations rejected pageSize above 1000 on 2026-11-29.",
+      "description": "List Plaky teams visible to the API key. The API rejected pageSize above 1000 on 2026-11-29.",
       "mcpName": "plaky_list_teams",
       "mcpTitle": "List teams",
       "scopes": [

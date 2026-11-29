@@ -19,7 +19,7 @@ const output = rawOutput;
 export const listSubitemsTool: McpToolDefinition = {
   name: "plaky_list_subitems",
   title: "List subitems",
-  description: "List subitems under one Plaky item. Other list operations rejected pageSize above 1000 on 2026-11-29. Compact by default; includeRaw: true adds the full API payload, including field values. If rawOmitted is true, retry with a smaller pageSize.",
+  description: "List subitems under one Plaky item. The API rejected pageSize above 1000 on 2026-11-29. Compact by default; includeRaw: true adds the full API payload, including field values. If rawOmitted is true, retry with a smaller pageSize.",
   scopes: ["read"],
   sensitiveOutput: false,
   annotations: {

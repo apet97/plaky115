@@ -87,13 +87,11 @@ class OperationMetadataV2Test < Minitest::Test
       patterns.each { |pattern| assert_match pattern, descriptions.fetch(id), id }
     end
 
-    # pageSize above 1000 was rejected on four operations; the other paged lists say so without claiming it.
-    observed = %w[listItems listSpaces listUsers listItemGroups]
+    # pageSize 1000 was accepted and 1001 rejected on all seven paged operations, so all seven say the same thing.
     paged = %w[listSpaces listBoards listItems listItemGroups listSubitems listTeams listUsers]
     descriptions.each do |id, description|
-      assert_equal observed.include?(id), description.include?("The API rejected pageSize above 1000 on 2026-11-29."), id
-      assert_equal (paged - observed).include?(id),
-                   description.include?("Other list operations rejected pageSize above 1000 on 2026-11-29."), id
+      assert_equal paged.include?(id), description.end_with?(" The API rejected pageSize above 1000 on 2026-11-29."), id
+      refute_includes description, "Other list operations", id
     end
   end
 

@@ -13,7 +13,7 @@ const output = rawOutput;
 export const listTeamsTool: McpToolDefinition = {
   name: "plaky_list_teams",
   title: "List teams",
-  description: "List Plaky teams visible to the API key. Other list operations rejected pageSize above 1000 on 2026-11-29.",
+  description: "List Plaky teams visible to the API key. The API rejected pageSize above 1000 on 2026-11-29.",
   scopes: ["read"],
   sensitiveOutput: false,
   annotations: {

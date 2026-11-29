@@ -1423,7 +1423,7 @@
       "x-plaky115-confirmation": "none"
       "x-plaky115-compact-kind": "board"
       "x-plaky115-sensitive-output": false
-      "description": "List boards in a Plaky space. Other list operations rejected pageSize above 1000 on 2026-11-29."
+      "description": "List boards in a Plaky space. The API rejected pageSize above 1000 on 2026-11-29."
       "x-plaky115-usage-example":
         "title": "List boards"
         "description": "Discover boards in a space before reading or mutating items."
@@ -3371,7 +3371,7 @@
       "x-plaky115-confirmation": "none"
       "x-plaky115-compact-kind": "item"
       "x-plaky115-sensitive-output": false
-      "description": "List subitems under one Plaky item. Other list operations rejected pageSize above 1000 on 2026-11-29."
+      "description": "List subitems under one Plaky item. The API rejected pageSize above 1000 on 2026-11-29."
       "x-plaky115-usage-example":
         "title": "List subitems"
         "description": "Read child items under a parent item."
@@ -3544,7 +3544,7 @@
       "x-plaky115-confirmation": "none"
       "x-plaky115-compact-kind": "raw"
       "x-plaky115-sensitive-output": false
-      "description": "List Plaky teams visible to the API key. Other list operations rejected pageSize above 1000 on 2026-11-29."
+      "description": "List Plaky teams visible to the API key. The API rejected pageSize above 1000 on 2026-11-29."
       "x-plaky115-usage-example":
         "title": "List teams"
         "description": "Resolve teams before assigning person/team fields."

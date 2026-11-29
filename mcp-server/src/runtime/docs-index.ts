@@ -39,7 +39,7 @@ export const docsIndex: PlakyDocsEntry[] = [
     "id": "op:listBoards",
     "kind": "operation",
     "title": "List boards",
-    "text": "List space boards\nList boards in a Plaky space. Other list operations rejected pageSize above 1000 on 2026-11-29.\nPath: GET /v1/public/spaces/{spaceId}/boards\nMCP tool: plaky_list_boards\nScopes: read",
+    "text": "List space boards\nList boards in a Plaky space. The API rejected pageSize above 1000 on 2026-11-29.\nPath: GET /v1/public/spaces/{spaceId}/boards\nMCP tool: plaky_list_boards\nScopes: read",
     "operationId": "listBoards",
     "scopes": [
       "read"
@@ -304,7 +304,7 @@ export const docsIndex: PlakyDocsEntry[] = [
     "id": "op:listSubitems",
     "kind": "operation",
     "title": "List subitems",
-    "text": "List subitems\nList subitems under one Plaky item. Other list operations rejected pageSize above 1000 on 2026-11-29.\nPath: GET /v1/public/spaces/{spaceId}/boards/{boardId}/items/{itemId}/sub-items\nMCP tool: plaky_list_subitems\nScopes: read",
+    "text": "List subitems\nList subitems under one Plaky item. The API rejected pageSize above 1000 on 2026-11-29.\nPath: GET /v1/public/spaces/{spaceId}/boards/{boardId}/items/{itemId}/sub-items\nMCP tool: plaky_list_subitems\nScopes: read",
     "operationId": "listSubitems",
     "scopes": [
       "read"
@@ -335,7 +335,7 @@ export const docsIndex: PlakyDocsEntry[] = [
     "id": "op:listTeams",
     "kind": "operation",
     "title": "List teams",
-    "text": "List workspace teams\nList Plaky teams visible to the API key. Other list operations rejected pageSize above 1000 on 2026-11-29.\nPath: GET /v1/public/teams\nMCP tool: plaky_list_teams\nScopes: read",
+    "text": "List workspace teams\nList Plaky teams visible to the API key. The API rejected pageSize above 1000 on 2026-11-29.\nPath: GET /v1/public/teams\nMCP tool: plaky_list_teams\nScopes: read",
     "operationId": "listTeams",
     "scopes": [
       "read"
