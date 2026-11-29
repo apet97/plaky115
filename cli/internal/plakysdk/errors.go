@@ -1,6 +1,7 @@
 package plakysdk
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -17,14 +18,50 @@ const (
 	MaxErrorDisplayBytes  = 4 * 1024
 )
 
+// MinExactRedactionBytes is the shortest configured API key that is redacted by
+// exact value. Replacing every occurrence of a shorter value would shred
+// unrelated text and mark where the value occurs.
+const MinExactRedactionBytes = 8
+
 var apiKeyPattern = regexp.MustCompile(`plk_[A-Za-z0-9_-]+`)
 
-func RedactSecrets(s string) string {
+// Redactor removes API keys from text: anything shaped like a Plaky key and,
+// when built with NewRedactor, the exact configured key whatever its shape.
+// The zero value redacts by shape only.
+type Redactor struct{ exact *strings.Replacer }
+
+// NewRedactor returns a Redactor that also removes apiKey by exact value, as
+// written and as a JSON string escapes it.
+func NewRedactor(apiKey string) Redactor {
+	if len(apiKey) < MinExactRedactionBytes {
+		return Redactor{}
+	}
+	pairs := []string{apiKey, apiKeyRedactionMarker}
+	var escaped strings.Builder
+	encoder := json.NewEncoder(&escaped)
+	encoder.SetEscapeHTML(false)
+	if err := encoder.Encode(apiKey); err == nil {
+		// Encode writes the quoted string and a newline.
+		if inner := escaped.String()[1 : escaped.Len()-2]; inner != apiKey {
+			pairs = append(pairs, inner, apiKeyRedactionMarker)
+		}
+	}
+	return Redactor{exact: strings.NewReplacer(pairs...)}
+}
+
+// Redact replaces the exact key first: a key whose tail lies outside the key
+// grammar would otherwise lose only its recognizable head.
+func (r Redactor) Redact(s string) string {
+	if r.exact != nil {
+		s = r.exact.Replace(s)
+	}
 	return apiKeyPattern.ReplaceAllString(s, apiKeyRedactionMarker)
 }
 
-func SafeErrorText(s string) string {
-	safe := RedactSecrets(s)
+// SafeErrorText redacts s, escapes control characters and bounds the result.
+// Redaction runs before the bound, so a cut never leaves part of a key.
+func (r Redactor) SafeErrorText(s string) string {
+	safe := r.Redact(s)
 	var out strings.Builder
 	out.Grow(minInt(len(safe), MaxErrorDisplayBytes))
 	for _, r := range safe {
@@ -42,6 +79,12 @@ func SafeErrorText(s string) string {
 	}
 	return out.String()
 }
+
+// RedactSecrets redacts by key shape. Text that may carry the configured key
+// goes through the client's Redactor instead.
+func RedactSecrets(s string) string { return Redactor{}.Redact(s) }
+
+func SafeErrorText(s string) string { return Redactor{}.SafeErrorText(s) }
 
 func minInt(left, right int) int {
 	if left < right {
@@ -123,9 +166,9 @@ func formatStatusError(status int, requestID, message string) string {
 	return fmt.Sprintf("plaky API error (status=%d): %s", status, message)
 }
 
-func decodeError(status int, body []byte, header http.Header) *APIError {
-	redacted := RedactSecrets(string(body))
-	return &APIError{Status: status, Message: redacted, RequestID: header.Get("X-Request-ID"), RetryAfterMs: parseRetryAfter(header.Get("Retry-After"), time.Now()), Body: []byte(redacted)}
+func (r Redactor) decodeError(status int, body []byte, header http.Header) *APIError {
+	redacted := r.Redact(string(body))
+	return &APIError{Status: status, Message: redacted, RequestID: r.Redact(header.Get("X-Request-ID")), RetryAfterMs: parseRetryAfter(header.Get("Retry-After"), time.Now()), Body: []byte(redacted)}
 }
 
 func parseRetryAfter(raw string, now time.Time) *int64 {

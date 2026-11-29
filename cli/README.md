@@ -154,6 +154,11 @@ Status `4` is conservative: a write counts as started once it is handed to the
 HTTP client, so a refused connection also reports `4`. Only a 4xx other than
 408 and 429 proves a write was rejected, and that reports `3`.
 
+Error text, in either format and in the `items-bulk-update` report, replaces
+anything shaped like a Plaky API key with `[REDACTED_PLAKY_API_KEY]`. It also
+replaces the exact configured key, whatever its shape, when the key is at
+least 8 bytes long. Successful response data on stdout is printed as received.
+
 `--json` prints an error as one JSON object on stderr:
 `{"error":{"message":"..."}}`. It adds `category`, `status`, `requestId`, and
 `retryAfterMs` when known, `continuation` for a truncated export, `incomplete`

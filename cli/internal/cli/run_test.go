@@ -107,6 +107,87 @@ func TestBulkUpdateChecksEveryBodyAgainstTheOperationSchemaBeforeWriting(t *test
 	}
 }
 
+// reflectingServer answers every request with the caller's API key in the
+// error body and in X-Request-ID, as a misbehaving upstream or proxy could.
+func reflectingServer(t *testing.T) *httptest.Server {
+	t.Helper()
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		key := r.Header.Get("X-API-Key")
+		message, _ := json.Marshal("bad key " + key)
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("X-Request-ID", "req-"+key)
+		w.WriteHeader(http.StatusForbidden)
+		_, _ = w.Write([]byte(`{"errorCode":4030,"errorLabel":"FORBIDDEN ` + key + `","message":` + string(message) + `,"violations":[{"fieldName":"` + key + `","message":` + string(message) + `}]}`))
+	}))
+	t.Cleanup(server.Close)
+	return server
+}
+
+// The configured key has no recognizable shape here, so only its exact value
+// identifies it. It must not reach stdout, stderr or the JSON envelope from
+// any of the three places a key is configured.
+func TestConfiguredAPIKeyIsRedactedByExactValue(t *testing.T) {
+	const key = "not-a-prefixed-fixture-value"
+	server := reflectingServer(t)
+	batch := filepath.Join(t.TempDir(), "batch.json")
+	if err := os.WriteFile(batch, []byte(`[{"spaceId":1,"boardId":1,"itemId":2,"body":{}}]`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	commands := map[string][]string{
+		"read text":   {"raw", "get-space", "--space-id", "1"},
+		"read json":   {"--json", "raw", "get-space", "--space-id", "1"},
+		"write json":  {"--json", "raw", "create-item", "--space-id", "1", "--board-id", "2", "--body", "{}"},
+		"bulk report": {"--json", "items-bulk-update", "--file", batch},
+	}
+	for source, configure := range map[string]func(t *testing.T, args []string) ([]string, *bytes.Buffer){
+		"environment": func(t *testing.T, args []string) ([]string, *bytes.Buffer) {
+			t.Setenv("PLAKY115_API_KEY", key)
+			return args, nil
+		},
+		"fallback environment": func(t *testing.T, args []string) ([]string, *bytes.Buffer) {
+			t.Setenv("PLAKY115_API_KEY_AUTH", key)
+			return args, nil
+		},
+		"stdin": func(t *testing.T, args []string) ([]string, *bytes.Buffer) {
+			return append([]string{"--api-key-stdin"}, args...), bytes.NewBufferString(key + "\n")
+		},
+		"flag": func(t *testing.T, args []string) ([]string, *bytes.Buffer) {
+			return append([]string{"--api-key", key}, args...), nil
+		},
+	} {
+		for name, command := range commands {
+			t.Run(source+" "+name, func(t *testing.T) {
+				t.Setenv("PLAKY115_API_KEY", "")
+				t.Setenv("PLAKY115_API_KEY_AUTH", "")
+				args, stdin := configure(t, append([]string{"--server-url", server.URL, "--max-retries", "0"}, command...))
+				root, err := NewRootCommand()
+				if err != nil {
+					t.Fatal(err)
+				}
+				var stdout, stderr bytes.Buffer
+				root.SetOut(&stdout)
+				root.SetErr(&stderr)
+				if stdin != nil {
+					root.SetIn(stdin)
+				}
+				root.SetArgs(args)
+				err = root.Execute()
+				if err == nil {
+					t.Fatalf("the reflected failure was not reported; stdout %s", &stdout)
+				}
+				PrintError(&stderr, err, strings.Contains(name, "json") || name == "bulk report")
+				output := stdout.String() + stderr.String()
+				if strings.Contains(output, key) {
+					t.Fatalf("the configured key was printed:\n%s", output)
+				}
+				if !strings.Contains(output, "[REDACTED_PLAKY_API_KEY]") {
+					t.Fatalf("the key was not replaced by the marker:\n%s", output)
+				}
+			})
+		}
+	}
+}
+
 func TestCanceledStdinConsumers(t *testing.T) {
 	for _, args := range [][]string{
 		{"doctor", "--api-key-stdin"},

@@ -49,6 +49,9 @@ type Client struct {
 	writeHTTP       *http.Client
 	preserveNumbers bool
 	onWriteDispatch func()
+	// redactor removes this client's own API key from every error text a
+	// response contributes to.
+	redactor Redactor
 }
 
 func New(opts ClientOptions) (*Client, error) {
@@ -104,7 +107,7 @@ func New(opts ClientOptions) (*Client, error) {
 		}
 		writeHTTP.Transport = singleAttempt
 	}
-	return &Client{opts: opts, http: &clone, writeHTTP: &writeHTTP, baseURL: baseURL, maxRetries: maxRetries}, nil
+	return &Client{opts: opts, http: &clone, writeHTTP: &writeHTTP, baseURL: baseURL, maxRetries: maxRetries, redactor: NewRedactor(opts.APIKey)}, nil
 }
 
 func ParseServerURL(serverURL string) (*url.URL, error) {
@@ -382,7 +385,7 @@ func (c *Client) doOnce(ctx context.Context, req Request, out any) error {
 		if !req.SensitiveOutput {
 			raw, readErr = readResponseBody(resp.Body, resp.ContentLength, c.opts.MaxResponseBytes)
 		}
-		apiErr := decodeError(resp.StatusCode, raw, resp.Header)
+		apiErr := c.redactor.decodeError(resp.StatusCode, raw, resp.Header)
 		if readErr != nil {
 			apiErr.Message = "read response body: " + readErr.Error()
 			apiErr.cause = readErr
@@ -391,9 +394,9 @@ func (c *Client) doOnce(ctx context.Context, req Request, out any) error {
 	}
 	if len(req.ExpectedStatuses) != 0 && !slices.Contains(req.ExpectedStatuses, resp.StatusCode) {
 		if req.Method == http.MethodGet {
-			return &DecodeError{Status: resp.StatusCode, RequestID: SafeErrorText(resp.Header.Get("X-Request-ID")), Message: "decode response: unexpected HTTP status"}
+			return &DecodeError{Status: resp.StatusCode, RequestID: c.redactor.SafeErrorText(resp.Header.Get("X-Request-ID")), Message: "decode response: unexpected HTTP status"}
 		}
-		return &UnexpectedStatusError{Status: resp.StatusCode, RequestID: SafeErrorText(resp.Header.Get("X-Request-ID"))}
+		return &UnexpectedStatusError{Status: resp.StatusCode, RequestID: c.redactor.SafeErrorText(resp.Header.Get("X-Request-ID"))}
 	}
 	if streaming && !upload.complete.Load() {
 		return operationError(req, "write request body", io.ErrUnexpectedEOF)
