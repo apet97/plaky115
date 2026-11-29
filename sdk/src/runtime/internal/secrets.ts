@@ -6,18 +6,29 @@ const MIN_REMEMBERED_KEY_LENGTH = 8;
 const MAX_REMEMBERED_KEYS = 64;
 
 // Configured keys the pattern does not cover in full, least recently used
-// first. Nothing exports this set or a way to read it.
+// first. Nothing exports this set or a way to read it. It serves calls that
+// have no request to ask: redact and redactRecord on their own.
 const rememberedKeys = new Set<string>();
+// Keys of the requests in flight, with the number of requests holding each.
+// A held key is redacted until its last request settles, however many other
+// keys the process uses meanwhile.
+const heldKeys = new Map<string, number>();
 let rememberedForms: readonly string[] | undefined;
 
-export function rememberApiKey(apiKey: string): void {
+// The key as it is matched, or undefined when it is never tracked.
+function trackedKey(apiKey: string): string | undefined {
   const key = apiKey.trim();
-  if (key.length < MIN_REMEMBERED_KEY_LENGTH || PLAKY_API_KEY_REDACTION_MARKER.includes(key)) return;
+  if (key.length < MIN_REMEMBERED_KEY_LENGTH || PLAKY_API_KEY_REDACTION_MARKER.includes(key)) return undefined;
+  return key.replace(PLAKY_API_KEY_PATTERN, "") === "" ? undefined : key;
+}
+
+export function rememberApiKey(apiKey: string): void {
+  const key = trackedKey(apiKey);
+  if (key === undefined) return;
   if (rememberedKeys.delete(key)) {
     rememberedKeys.add(key);
     return;
   }
-  if (key.replace(PLAKY_API_KEY_PATTERN, "") === "") return;
 
   rememberedKeys.add(key);
   if (rememberedKeys.size > MAX_REMEMBERED_KEYS) {
@@ -29,10 +40,46 @@ export function rememberApiKey(apiKey: string): void {
   rememberedForms = undefined;
 }
 
+export type ApiKeyHold = {
+  /** Holds one more key for this request, such as each key a provider returns. */
+  add(apiKey: string): void;
+  /** Lets go of every key added, leaving each as the most recently remembered. */
+  release(): void;
+};
+
+// One per request. Every error and every piece of response metadata the
+// request produces is built while its keys are held.
+export function holdApiKeys(): ApiKeyHold {
+  const keys = new Set<string>();
+  return {
+    add(apiKey) {
+      const key = trackedKey(apiKey);
+      if (key === undefined || keys.has(key)) return;
+      keys.add(key);
+      heldKeys.set(key, (heldKeys.get(key) ?? 0) + 1);
+      rememberedForms = undefined;
+    },
+    release() {
+      for (const key of keys) {
+        const holders = (heldKeys.get(key) ?? 1) - 1;
+        if (holders > 0) heldKeys.set(key, holders);
+        else heldKeys.delete(key);
+        rememberApiKey(key);
+      }
+      keys.clear();
+      rememberedForms = undefined;
+    },
+  };
+}
+
+function isTrackedKey(text: string): boolean {
+  return rememberedKeys.has(text) || heldKeys.has(text);
+}
+
 export function redactSecrets(value: string): string {
   let safe = value;
-  if (rememberedKeys.size > 0) {
-    rememberedForms ??= [...rememberedKeys].flatMap(keyForms).sort((left, right) => right.length - left.length);
+  if (rememberedKeys.size > 0 || heldKeys.size > 0) {
+    rememberedForms ??= [...new Set([...rememberedKeys, ...heldKeys.keys()])].flatMap(keyForms).sort((left, right) => right.length - left.length);
     for (const form of rememberedForms) {
       if (safe.includes(form)) safe = safe.replaceAll(form, PLAKY_API_KEY_REDACTION_MARKER);
     }
@@ -60,7 +107,7 @@ export function redactJsonSecrets(root: unknown): unknown {
     if (typeof value === "string") {
       slot[key] = redactToken(value);
     } else if (typeof value === "number") {
-      if (rememberedKeys.has(String(value))) slot[key] = PLAKY_API_KEY_REDACTION_MARKER;
+      if (isTrackedKey(String(value))) slot[key] = PLAKY_API_KEY_REDACTION_MARKER;
     } else if (Array.isArray(value)) {
       for (let index = 0; index < value.length; index++) pending.push([value, index]);
     } else if (value !== null && typeof value === "object") {
@@ -78,7 +125,7 @@ export function redactJsonSecrets(root: unknown): unknown {
 }
 
 function redactToken(text: string): string {
-  if (DECIMAL_INTEGER.test(text)) return rememberedKeys.has(text) ? PLAKY_API_KEY_REDACTION_MARKER : text;
+  if (DECIMAL_INTEGER.test(text)) return isTrackedKey(text) ? PLAKY_API_KEY_REDACTION_MARKER : text;
   return redactSecrets(text);
 }
 

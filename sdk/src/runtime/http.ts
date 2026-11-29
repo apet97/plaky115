@@ -7,6 +7,7 @@ import type { Interceptors } from "./interceptors.js";
 import type { RateLimitSink } from "./rate-limit.js";
 import type { ApiKeyProvider, FetchLike, HeaderProvider, PlakyApiResponse, QueryParams, ResponseType } from "./types.js";
 import { assertTrustedRequestURL, validateRequestOptions } from "./internal/validation.js";
+import { holdApiKeys, type ApiKeyHold } from "./internal/secrets.js";
 
 export { mergeHeadersInto, resolveHeaders } from "./internal/request-builders.js";
 
@@ -53,7 +54,18 @@ export async function request<T>(req: RawRequest, opts: PlakyRequestOptions): Pr
   return response.data;
 }
 
+// A request holds the key it sends until it settles, so every error and request
+// ID it produces is redacted with that key whatever else the process has seen.
 export async function requestWithResponse<T>(req: RawRequest, opts: PlakyRequestOptions): Promise<PlakyApiResponse<T>> {
+  const keys = holdApiKeys();
+  try {
+    return await send<T>(req, opts, keys);
+  } finally {
+    keys.release();
+  }
+}
+
+async function send<T>(req: RawRequest, opts: PlakyRequestOptions, keys: ApiKeyHold): Promise<PlakyApiResponse<T>> {
   opts[onDispatchPhase]?.("preflight");
   const validated = validateRequestOptions(opts);
   const fetchFn = getFetch(opts.fetch);
@@ -67,7 +79,7 @@ export async function requestWithResponse<T>(req: RawRequest, opts: PlakyRequest
     let status: number | undefined;
     try {
       const url = buildUrl(validated.serverURL, req.path, req.query, req.queryArrayFormat);
-      const headers = await withAttemptDeadline(deadline, Promise.resolve().then(() => buildHeaders(req, opts)));
+      const headers = await withAttemptDeadline(deadline, Promise.resolve().then(() => buildHeaders(req, opts, keys)));
       const body = serializeBody(req.body, headers, req.operationId);
       const init: RequestInit = { method: originalMethod, headers, signal: deadline.signal };
 

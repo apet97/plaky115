@@ -1,18 +1,18 @@
 import { idPathSegment, unpairedSurrogate } from "../../client/path.js";
 import { buildUserAgent } from "../user-agent.js";
-import { rememberApiKey } from "./secrets.js";
+import { rememberApiKey, type ApiKeyHold } from "./secrets.js";
 import type { PlakyRequestOptions, RawRequest } from "../http.js";
 import type { HeaderProvider, QueryParams } from "../types.js";
 
 type HeadersInput = NonNullable<ConstructorParameters<typeof Headers>[0]>;
 type BodyInput = NonNullable<RequestInit["body"]>;
 
-export async function buildHeaders(req: RawRequest, opts: PlakyRequestOptions): Promise<Headers> {
+export async function buildHeaders(req: RawRequest, opts: PlakyRequestOptions, keys?: ApiKeyHold): Promise<Headers> {
   const headers = new Headers();
   headers.set("Accept", "application/json");
   headers.set("User-Agent", opts.userAgent ?? buildUserAgent());
 
-  const apiKey = await resolveApiKey(opts.apiKey);
+  const apiKey = await resolveApiKey(opts.apiKey, keys);
   mergeHeadersInto(headers, await resolveHeaders(opts.headers));
   try {
     headers.set("X-API-Key", apiKey);
@@ -187,12 +187,13 @@ const bodyIdFields = new Map<string, readonly string[]>([
   ["updateItemComment", ["repliesToId"]],
 ]);
 
-async function resolveApiKey(apiKey: PlakyRequestOptions["apiKey"]): Promise<string> {
+async function resolveApiKey(apiKey: PlakyRequestOptions["apiKey"], keys?: ApiKeyHold): Promise<string> {
   const resolved = await (typeof apiKey === "function" ? apiKey() : apiKey);
   if (typeof resolved !== "string" || resolved.trim() === "") {
     throw new Error(INVALID_API_KEY);
   }
   rememberApiKey(resolved);
+  keys?.add(resolved);
   return resolved;
 }
 

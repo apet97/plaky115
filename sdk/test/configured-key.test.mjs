@@ -384,3 +384,82 @@ test("the configured key cannot be read off the client, a resource or an options
   assert.equal(new PlakyClient({ apiKey: provider }).requestOptions().apiKey, provider);
   assert.deepEqual(sent, [key, key, rotated]);
 });
+
+test("a request in flight keeps its own key redacted however many other keys the process uses meanwhile", async () => {
+  const reflect = (key) => new Response(
+    JSON.stringify({ errorCode: key, errorLabel: `LABEL ${key}`, message: `Key ${key} was rejected.`, status: 400, violations: [{ fieldName: key, message: `bad ${key}` }] }),
+    { status: 400, headers: { "content-type": "application/json", "x-request-id": `req-${key}` } });
+  const outcomes = {
+    "an API error": { reply: reflect, type: PlakyApiError },
+    "a decode error": { reply: (key) => new Response(`${key} is not JSON`, { status: 200, headers: { "x-request-id": key } }), type: PlakyDecodeError },
+    "a transport failure": { reply: (key) => { throw new TypeError(`fetch failed for X-API-Key ${key}`, { cause: new RangeError(`socket ${key}`) }); }, type: PlakyConnectionError },
+  };
+  for (const [label, { reply, type }] of Object.entries(outcomes)) {
+    for (const provider of [false, true]) {
+      const key = opaqueKey("in-flight");
+      let release;
+      const held = new Promise((resolve) => { release = resolve; });
+      let started;
+      const reached = new Promise((resolve) => { started = resolve; });
+      const client = new PlakyClient({
+        apiKey: provider ? async () => key : key, serverURL: "https://example.test", maxRetries: 0,
+        fetch: async () => { started(); await held; return reply(key); },
+      });
+      const pending = failure(client.request({ method: "GET", path: "/reflect", operationId: "reflect" }));
+      await reached;
+      for (let index = 0; index < 200; index++) {
+        const other = new PlakyClient({ apiKey: opaqueKey("other"), serverURL: "https://example.test", maxRetries: 0, fetch: async () => Response.json({ id: 1 }) });
+        await other.users.me();
+      }
+      release();
+      const error = await pending;
+      assert.ok(error instanceof type, `${label}: ${error}`);
+      assertNeverPresented(error, key);
+      if (type === PlakyApiError) {
+        assert.equal(error.message, `Key ${MARKER} was rejected.`);
+        assert.equal(error.requestId, `req-${MARKER}`);
+        assert.deepEqual(error.problem.violations, [{ fieldName: MARKER, message: `bad ${MARKER}` }]);
+      }
+      // The request hands its key back as the most recently used one.
+      assert.equal(redact(`after ${key}`), `after ${MARKER}`, label);
+    }
+  }
+});
+
+test("a response received while 200 other keys are in use carries a redacted request ID", async () => {
+  const key = opaqueKey("in-flight");
+  let release;
+  const held = new Promise((resolve) => { release = resolve; });
+  let started;
+  const reached = new Promise((resolve) => { started = resolve; });
+  const client = new PlakyClient({ apiKey: key, serverURL: "https://example.test", fetch: async () => {
+    started();
+    await held;
+    return Response.json({}, { headers: { "x-request-id": `req-${key}` } });
+  } });
+  const pending = client.requestWithResponse({ method: "GET", path: "/ok" });
+  await reached;
+  for (let index = 0; index < 200; index++) new PlakyClient({ apiKey: opaqueKey("other") });
+  release();
+  assert.equal((await pending).requestId, `req-${MARKER}`);
+});
+
+test("context-free redaction knows the 64 most recently used keys and no request in flight is counted against them", async () => {
+  const stale = opaqueKey("stale");
+  new PlakyClient({ apiKey: stale });
+  const inFlight = [];
+  const releases = [];
+  for (let index = 0; index < 100; index++) {
+    const key = opaqueKey("held");
+    const client = new PlakyClient({ apiKey: key, serverURL: "https://example.test", fetch: () => new Promise((resolve) => { releases.push(() => resolve(Response.json({ id: 1 }))); }) });
+    inFlight.push([key, client.users.me()]);
+  }
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(releases.length, 100);
+  for (const [key] of inFlight) assert.equal(redact(key), MARKER);
+  assert.equal(redact(stale), stale);
+  for (const respond of releases) respond();
+  await Promise.all(inFlight.map(([, pending]) => pending));
+  const known = inFlight.filter(([key]) => redact(key) === MARKER);
+  assert.equal(known.length, 64);
+});
