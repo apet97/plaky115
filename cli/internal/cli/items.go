@@ -110,9 +110,9 @@ func newItemsBulkUpdateCommand(getClient clientFactory) *cobra.Command {
 				c, setupErr = getClient(cmd)
 			}
 			results := make([]map[string]any, len(updates))
-			incomplete, attemptedRows := 0, 0
+			outcome := PartialBatchError{Total: len(updates)}
 			for i, u := range updates {
-				row := map[string]any{"itemId": u.ItemID, "attempted": false, "mayHaveCommitted": false}
+				row := map[string]any{"itemId": u.reportedItemID(), "attempted": false, "mayHaveCommitted": false}
 				results[i] = row
 				switch {
 				case validationErrors[i] != "":
@@ -136,24 +136,29 @@ func newItemsBulkUpdateCommand(getClient clientFactory) *cobra.Command {
 					})
 					row["attempted"] = attempted
 					if attempted {
-						attemptedRows++
+						outcome.Attempted++
 					}
 					if err == nil {
 						row["status"] = "completed"
 						continue
 					}
+					// A failed entry does not stop the batch: the next entry is still sent.
 					row["status"], row["detail"] = "failed", FormatError(err)
-					if attempted && !definiteRejection(err) {
+					switch {
+					case attempted && !definiteRejection(err):
 						row["status"], row["mayHaveCommitted"] = "ambiguous", true
+						outcome.Unconfirmed++
+					case attempted:
+						outcome.Rejected++
 					}
 				}
-				incomplete++
+				outcome.Incomplete++
 			}
 			if err := plakydx.EmitJSON(cmd, results); err != nil {
 				return err
 			}
-			if incomplete > 0 {
-				return &PartialBatchError{Incomplete: incomplete, Total: len(results), Attempted: attemptedRows}
+			if outcome.Incomplete > 0 {
+				return &outcome
 			}
 			return ctx.Err()
 		},
@@ -165,9 +170,12 @@ func newItemsBulkUpdateCommand(getClient clientFactory) *cobra.Command {
 	return cmd
 }
 
-// PartialBatchError reports a bulk update with incomplete entries. Attempted
-// counts the entries whose write was sent.
-type PartialBatchError struct{ Incomplete, Total, Attempted int }
+// PartialBatchError reports a bulk update with incomplete entries, counted
+// from the report rows. Attempted counts the entries whose write was sent,
+// whatever its outcome. Rejected counts the sent entries the API refused
+// outright (status "failed" with attempted true) and Unconfirmed those with no
+// confirmed outcome (status "ambiguous").
+type PartialBatchError struct{ Incomplete, Total, Attempted, Rejected, Unconfirmed int }
 
 func (e *PartialBatchError) Error() string {
 	return fmt.Sprintf("bulk update: %d of %d entries incomplete", e.Incomplete, e.Total)
@@ -178,6 +186,27 @@ type bulkUpdate struct {
 	BoardID string
 	ItemID  string
 	Body    any
+	// givenItemID is the entry's itemId as the file states it.
+	givenItemID any
+}
+
+// reportedItemID is the itemId a report row prints. A valid ID is the caller's
+// own digits. An invalid one is printed as given: a number, boolean or null as
+// written, a string as text, and an array or object as its JSON text, with the
+// redaction, escaping and length bound of other error text.
+func (u bulkUpdate) reportedItemID() any {
+	if u.ItemID != "" {
+		return u.ItemID
+	}
+	switch given := u.givenItemID.(type) {
+	case nil, bool, json.Number:
+		return given
+	case string:
+		return plakysdk.SafeErrorText(given)
+	default:
+		text, _ := canonicalJSON(given)
+		return plakysdk.SafeErrorText(text)
+	}
 }
 
 func parseBulkUpdates(cmd *cobra.Command, file string) ([]bulkUpdate, []string, error) {
@@ -206,6 +235,7 @@ func parseBulkUpdates(cmd *cobra.Command, file string) ([]bulkUpdate, []string, 
 		updates[index].SpaceID, details = bulkID(record, "spaceId", path, details)
 		updates[index].BoardID, details = bulkID(record, "boardId", path, details)
 		updates[index].ItemID, details = bulkID(record, "itemId", path, details)
+		updates[index].givenItemID = record["itemId"]
 		body, present := record["body"]
 		if !present {
 			details = append(details, path+"/body: required")

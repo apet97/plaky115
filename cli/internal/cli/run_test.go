@@ -214,7 +214,8 @@ func TestDigitsOnlyKeyLeavesNumbersAndJSONIntact(t *testing.T) {
 		MayHaveCommitted bool
 	}
 	decode(stdout, &report)
-	if code != ExitUncertainWrite || len(report) != 2 || report[0].ItemID != id || report[0].Status != "failed" || !report[0].Attempted || report[0].MayHaveCommitted ||
+	// One entry rejected and one completed: no write is left in doubt.
+	if code != ExitAPI || len(report) != 2 || report[0].ItemID != id || report[0].Status != "failed" || !report[0].Attempted || report[0].MayHaveCommitted ||
 		strings.Contains(report[0].Detail, key) || !strings.Contains(report[0].Detail, marked) ||
 		report[1].ItemID != "7" || report[1].Status != "completed" {
 		t.Fatalf("bulk report: exit %d, %s", code, stdout)
@@ -652,7 +653,7 @@ func TestRunExitCodesSeparateLocalAPIAndUncertainWriteFailures(t *testing.T) {
 		{name: "unknown command", args: []string{"nonsense"}, code: 1},
 		{name: "missing body", args: create("1")[:6], code: 1},
 		{name: "invalid id", args: get("01"), code: 1},
-		{name: "invalid bulk entry", args: []string{"items-bulk-update", "--file", invalidBulk}, code: 1},
+		{name: "invalid bulk entry", args: []string{"items-bulk-update", "--file", invalidBulk}, code: 1, attempted: &no, mayHaveCommitted: &no},
 		{name: "read rejected", args: get("404"), code: 3},
 		{name: "read undecodable", args: get("200"), code: 3},
 		{name: "read unreachable", url: closed.URL, args: get("1"), code: 3},
@@ -662,7 +663,7 @@ func TestRunExitCodesSeparateLocalAPIAndUncertainWriteFailures(t *testing.T) {
 		{name: "write connection lost", args: create("599"), code: 4, attempted: &yes, mayHaveCommitted: &yes},
 		{name: "write undecodable result", args: create("200"), code: 4, attempted: &yes, mayHaveCommitted: &yes},
 		{name: "write unreachable", url: closed.URL, args: create("1"), code: 4, attempted: &yes, mayHaveCommitted: &yes},
-		{name: "bulk applied in part", args: []string{"items-bulk-update", "--file", bulk}, code: 4},
+		{name: "bulk applied in part", args: []string{"items-bulk-update", "--file", bulk}, code: 4, attempted: &yes, mayHaveCommitted: &yes},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			url := test.url

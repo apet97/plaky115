@@ -96,7 +96,12 @@ URL as a bearer capability without persisting it in logs.
 
 Both subscriber flags are repeatable. Omit them to use the board’s creation defaults. Replacing subscriptions sends both lists.
 Use `--clear` to empty both lists and `--confirm` to apply a replacement.
-Bulk update writes an ordered JSON report and exits nonzero when any entry fails.
+Bulk update checks every entry before it writes anything, then sends the
+entries in order and continues past a failed one: an entry answered with an
+error does not stop the entries after it. It writes an ordered JSON report with
+one row per entry (`status` is `completed`, `failed`, `ambiguous`,
+`unattempted`, or `dry-run`) and exits nonzero when any entry is not completed;
+[Exit Status and Errors](#exit-status-and-errors) states which status.
 
 Item search accepts `--limit` (default 200) and reports `data`, `scanned`,
 `matched`, and `truncated`. Resume a truncated search by passing
@@ -178,11 +183,24 @@ Data goes to stdout and diagnostics to stderr.
 | `0` | Success, including `--dry-run` plans and help. |
 | `1` | Any failure not listed below: usage, validation, configuration, or local I/O error; cancellation before a write was started; or an export stopped by `--max-items`/`--max-bytes`. |
 | `3` | The API request failed: an HTTP error status, an unreachable host or timeout, or a response that could not be read or decoded or that breaks the response contract (for example a `boards` value that is not an array). No write is left in doubt. |
-| `4` | A write was started and its outcome is unconfirmed (timeout, connection failure, cancellation, HTTP 408/429/5xx, an undocumented 2xx, or an unreadable or contract-breaking result), or `items-bulk-update` stopped after starting at least one write. Check the item or the bulk report before retrying. |
+| `4` | A write was started and its outcome is unconfirmed (timeout, connection failure, cancellation, HTTP 408/429/5xx, an undocumented 2xx, or an unreadable or contract-breaking result). Check the item or the bulk report before retrying. |
 
 Status `4` is conservative: a write counts as started once it is handed to the
 HTTP client, so a refused connection also reports `4`. Only a 4xx other than
 408 and 429 proves a write was rejected, and that reports `3`.
+
+`items-bulk-update` reports the worst outcome among its entries by the same
+rule, read from the report rows:
+
+| Batch outcome | Status |
+| --- | --- |
+| Every entry `completed`, or a `--dry-run`. | `0` |
+| No entry was rejected by the API and none is `ambiguous`: an entry failed validation or the client could not be set up (nothing is sent), or the run was cancelled between entries (the rest are `unattempted`). | `1` |
+| The API rejected at least one entry (`failed` with `attempted: true`) and no entry is `ambiguous`, whether the other entries completed or were rejected too. | `3` |
+| At least one entry is `ambiguous`: its write was sent and has no confirmed outcome. | `4` |
+
+A status of `1` or `3` therefore does not mean that nothing was written: the
+rows with `status: "completed"` were applied.
 
 Error text, in either format and in the `items-bulk-update` report, replaces
 anything shaped like a Plaky API key with `[REDACTED_PLAKY_API_KEY]`. It also
@@ -193,9 +211,14 @@ printed as received.
 
 `--json` prints an error as one JSON object on stderr:
 `{"error":{"message":"..."}}`. It adds `category`, `status`, `requestId`, and
-`retryAfterMs` when known, `continuation` for a truncated export, `incomplete`
-and `total` for a bulk update, and `attempted` with `mayHaveCommitted` once a
-write was started. When the API's error body states them, it also adds `code`
+`retryAfterMs` when known, `continuation` for a truncated export, and
+`attempted` with `mayHaveCommitted` once a write was started. A bulk update
+that leaves an entry incomplete always prints `"category":"partial"` with
+`incomplete`, `total`, `attempted` and `mayHaveCommitted`: `incomplete` counts
+the rows that are not `completed`, `attempted` is true when at least one
+entry's write was sent, and `mayHaveCommitted` is true when at least one row is
+`ambiguous`. `total - incomplete` entries completed, and `mayHaveCommitted:
+false` says only that no outcome is in doubt. When the API's error body states them, it also adds `code`
 (the numeric `errorCode`), `label` (the `errorLabel`), and `violations` (at
 most 100 entries of `{"fieldName":"...","message":"..."}`). A problem-details
 body (`detail`, `instance`, `status`, `title`) states none of the three, and a
@@ -206,8 +229,12 @@ are always valid JSON, and a number in them (`code`, `status`, `total`) is
 never altered, even when the configured key is all digits and those digits
 occur in it. `message` and `detail` quote the response body as text, where the
 same digits are replaced: read `code`, `label` and `violations`, not the quoted
-body. An `itemId` in the report is the caller's own input and is printed as
-given.
+body. An `itemId` in the report is the caller's own input. A valid one is
+printed as given, as a string of its digits. One that is not an ID is printed
+too, so the row can be matched to the file: a number, `true`, `false` or `null`
+as written (`null` also when the entry has no `itemId`), a string as text, and
+an array or object as its JSON text, the last two with the redaction, escaping
+and length bound of other error text.
 
 ## See Also
 

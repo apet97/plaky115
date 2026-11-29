@@ -93,6 +93,10 @@ func printErrorJSON(w io.Writer, err error, writeSent, uncertain bool) {
 		envelope["category"] = "partial"
 		envelope["incomplete"] = partial.Incomplete
 		envelope["total"] = partial.Total
+		// Derived from the report rows: whether any entry's write was sent,
+		// and whether any sent entry has no confirmed outcome.
+		envelope["attempted"] = partial.Attempted > 0
+		envelope["mayHaveCommitted"] = partial.Unconfirmed > 0
 	}
 	var truncated *exportTruncatedError
 	if errors.As(err, &truncated) {
