@@ -1,6 +1,3 @@
-// Consumer-style checks: everything here must compile without `as`, `!` or a
-// manual guard, under the `strict` + `exactOptionalPropertyTypes` settings this
-// package is built and type-tested with.
 import { expectAssignable, expectError, expectType } from "tsd";
 import {
   PlakyClient,
@@ -38,9 +35,6 @@ import {
 declare const client: PlakyClient;
 type Schemas = PlakyOpenApiComponents["schemas"];
 
-// Response shapes against the accepted contract. `Drift` names every contract
-// property a hand-written shape omits, types non-nullable although the contract
-// allows `null`, or widens to `unknown`.
 type Keys<T> = T extends unknown ? keyof T : never;
 type Prop<T, K extends PropertyKey> = T extends unknown ? (K extends keyof T ? T[K] : never) : never;
 type Drift<Contract, Shape> = Exclude<Keys<Contract>, Keys<Shape>> | {
@@ -71,7 +65,6 @@ expectType<never>({} as Drift<Schemas["TeamResponse"], TeamShape>);
 expectType<never>({} as Drift<Schemas["TeamShortResponse"], TeamShortShape>);
 expectType<never>({} as Drift<Schemas["FolderResponse"], FolderShape>);
 
-// Board field definitions narrow to the configuration of their attribute type.
 const board = await client.boards.get({ spaceId: 1, boardId: 2 });
 expectType<ExactId | undefined>(board.defaultValues?.groupId);
 for (const field of board.fields ?? []) {
@@ -90,7 +83,6 @@ for (const field of board.fields ?? []) {
   if (field.type === "TIMELINE") expectType<boolean | undefined>(field.configuration?.showTime);
 }
 
-// A returned user has typed details. Response shapes stay open; request filters stay closed.
 const me = await client.users.me();
 expectType<string | null | undefined>(me.details?.title);
 
@@ -115,8 +107,6 @@ expectError(client.users.list({ type: "GUEST" }));
 expectError(client.items.list({ spaceId: 1, boardId: 2, expand: ["formula"] }));
 expectError(client.items.list({ spaceId: 1, boardId: 2, subitemsBehaviour: "FLATTEN" }));
 
-// Optional inputs accept a value that may be undefined, so wrappers can pass
-// their own optional arguments straight through.
 declare const count: number | undefined;
 declare const text: string | undefined;
 declare const flag: boolean | undefined;
