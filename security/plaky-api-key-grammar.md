@@ -43,7 +43,9 @@ guarantees that a credential has the shape above. The rule is the same in
 `test/fixtures/security/plaky-configured-key-cases.json` is the shared corpus
 for this rule. Its `description` and `rule` fields state the case format and
 the rule, and its parts are joined at run time like those of the pattern
-corpus. `cli/internal/plakysdk/errors_test.go` loads it today.
+corpus. `cli/internal/plakysdk/errors_test.go` and
+`sdk/test/configured-key-corpus.test.mjs` both load it, so the two toolkits
+are held to the same expected output for every case.
 
 The two implementations differ in what they hold and in how they treat
 structured data, which the corpus does not cover:

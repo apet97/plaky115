@@ -59,7 +59,8 @@ operation's docs-index entry, so it carries the safety facts a caller needs
 before a write, such as a cascade or a value that clears data. Keep it to a
 few short sentences because every MCP client loads it. The generator rejects
 `x-plaky115-mcp.description` and a missing description, so a second copy
-cannot drift. Raw CLI help shows the `summary` only.
+cannot drift. Raw CLI help shows the `summary` as its
+short line and the `description` as its long text.
 
 The MCP generator adds an optional `includeRaw` argument, and one sentence
 about it to the tool description, to every raw tool whose result is compacted:
