@@ -239,16 +239,11 @@ async function normalizeFetchBody(rawBody) {
 async function normalizeMultipart(formData) {
   const entries = [...formData.entries()];
   assert.equal(entries.length, 1, `multipart request must contain exactly one part, received ${entries.length}`);
-  const [[partName, file]] = entries;
-  assert.notEqual(typeof file, "string", "multipart file part must be binary");
-  const bytes = Buffer.from(await file.arrayBuffer());
-  return {
-    partName,
-    fileName: file.name,
-    contentType: file.type,
-    size: bytes.length,
-    sha256: createHash("sha256").update(bytes).digest("hex"),
-  };
+  assert.notEqual(typeof entries[0][1], "string", "multipart file part must be binary");
+  // The platform's own serialization: the bytes fetch sends for this FormData,
+  // read the way the CLI's bytes are read.
+  const serialized = new Response(formData);
+  return normalizeMultipartBytes(Buffer.from(await serialized.arrayBuffer()), serialized.headers.get("content-type"));
 }
 
 function normalizeMultipartBytes(rawBytes, contentType) {
@@ -278,6 +273,8 @@ function normalizeMultipartBytes(rawBytes, contentType) {
   return {
     partName,
     fileName,
+    // The header line as sent: a name can be spelled several ways that parse alike.
+    disposition: `form-data;${disposition[1]}`,
     contentType: partContentType,
     size: bytes.length,
     sha256: createHash("sha256").update(bytes).digest("hex"),
@@ -535,6 +532,12 @@ function uploadName(fileName, expect) {
     name: `uploadItemFile file name ${JSON.stringify(fileName)}`, operationId: "uploadItemFile", expect,
     mcp: { fileBase64: uploadBytes, fileName }, cli: ["--file", UPLOAD, "--filename", fileName],
   };
+}
+
+// The part header both surfaces send for an accepted file name: raw UTF-8 in a
+// quoted filename, with a double quote percent-encoded, as fetch writes it.
+function uploadHeader(fileName, written = fileName) {
+  return { ...uploadName(fileName, "accept"), disposition: `form-data; name="file"; filename="${written}"` };
 }
 
 // The CLI receives the JSON text and MCP receives what a JSON client would
@@ -806,6 +809,14 @@ const DECISION_PROBES = [
   uploadName("..", "reject"),
   uploadName("...", "accept"),
   uploadName(".hidden", "accept"),
+  uploadHeader("report.pdf"),
+  uploadHeader("résumé.pdf"),
+  uploadHeader("日本語.txt"),
+  uploadHeader(`${astral} notes.txt`),
+  uploadHeader('we"ird.txt', "we%22ird.txt"),
+  uploadHeader("a b;c=d.txt"),
+  uploadHeader("100%25.txt"),
+  uploadHeader("utf-8''name.txt"),
   // A renamed file follows the upload file-name rule (request.fileNameProperties):
   // no dot segment, slash, backslash or control character, and at most 255
   // UTF-8 bytes.
@@ -901,6 +912,10 @@ describe("raw CLI and raw MCP reach the same decision", () => {
           if (result.decision === "accept") assert.deepEqual(result.requests[0].body, probe.wire);
         }
       }
+      if (probe.disposition !== undefined) {
+        assert.deepEqual({ mcp: mcp.requests[0].body.disposition, cli: cli.requests[0].body.disposition },
+          { mcp: probe.disposition, cli: probe.disposition });
+      }
       // Parsed JSON hides how a character was spelled, so these rows compare the text sent.
       if (probe.wireText !== undefined) assert.deepEqual({ mcp: mcp.texts[0], cli: cli.texts[0] }, { mcp: probe.wireText, cli: probe.wireText });
     });
@@ -926,7 +941,7 @@ for (const [surface, capture] of [["SDK", captureSdk], ["MCP", captureMcp], ["CL
         assert.equal(request.bodyKind, op.requestKind);
         if (op.requestKind === "multipart") {
           assert.deepEqual(request.body, {
-            partName: "file", fileName: "parity.txt", contentType: "text/plain", size: 6,
+            partName: "file", fileName: "parity.txt", disposition: 'form-data; name="file"; filename="parity.txt"', contentType: "text/plain", size: 6,
             sha256: createHash("sha256").update("parity").digest("hex"),
           });
         } else {

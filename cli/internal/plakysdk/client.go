@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"io"
 	"math"
-	"mime"
 	"mime/multipart"
 	"net"
 	"net/http"
@@ -490,9 +489,10 @@ func prepareRequestBody(ctx context.Context, req Request) (io.ReadCloser, string
 	var framing bytes.Buffer
 	writer := multipart.NewWriter(&framing)
 	header := make(textproto.MIMEHeader)
-	header.Set("Content-Disposition", mime.FormatMediaType("form-data", map[string]string{
-		"name": fieldName, "filename": m.FileName,
-	}))
+	// Written by hand in the form fetch sends. mime.FormatMediaType would turn a
+	// non-ASCII name into filename*=utf-8''..., which RFC 7578 section 4.2 rules
+	// out for multipart/form-data, and would backslash-escape a quote.
+	header.Set("Content-Disposition", `form-data; name="`+formDataParameter.Replace(fieldName)+`"; filename="`+formDataParameter.Replace(m.FileName)+`"`)
 	header.Set("Content-Type", contentType)
 	if _, err := writer.CreatePart(header); err != nil {
 		return nil, "", err
@@ -511,6 +511,10 @@ func prepareRequestBody(ctx context.Context, req Request) (io.ReadCloser, string
 	})
 	return body, writer.FormDataContentType(), nil
 }
+
+// formDataParameter escapes a form-data name or file name as the WHATWG
+// multipart/form-data encoding does. Every other character is sent as UTF-8.
+var formDataParameter = strings.NewReplacer(`"`, "%22", "\r", "%0D", "\n", "%0A")
 
 type multipartRequestBody struct {
 	ctx         context.Context
