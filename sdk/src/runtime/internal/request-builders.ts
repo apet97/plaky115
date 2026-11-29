@@ -34,16 +34,20 @@ export async function buildHeaders(req: RawRequest, opts: PlakyRequestOptions): 
 
 const defaultArrayFormat: NonNullable<RawRequest["queryArrayFormat"]> = { expand: "comma" };
 
+// URL and URLSearchParams replace an unpaired surrogate with U+FFFD without
+// saying so, so a path, query name or query value that has one is refused.
 export function buildUrl(server: string, path: string, query?: QueryParams, arrayFormat?: RawRequest["queryArrayFormat"]): string {
+  if (!path.isWellFormed()) throw unpairedSurrogate("path contains");
   const base = server.endsWith("/") ? server : `${server}/`;
   const url = new URL(path.replace(/^\//, ""), base);
 
   if (query) {
     for (const [key, value] of Object.entries(query)) {
       if (value === undefined || value === null) continue;
+      if (isQueryArray(value) && value.length === 0) continue;
+      if (!key.isWellFormed()) throw unpairedSurrogate(QUERY_NAME_OR_VALUE);
 
       if (isQueryArray(value)) {
-        if (value.length === 0) continue;
         if ((arrayFormat?.[key] ?? defaultArrayFormat[key]) === "comma") {
           url.searchParams.set(key, value.map(formatQueryValue).join(","));
         } else {
@@ -74,7 +78,11 @@ export function mergeHeadersInto(target: Headers, source?: HeadersInput): void {
 
 export function serializeBody(body: unknown, headers: Headers, operationId?: string): BodyInput | undefined {
   if (body === undefined || body === null) return undefined;
-  if (isBodyInit(body)) return body;
+  if (isBodyInit(body)) {
+    // fetch encodes a string body as UTF-8 and would replace the surrogate with U+FFFD.
+    if (typeof body === "string" && !body.isWellFormed()) throw unpairedSurrogate("body is a string with");
+    return body;
+  }
 
   if (!headers.has("Content-Type")) {
     headers.set("Content-Type", "application/json");
@@ -96,40 +104,61 @@ export function serializeBody(body: unknown, headers: Headers, operationId?: str
     } else {
       token = stringifyJsonBody(value);
     }
-    if (token !== undefined) entries.push(`${JSON.stringify(key)}:${token}`);
+    if (token === undefined) continue;
+    if (!key.isWellFormed()) throw unpairedSurrogate(BODY_PROPERTY_NAME);
+    entries.push(`${JSON.stringify(key)}:${token}`);
   }
   return `{${entries.join(",")}}`;
 }
 
 // The one JSON encoder for request bodies and for the plan snapshots taken of
-// them. JSON.stringify writes null for values JSON cannot carry: NaN or
-// Infinity, an invalid Date (its toJSON returns null), and undefined, a
-// function or a symbol as an array element. The API reads null as a request to
-// clear the value, so each of these is refused here, during the single
-// serialization pass. An object property that holds undefined, a function or a
-// symbol is omitted from the output, not sent as null, and is left alone. The
-// replacer returns every value unchanged, so all other output is what
+// them. It refuses, during the single serialization pass, two kinds of value
+// that would not arrive as the caller wrote them.
+//
+// JSON.stringify writes null for values JSON cannot carry: NaN or Infinity, an
+// invalid Date (its toJSON returns null), and undefined, a function or a symbol
+// as an array element. The API reads null as a request to clear the value. An
+// object property that holds undefined, a function or a symbol is omitted from
+// the output, not sent as null, and is left alone.
+//
+// A string or property name with an unpaired surrogate is not well-formed
+// Unicode. JSON.stringify escapes the surrogate and other encoders replace it
+// with U+FFFD, so what is stored would depend on the surface that sent it.
+//
+// The replacer returns every value unchanged, so all other output is what
 // JSON.stringify alone produces.
 export function stringifyJsonBody(value: unknown): string {
-  return JSON.stringify(value, refuseSilentNull);
+  return JSON.stringify(value, refuseUnfaithfulValue);
 }
 
 // JSON.stringify calls the replacer with the holder as `this` and with the
 // value after toJSON has run, so `this[key]` is still the original value.
-function refuseSilentNull(this: unknown, key: string, value: unknown): unknown {
+function refuseUnfaithfulValue(this: unknown, key: string, value: unknown): unknown {
+  const omitted = value === undefined || typeof value === "function" || typeof value === "symbol";
   let found: string | undefined;
   if ((typeof value === "number" || value instanceof Number) && !Number.isFinite(Number(value))) {
     found = "NaN or Infinity";
   } else if (value === null) {
     const original = (this as Record<string, unknown>)[key];
     if (original instanceof Date && Number.isNaN(original.getTime())) found = "an invalid Date";
-  } else if (Array.isArray(this) && (value === undefined || typeof value === "function" || typeof value === "symbol")) {
+  } else if (omitted && Array.isArray(this)) {
     found = `${value === undefined ? "undefined" : typeof value === "function" ? "a function" : "a symbol"} in an array`;
   }
   if (found !== undefined) {
     throw new TypeError(`Request body contains ${found}, which JSON sends as null; pass null to clear a value`);
   }
+  if (!omitted && !key.isWellFormed()) throw unpairedSurrogate(BODY_PROPERTY_NAME);
+  if ((typeof value === "string" || value instanceof String) && !String(value).isWellFormed()) {
+    throw unpairedSurrogate("body contains a string with");
+  }
   return value;
+}
+
+const BODY_PROPERTY_NAME = "body contains a property name with";
+
+// Names the request part and never echoes the value.
+function unpairedSurrogate(where: string): TypeError {
+  return new TypeError(`Request ${where} an unpaired surrogate, which is not well-formed Unicode`);
 }
 
 const bodyIdFields = new Map<string, readonly string[]>([
@@ -160,8 +189,12 @@ function setContentTypeIfNeeded(body: unknown, headers: Headers): void {
   }
 }
 
+const QUERY_NAME_OR_VALUE = "query contains a name or value with";
+
 function formatQueryValue(value: string | number | boolean | Date): string {
-  return value instanceof Date ? value.toISOString() : String(value);
+  const text = value instanceof Date ? value.toISOString() : String(value);
+  if (!text.isWellFormed()) throw unpairedSurrogate(QUERY_NAME_OR_VALUE);
+  return text;
 }
 
 function isQueryArray(value: QueryParams[string]): value is readonly (string | number | boolean | Date)[] {

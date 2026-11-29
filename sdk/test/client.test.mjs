@@ -732,3 +732,128 @@ test("bulkUpdateItems reports a silent null as failed and unattempted and keeps 
     assert.equal(writes.length, 1, found);
   }
 });
+
+const loneSurrogates = ["a\ud800b", "\udc00", "tail \ud83d", "\ude00 head", "\u{1f600}\ud83d\u{1f600}"];
+const unpaired = what => error => error instanceof TypeError &&
+  error.message === `Request ${what} an unpaired surrogate, which is not well-formed Unicode`;
+const unpairedString = unpaired("body contains a string with");
+const unpairedName = unpaired("body contains a property name with");
+const badFileName = error => error.name === "UploadValidationError" && error.code === "invalid-filename" &&
+  error.message === "fileName must be well-formed Unicode; it contains an unpaired surrogate.";
+
+test("a JSON body string or property name with an unpaired surrogate is refused before any request", async () => {
+  const { client, seen, options } = countingClient();
+  const group = { spaceId: 1, boardId: 2, body: { color: "#112233", ranking: "a" } };
+  const echo = { method: "POST", path: "/v1/public/echo" };
+  for (const text of loneSurrogates) {
+    assert.equal(text.isWellFormed(), false);
+    const strings = [
+      () => client.items.updateField({ ...scope, itemFieldKey: "text-1", body: { value: text } }, options),
+      () => client.items.updateField({ ...scope, itemFieldKey: "text-1", body: { value: { nested: [text] } } }, options),
+      () => client.items.updateFields({ ...scope, body: { Notes: text } }, options),
+      () => client.items.updateFields({ ...scope, dryRun: true, body: { Notes: text } }, options),
+      () => client.items.create({ ...scope, body: { title: text } }, options),
+      () => client.items.create({ ...scope, dryRun: true, body: { title: text } }, options),
+      () => client.items.create({ ...scope, body: { title: "t", fields: { Notes: [text] } } }, options),
+      () => client.itemGroups.create({ ...group, body: { ...group.body, title: text } }, options),
+      () => client.itemGroups.update({ ...group, itemGroupId: 4, body: { ...group.body, title: text } }, options),
+      () => client.comments.create({ ...scope, body: { text } }, options),
+      () => client.comments.update({ ...scope, itemCommentId: 5, body: { text } }, options),
+      () => client.itemFiles.update({ ...scope, itemFileId: 6, body: { name: "a.txt", description: text } }, options),
+      () => client.request({ ...echo, body: [text] }, options),
+      () => client.request({ ...echo, body: { value: new String(text) } }, options),
+      () => client.request({ ...echo, operationId: "createItemComment", body: { text } }, options),
+    ];
+    for (const [index, run] of strings.entries()) await assert.rejects(async () => run(), unpairedString, `string ${index}`);
+    const names = [
+      () => client.items.updateField({ ...scope, itemFieldKey: "text-1", body: { value: { [text]: 1 } } }, options),
+      () => client.items.updateFields({ ...scope, body: { [text]: 1 } }, options),
+      () => client.items.updateFields({ ...scope, dryRun: true, body: { [text]: null } }, options),
+      () => client.items.create({ ...scope, body: { title: "t", fields: { [text]: "x" } } }, options),
+      () => client.items.create({ ...scope, dryRun: true, body: { title: "t", fields: { [text]: "x" } } }, options),
+      () => client.request({ ...echo, body: { nested: [{ [text]: false }] } }, options),
+      () => client.request({ ...echo, operationId: "createItemComment", body: { text: "hi", [text]: 1 } }, options),
+    ];
+    for (const [index, run] of names.entries()) await assert.rejects(async () => run(), unpairedName, `name ${index}`);
+    await assert.rejects(async () => client.itemFiles.update({ ...scope, itemFileId: 6, body: { name: `${text}.txt` } }, options), badFileName);
+  }
+  assert.deepEqual(seen, { fetch: [], interceptor: 0, dispatch: 0 });
+});
+
+test("an unpaired surrogate in a path, query, raw string body or upload file name is refused before any request", async () => {
+  const { client, seen, options } = countingClient();
+  for (const text of loneSurrogates) {
+    await assert.rejects(client.request({ method: "GET", path: `/v1/public/${text}` }, options), unpaired("path contains"));
+    for (const query of [{ emails: [text] }, { email: text }, { [text]: "x" }, { emails: ["a@example.test", text] }]) {
+      await assert.rejects(client.request({ method: "GET", path: "/v1/public/users", query }, options),
+        unpaired("query contains a name or value with"));
+    }
+    await assert.rejects(async () => client.users.list({ emails: [text] }, options), unpaired("query contains a name or value with"));
+    await assert.rejects(client.request({ method: "POST", path: "/v1/public/echo", body: `{"t":"${text}"}` }, options),
+      unpaired("body is a string with"));
+    await assert.rejects(client.itemFiles.upload({ ...scope, file: new Blob(["x"]), fileName: `${text}.txt` }, options), badFileName);
+    // The File constructor has already replaced the surrogate with U+FFFD, so the SDK never sees it.
+    assert.equal(new File(["x"], `${text}.txt`).name.isWellFormed(), true);
+    // These two were already refused by the platform: encodeURIComponent and Headers reject the value.
+    await assert.rejects(async () => client.items.updateField({ ...scope, itemFieldKey: text, body: { value: 1 } }, options), URIError);
+    await assert.rejects(client.items.updateFields({ ...scope, body: { F: 1 } }, { ...options, idempotencyKey: text }),
+      error => error instanceof TypeError && !error.message.includes(text));
+  }
+  assert.deepEqual(seen, { fetch: [], interceptor: 0, dispatch: 0 });
+});
+
+test("well-formed strings, astral characters, U+FFFD and control characters reach the wire byte for byte", async () => {
+  const { client, seen, options } = countingClient();
+  const sent = [
+    ["\u{1f600}", '"\u{1f600}"'], ["😀", '"\u{1f600}"'], ["a�b", '"a�b"'], ["\u0000\u001f\n\t\"\\", '"\\u0000\\u001f\\n\\t\\"\\\\"'],
+    ["  \u007f", '"  \u007f"'], ["", '""'], [new String("\u{1f600}"), '"\u{1f600}"'],
+    [{ "\u{1f600}�": ["\u{10ffff}"] }, '{"\u{1f600}�":["\u{10ffff}"]}'],
+  ];
+  for (const [value] of sent) {
+    await client.items.updateField({ ...scope, itemFieldKey: "f", body: { value } }, options);
+    await client.items.updateFields({ ...scope, body: { Field: value } }, options);
+  }
+  assert.deepEqual(seen.fetch, sent.flatMap(([, token]) => [["PATCH", `{"value":${token}}`], ["PATCH", `{"Field":${token}}`]]));
+  await client.items.updateFields({ ...scope, body: { Kept: 1, ["a\ud800b"]: undefined } }, options);
+  assert.deepEqual(seen.fetch.at(-1), ["PATCH", '{"Kept":1}']);
+
+  const urls = [];
+  const reader = new PlakyClient({ apiKey: "fixture", serverURL: "https://example.test",
+    fetch: async (url, init) => { urls.push([String(url), init.body]); return Response.json({ id: 1 }, { status: init.method === "POST" ? 201 : 200 }); } });
+  await reader.request({ method: "GET", path: "/v1/public/\u{1f600}", query: { "n�": "\u{1f600} �" } });
+  await reader.request({ method: "POST", path: "/v1/public/echo", body: '{"t":"\u{1f600}�"}', expectedStatuses: [201] });
+  await reader.itemFiles.upload({ ...scope, file: new Blob(["x"]), fileName: "\u{1f600}�.txt" });
+  assert.equal(urls[0][0], "https://example.test/v1/public/%F0%9F%98%80?n%EF%BF%BD=%F0%9F%98%80+%EF%BF%BD");
+  assert.equal(urls[1][1], '{"t":"\u{1f600}�"}');
+  assert.equal(urls[2][1].get("file").name, "\u{1f600}�.txt");
+});
+
+test("bulkUpdateItems reports an unpaired surrogate as failed and unattempted and keeps the completed prefix", async () => {
+  for (const [body, refused] of [[{ Notes: "a\ud800b" }, unpairedString], [{ ["a\ud800b"]: 1 }, unpairedName]]) {
+    const writes = [];
+    const client = new PlakyClient({ apiKey: "fixture", serverURL: "https://example.test", fetch: async (url, init) => {
+      const { pathname } = new URL(url);
+      if (init.method !== "GET") writes.push([pathname, init.body]);
+      return Response.json({ id: Number(pathname.split("/").findLast((part) => /^\d+$/.test(part))) });
+    } });
+    const updates = [{ itemId: 11, body: { Estimate: 1 } }, { itemId: 12, body }, { itemId: 13, body: { Estimate: 3 } }];
+    const shape = receipts => receipts.map(receipt =>
+      [receipt.status, receipt.attempted, receipt.mayHaveCommitted, receipt.phase, receipt.targetIds.itemId, receipt.error?.name]);
+
+    const stopped = await bulkUpdateItems(client, { space: 1, board: 2, updates, throwOnError: true }).then(assert.fail, error => error);
+    assert.ok(stopped instanceof PlakyPartialMutationError, String(stopped));
+    assert.equal(stopped.failedIndex, 1);
+    assert.ok(refused(stopped.cause), String(stopped.cause));
+    assert.deepEqual(shape(stopped.receipts), [
+      ["completed", true, false, "completed", "11", undefined],
+      ["failed", false, false, "preflight", "12", "TypeError"],
+      ["planned", false, false, "preflight", "13", undefined],
+    ]);
+    assert.ok(refused(new TypeError(stopped.receipts[1].error.message)));
+    assert.deepEqual(writes, [["/v1/public/spaces/1/boards/2/items/11/fields", '{"Estimate":1}']]);
+
+    const preview = await bulkUpdateItems(client, { space: 1, board: 2, updates, dryRun: true });
+    assert.deepEqual(shape(preview).map(([status, attempted]) => [status, attempted]), [["planned", false], ["failed", false], ["planned", false]]);
+    assert.equal(writes.length, 1);
+  }
+});

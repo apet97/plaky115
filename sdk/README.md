@@ -124,6 +124,14 @@ from the request, as before. A body nested too deeply to check, a few thousand
 levels depending on the runtime's stack, is rejected with a `RangeError`, also
 before any request.
 
+A string with an unpaired surrogate (`"a\ud800b"`) is not well-formed Unicode,
+and encoders disagree about it: `JSON.stringify` writes an escape, while URLs,
+form data and other toolkits substitute U+FFFD. The SDK refuses one before any
+request, with a `TypeError`, in a JSON body or dry-run plan (string values and
+property names), a request path, a query name or value, and a raw string body.
+An upload or rename file name is refused with `UploadValidationError`. Use
+`text.toWellFormed()` first if replacing the surrogate is what you want.
+
 Item Groups are paged and expose typed helpers for all six public operations:
 
 - `client.itemGroups.list`, `client.itemGroups.iterate`, and

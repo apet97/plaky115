@@ -67,6 +67,15 @@ export function validateUploadFileName(fileName: unknown): string {
       "fileName must not contain slash or control characters.",
     );
   }
+  // FormData and TextEncoder replace an unpaired surrogate with U+FFFD, so the
+  // stored name would differ from the one given.
+  if (!fileName.isWellFormed()) {
+    throw new UploadValidationError(
+      "invalid-filename",
+      "fileName",
+      "fileName must be well-formed Unicode; it contains an unpaired surrogate.",
+    );
+  }
   if (new TextEncoder().encode(fileName).byteLength > MAX_UPLOAD_FILENAME_BYTES) {
     throw new UploadValidationError(
       "invalid-filename",
