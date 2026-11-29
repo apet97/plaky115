@@ -289,6 +289,18 @@ func TestItemsExportResumesBeyondThePageCapNumber(t *testing.T) {
 	if err != nil || stdout != "{\"id\":1}\n{\"id\":2}\n" {
 		t.Fatalf("resumed export = %q, err %v", stdout, err)
 	}
+
+	// The valve still stops a listing that never ends, after that many reads.
+	requests := 0
+	useWorkflowTransport(t, func(*http.Request) (*http.Response, error) {
+		requests++
+		return workflowResponse(200, `{"data":[{"id":1}],"hasMore":true}`), nil
+	})
+	_, _, err = executeRootStreams(t, nil,
+		"items-export", "--space-id", "1", "--board-id", "2", "--page-size", "1", "--page", "5", "--max-items", "20000")
+	if err == nil || err.Error() != "pagination aborted after 10000 pages" || requests != maxPaginationPages {
+		t.Fatalf("runaway export made %d requests, err %v", requests, err)
+	}
 }
 
 func TestItemsExportCSVFetchesBoardBeforeStreamingRows(t *testing.T) {
