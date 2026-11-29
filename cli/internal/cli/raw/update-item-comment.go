@@ -22,6 +22,6 @@ func newUpdateItemCommentCmd(getClient ClientFactory) *cobra.Command {
 	cmd.Flags().String("item-id", "", "Represents unique item identifier across the system. (required)")
 	cmd.Flags().String("item-comment-id", "", "Represents unique item comment identifier across the system. (required)")
 	cmd.Flags().String("body", "", "Request body JSON, @file.json, or @- for stdin (required)")
-	cmd.Flags().String("idempotency-key", "", "Idempotency-Key header for safe write retries")
+	cmd.Flags().String("idempotency-key", "", "Optional Idempotency-Key header. This write is sent once.")
 	return cmd
 }

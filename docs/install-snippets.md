@@ -3,7 +3,9 @@
 Plaky115 is an unofficial toolkit for the Plaky public API. It is not an
 official Plaky or CAKE.com package.
 
-The SDK and MCP packages require Node.js `>=22.12`.
+The SDK and MCP packages require Node.js `>=22.12`. Use an MCP host supporting
+protocol revision `2026-07-28`. The default mode is curated with read scope.
+Open `plaky://docs/index` in the host to browse bundled documentation.
 
 ## Claude Desktop
 
@@ -30,6 +32,8 @@ claude mcp add plaky115 -- npx --yes plaky115-mcp
 Set `PLAKY115_API_KEY` in the shell or Claude Code environment configuration.
 
 ## Cursor
+
+This example explicitly enables all 41 tools for a host that needs writes.
 
 ```json
 {

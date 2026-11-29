@@ -1,5 +1,5 @@
 import { PlakyResponseContractError } from "./errors.js";
-import { assertPagedResult, type PageFetcher } from "./pagination.js";
+import { serializedIterator, assertPagedResult, type Page, type PageFetcher } from "./pagination.js";
 
 export type PageCursor = {
   page: number;
@@ -22,7 +22,7 @@ export type ChunkOptions<T, TCursor = PageCursor> = {
   maxBytes?: number | undefined;
   cursor?: TCursor | undefined;
   signal?: AbortSignal | undefined;
-  serialize?: ((value: T) => string) | undefined;
+  serialize?: ((value: T, cursor: PageCursor) => string) | undefined;
 };
 
 export type ChunkIterator<T, TCursor = PageCursor> = AsyncIterableIterator<BoundedChunk<T, TCursor>>;
@@ -54,12 +54,10 @@ export class PlakyMaterializationLimitError extends PlakyOutputLimitError {
   }
 }
 
-/** Return the exact UTF-8 byte length of a string in browser and Node runtimes. */
 export function utf8ByteLength(value: string): number {
   return new TextEncoder().encode(value).byteLength;
 }
 
-/** Read one bounded page chunk without retaining any future page. */
 export async function readPagedChunk<T>(fetcher: PageFetcher<T>, options: ChunkOptions<T> = {}): Promise<BoundedChunk<T>> {
   const pageSize = options.pageSize ?? 100;
   const maxItems = options.maxItems ?? DEFAULT_CHUNK_MAX_ITEMS;
@@ -91,7 +89,7 @@ export async function readPagedChunk<T>(fetcher: PageFetcher<T>, options: ChunkO
         return truncatedChunk(data, bytes, page, index);
       }
       const item = checked.data[index]!;
-      const encoded = serialize(item);
+      const encoded = serialize(item, { page, index });
       const itemBytes = utf8ByteLength(encoded);
       if (bytes + itemBytes > maxBytes) {
         if (data.length === 0) throw new PlakyOutputLimitError("bytes", maxBytes);
@@ -120,35 +118,29 @@ export async function readPagedChunk<T>(fetcher: PageFetcher<T>, options: ChunkO
   }
 }
 
-/** Lazily read bounded chunks. Calling `return()` stops all future page calls. */
 export function iteratePagedChunks<T>(fetcher: PageFetcher<T>, options: ChunkOptions<T> = {}): ChunkIterator<T> {
   let cursor = normalizeCursor(options.cursor);
   let finished = false;
-
-  const iterator: ChunkIterator<T> = {
-    [Symbol.asyncIterator]() {
-      return this;
-    },
-    async next() {
-      if (finished) return { done: true, value: undefined as never };
-      const chunk = await readPagedChunk(fetcher, { ...options, cursor });
-      if (chunk.nextCursor === undefined) {
-        finished = true;
-      } else {
-        cursor = chunk.nextCursor;
-      }
-      return { done: false, value: chunk };
-    },
-    async return() {
-      finished = true;
-      return { done: true, value: undefined as never };
-    },
-    async throw(error) {
-      finished = true;
-      throw error;
-    },
+  let cached: { page: number; pageSize: number; result: Page<T> } | undefined;
+  const fetchPage: PageFetcher<T> = async (params) => {
+    if (cached?.page === params.page && cached.pageSize === params.pageSize) return cached.result;
+    const result = await fetcher(params);
+    assertPagedResult(result, "boundedChunk");
+    cached = { ...params, result };
+    return result;
   };
-  return iterator;
+
+  return serializedIterator<BoundedChunk<T>>(async () => {
+    if (finished) return { done: true, value: undefined as never };
+    const chunk = await readPagedChunk(fetchPage, { ...options, cursor });
+    if (chunk.nextCursor?.page !== cached?.page) cached = undefined;
+    if (chunk.nextCursor === undefined) {
+      finished = true;
+    } else {
+      cursor = chunk.nextCursor;
+    }
+    return { done: false, value: chunk };
+  });
 }
 
 function truncatedChunk<T>(data: T[], bytes: number, page: number, index: number): BoundedChunk<T> {

@@ -1,3 +1,5 @@
+import { spawnSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
@@ -379,3 +381,60 @@ function emptyAdapters() {
     remove: async () => {},
   }]));
 }
+
+test("cleanup rejects malformed later pages and waits for a pending create before reconciliation", async () => {
+  for (const invalid of [{ data: null }, { data: [] }, { data: [], hasMore: 1 }]) {
+    await assert.rejects(collectPages(async page => page === 1 ? { data: [], hasMore: true } : invalid), /invalid cleanup page/);
+  }
+  const create = Promise.withResolvers();
+  const events = [];
+  const shutdown = createShutdownCoordinator({
+    stopAndDrain: async () => { events.push("stop"); await create.promise; },
+    cleanup: async () => events.push("scan"),
+    exit: () => events.push("exit"),
+  });
+  const done = shutdown(143);
+  await Promise.resolve();
+  assert.deepEqual(events, ["stop"]);
+  create.resolve();
+  await done;
+  assert.deepEqual(events, ["stop", "scan", "exit"]);
+});
+
+test("an interrupted live sweep settles its create, then deletes the exact created item", () => {
+  function fixture() {
+    let interrupted = false;
+    globalThis.fetch = async (url, { method }) => {
+      const path = new URL(url).pathname;
+      if (method === "POST" && !interrupted) {
+        interrupted = true;
+        process.emit("SIGTERM");
+        await new Promise(resolve => setImmediate(resolve));
+        console.log("create settled");
+        return Response.json({ id: 17 }, { status: 201 });
+      }
+      if (interrupted) console.log(method, path);
+      return Response.json({ data: [], hasMore: false });
+    };
+  }
+  const preload = "data:text/javascript," + encodeURIComponent(`(${fixture.toString()})();`);
+  const result = spawnSync(process.execPath, ["--import", preload, fileURLToPath(new URL("./live-workspace-sweep.mjs", import.meta.url))], {
+    env: { PLAKY115_API_KEY: "fixture", PLAKY115_SMOKE_SPACE_ID: "1", PLAKY115_SMOKE_BOARD_ID: "2",
+      PLAKY115_SMOKE_ALLOW_ARCHIVE: "1", PLAKY115_LIVE_SDK: "0", PLAKY115_LIVE_CLI: "0", PLAKY115_LIVE_MCP: "0" },
+    timeout: 5000, encoding: "utf8",
+  });
+  assert.equal(result.status, 143, result.stderr);
+  const events = result.stdout.trim().split(/\r?\n/);
+  assert.deepEqual(events.slice(0, 2), ["create settled", "DELETE /v1/public/spaces/1/boards/2/items/17"]);
+  assert.ok(events.length > 2 && events.slice(2).every(event => event.startsWith("GET ")));
+});
+
+test("malformed discovery lists fail cleanup and still run final reconciliation", async () => {
+  const ledger = createArtifactLedger(createRunMarker(RUN_A));
+  const adapters = emptyAdapters();
+  let scans = 0;
+  adapters.files.list = async () => { scans++; return { data: null }; };
+  await assert.rejects(cleanupOwnedArtifacts({ ledger, adapters }), error =>
+    error instanceof AggregateError && error.errors.every(issue => /list must return an array/.test(issue.cause.message)));
+  assert.equal(scans, 2);
+});

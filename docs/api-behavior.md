@@ -1,9 +1,36 @@
-# Plaky API Behavior (live-verified)
+# Plaky API behavior
 
-This note records wire behavior confirmed against a live Plaky workspace on
-2026-06-28. It backs the SDK, CLI, and MCP types so docs and code match the real
-API rather than the vendor spec alone. Values below are real shapes captured from
-a sacrificial workspace; no secrets or production data are included.
+The accepted public contract covers 35 operations (18 GETs and 17 writes).
+The pagination, expansion and payload observations below come from the June 2026
+workspace sweep. The following item and field rules come from the accepted
+[OpenAPI contract](../api-1.yaml).
+
+## Item groups and subscribers
+
+| Operation | Route relative to an item | Behavior |
+| --- | --- | --- |
+| `moveItemToGroup` | `PATCH /group` | Send `{"itemGroupId":321}` to append the item to a group on its board. Returns the updated item. |
+| `getSubscriptions` | `GET /subscriptions` | Returns active subscribers grouped into `users` and `teams`. |
+| `overrideSubscriptions` | `PUT /subscriptions` | Replaces all subscribers. Send the full desired `userIds` and `teamIds` arrays. Two empty arrays clear them. Success has an empty body. |
+
+On create, `ItemCreateRequest` accepts `subscribedUserIds` and
+`subscribedTeamIds`. Omitting `subscribedUserIds` uses the creator and
+template defaults. An explicit empty array is transmitted as supplied.
+
+## Field permissions
+
+On eligible plans, a board owner can restrict field visibility and editing to
+selected users or teams. Plaky also enforces workspace, role and board access.
+
+| Caller access | Read | Create | Update |
+| --- | --- | --- | --- |
+| Hidden field | Item values and board field definitions are omitted. | A field key or name in the body returns 400, as for an unknown field. | The same body error applies. A field key in the URL returns 404. |
+| Visible, read-only field | The caller can read the field. | Plaky ignores the supplied value and applies the board default, if any. | Plaky returns a generic 400 without naming the restricted field. |
+
+Filtering or sorting a search by a hidden field returns the same unknown-field
+400. Hidden values are never validated. For a visible `DEPENDENCY` attribute,
+`DependencyConfiguration.linkedAttributeKey` identifies the date or timeline
+field used for scheduling. Its `mode` is `NONE`, `FLEXIBLE` or `STRICT`.
 
 ## Base URL and tenant host
 
@@ -18,7 +45,7 @@ a sacrificial workspace; no secrets or production data are included.
 
 ## Retries and idempotency keys
 
-The SDK retries retryable `GET` failures only. `POST`, `PUT`, `PATCH`, and
+The SDK and Go CLI retry transient `GET` failures only. `POST`, `PUT`, `PATCH`, and
 `DELETE` requests are attempted once, even when `maxRetries` and an explicit
 idempotency key are present. Plaky's public contract does not document write
 deduplication, so the SDK does not infer that a key makes a mutation safe to
@@ -35,11 +62,33 @@ manage a stable request identifier explicitly.
 Remote base URLs require HTTPS; only literal loopback hosts may use HTTP for
 local development. Base URLs cannot contain credentials, a query, or a
 fragment. Requests use manual/no redirect handling while carrying the API key,
-and SDK request interceptors cannot change the configured origin.
+and SDK request interceptors cannot change the configured origin or HTTP method
+(`GET↔write` rewrites fail before dispatch with `PlakyReadOnlyError` or
+`PlakyError`).
 
 Buffered success and error bodies default to 16 MiB and reject limits above the
 64 MiB hard ceiling. Streaming responses remain explicit and unbuffered.
 Timeouts, retry counts, and response limits are validated before network I/O.
+Undocumented 2xx write responses (for example HTTP `202`) throw
+`PlakyUnexpectedStatusError` in the SDK and `*UnexpectedStatusError` in the Go
+CLI rather than assuming completion; MCP records them as ambiguous,
+non-retryable receipts. Sensitive download-link requests suppress error causes
+and response bodies on HTTP or decode failures so reflected capability URLs are
+never exposed.
+
+## Live-verified nullable wire fields
+
+Live `GET` validation against a real workspace confirmed that Plaky returns
+`null` for eight optional string fields that upstream `api-1.yaml` declares as
+non-nullable strings:
+
+- `UserDetails`: `birthDay`, `location`, `mobilePhone`, `phone`, `title`, `workAnniversary`
+- `ItemAttributeDefinition`: `description`
+- `NumberConfiguration`: `customUnitValue`
+
+`overlays/plaky115-dx.overlay.yaml` widens these eight properties to
+`[string, "null"]` so schema validation (`npm run live:read`) and generated
+TypeScript types match actual API payloads.
 
 ## Pagination
 
@@ -118,7 +167,7 @@ labels that collide with top-level columns. Arrays and objects use canonical
 JSON with sorted object keys and preserved array order, and the file ends with
 one newline.
 
-CSV string cells default to spreadsheet-safe mode. A leading apostrophe is
+CSV headers and string cells default to spreadsheet-safe mode. A leading apostrophe is
 added when the first non-space/tab character is `=`, `+`, `-`, or `@`, or when
 the original string begins with tab, carriage return, or line feed. Numbers,
 booleans, and null are not rewritten. Callers that need unmodified string cells
@@ -128,7 +177,9 @@ opened in a spreadsheet unless its source is trusted.
 Bounded SDK export iterators count serialized UTF-8 bytes before adding each
 item and return a page/index cursor when an item or byte cap is reached. CSV
 streaming freezes the header from board field definitions and one bounded seed
-page. The legacy materializing SDK workflows cap results at 10,000 records and
+page, yields valid earlier pages before raising `PlakyCsvSchemaChangeError` if a
+later page introduces a populated unknown column, and pairs `cursor` with
+`csvSchema` across resumed SDK and MCP `export.items` chunks. The legacy materializing SDK workflows cap results at 10,000 records and
 16 MiB and throw a limit error rather than reporting a partial result as
 complete. CLI `items-export` applies the same 16 MiB default output cap and
 streams pages directly to stdout; it supports `--max-items`, `--max-bytes`,

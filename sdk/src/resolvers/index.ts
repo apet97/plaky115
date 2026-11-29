@@ -1,3 +1,4 @@
+import type { BoardShape } from "../client/shapes.js";
 import type { PlakyClient } from "../client/client.js";
 import { PlakyAmbiguousMatchError, PlakyNotFoundError } from "../runtime/errors.js";
 import { asSpaceId, asBoardId, asItemId } from "../runtime/ids.js";
@@ -11,7 +12,6 @@ export type EntitySelector =
   | { name: string }
   | { email: string };
 
-/** Exact ID, plain text search, or a field-specific selector. */
 export type EntityRef = number | string | WithId | EntitySelector;
 
 type RefMatch = { id?: string; needle?: string; field?: "title" | "name" | "email" };
@@ -24,8 +24,6 @@ function asId(ref: EntityRef): RefMatch {
   }
   if (ref && typeof ref === "object") {
     const object = ref as WithId;
-    // Compatibility objects may contain labels alongside an ID. The ID is
-    // authoritative, so no list call is needed and the labels are ignored.
     if (object.id !== undefined) return { id: canonicalId(object.id) };
     const selectors = (["title", "name", "email"] as const).filter((field) => object[field] !== undefined);
     if (selectors.length > 1) {
@@ -94,20 +92,11 @@ export async function resolveSpace(client: PlakyClient, ref: EntityRef, options?
   return pick(all as WithId[], match, "space");
 }
 
-/**
- * Resolve a space and one of its boards in a single pass. Resolves the space
- * once and reuses it to list the board, avoiding the redundant second
- * `spaces.listAll()` that calling `resolveSpace` and `resolveBoard` separately
- * would incur. Exact numeric references use direct GETs; title references use
- * the corresponding paged listing.
- *
- * @param options - Per-request overrides, including cancellation.
- */
 export async function resolveSpaceAndBoard(
   client: PlakyClient,
-  params: { space: EntityRef; board: EntityRef },
+  params: { space: EntityRef; board: EntityRef; loadBoardFields?: boolean },
   options?: ResourceRequestOverrides,
-): Promise<{ space: WithId; board: WithId }> {
+): Promise<{ space: WithId; board: WithId & Pick<BoardShape, "fields"> }> {
   const space = await resolveSpace(client, params.space, options);
   const match = asId(params.board);
   if (match.id !== undefined) {
@@ -121,7 +110,11 @@ export async function resolveSpaceAndBoard(
     };
   }
   const boards = await client.boards.listAll({ spaceId: asSpaceId(space.id!) }, options);
-  return { space, board: pick(boards as WithId[], match, "board") };
+  const board = pick(boards, match, "board");
+  if (params.loadBoardFields && board.fields === undefined && board.id !== undefined) {
+    return { space, board: await client.boards.get({ spaceId: space.id!, boardId: board.id }, options) };
+  }
+  return { space, board };
 }
 
 export async function resolveBoard(client: PlakyClient, params: { space: EntityRef; board: EntityRef }, options?: ResourceRequestOverrides): Promise<WithId> {
@@ -130,6 +123,12 @@ export async function resolveBoard(client: PlakyClient, params: { space: EntityR
 
 export async function resolveUser(client: PlakyClient, ref: EntityRef, options?: ResourceRequestOverrides): Promise<WithId> {
   const match = asId(ref);
+  if (match.id !== undefined) {
+    for await (const user of client.users.iterate({}, options)) {
+      if (user.id !== undefined && canonicalId(user.id) === match.id) return user;
+    }
+    throw localNotFound(`user not found: id=${match.id}`);
+  }
   const all = await client.users.listAll({}, options);
   return pick(all as WithId[], match, "user");
 }
@@ -160,19 +159,25 @@ export async function resolveItem(client: PlakyClient, params: { space: EntityRe
   }, options))[0]!;
 }
 
-/** Resolve multiple item references against one board listing. A single exact ID uses direct GET. */
 export async function resolveItemsInBoard(
   client: PlakyClient,
   params: { spaceId: number | string; boardId: number | string; items: EntityRef[] },
   options?: ResourceRequestOverrides,
 ): Promise<WithId[]> {
   const refs = params.items.map(asId);
-  if (refs.length > 0 && refs.every((ref) => ref.id !== undefined)) {
-    return Promise.all(refs.map((ref) => getById(
-      () => client.items.get({ spaceId: asSpaceId(params.spaceId), boardId: asBoardId(params.boardId), itemId: ref.id! }, options),
-      ref.id!,
-      "item",
-    )));
+  if (refs.length === 0) return [];
+  if (refs.every((ref) => ref.id !== undefined)) {
+    const ids = [...new Set(refs.map((ref) => ref.id!))];
+    const found = new Map<string, WithId>();
+    for (let index = 0; index < ids.length; index += 4) {
+      await Promise.all(ids.slice(index, index + 4).map(async (id) => {
+        const item = await getById(() => client.items.get({
+          spaceId: params.spaceId, boardId: params.boardId, itemId: id,
+        }, options), id, "item");
+        found.set(id, item);
+      }));
+    }
+    return refs.map((ref) => found.get(ref.id!)!);
   }
   const items = await client.items.listAll({ spaceId: asSpaceId(params.spaceId), boardId: asBoardId(params.boardId) }, options);
   return refs.map((match) => pick(items as WithId[], match, "item"));
@@ -217,10 +222,14 @@ export async function resolveItemFileOnItem(
 }
 
 async function getById<T extends WithId>(get: () => Promise<T>, id: string, label: string): Promise<T> {
+  let result: T;
   try {
-    return pick([await get()], { id }, label);
+    result = await get();
   } catch (error) {
-    if (error instanceof PlakyNotFoundError) throw localNotFound(`${label} not found: id=${id}`);
+    if (error instanceof PlakyNotFoundError) {
+      throw new PlakyNotFoundError(`${label} not found: id=${id}`, { ...error, body: error.body, headers: error.headers, cause: error });
+    }
     throw error;
   }
+  return pick([result], { id }, label);
 }

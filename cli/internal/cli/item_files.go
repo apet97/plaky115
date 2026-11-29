@@ -1,15 +1,9 @@
-// Curated CLI commands for item files.
 package cli
 
 import (
-	"bytes"
-	"fmt"
 	"github.com/apet97/plaky115-cli/internal/plakydx"
 	"github.com/apet97/plaky115-cli/internal/plakysdk"
 	"github.com/spf13/cobra"
-	"io"
-	"os"
-	"path/filepath"
 )
 
 func newItemFilesListCommand(getClient clientFactory) *cobra.Command {
@@ -48,7 +42,7 @@ func newItemFilesListCommand(getClient clientFactory) *cobra.Command {
 			return plakydx.EmitJSON(cmd, out)
 		},
 	}
-	addItemFileIDFlags(cmd, false)
+	addItemIDFlags(cmd, false)
 	return cmd
 }
 
@@ -78,18 +72,18 @@ func newItemFilesUploadCommand(getClient clientFactory) *cobra.Command {
 				return err
 			}
 			idempotencyKey, _ := cmd.Flags().GetString("idempotency-key")
-			upload, err := curatedUpload(cmd)
+			upload, err := plakydx.OpenUpload(cmd)
 			if err != nil {
 				return err
 			}
-			defer upload.close()
+			defer upload.Close()
 			c, err := getClient(cmd)
 			if err != nil {
 				return err
 			}
 			out, err := c.UploadItemFile(cmd.Context(), plakysdk.UploadItemFileOptions{
 				SpaceId: spaceID, BoardId: boardID, ItemId: itemID,
-				Multipart:      &plakysdk.MultipartFileBody{Reader: upload.reader, FileName: upload.fileName, ContentType: upload.contentType},
+				Multipart:      &plakysdk.MultipartFileBody{Reader: upload.Reader, FileName: upload.FileName, ContentType: upload.ContentType},
 				IdempotencyKey: idempotencyKey,
 			})
 			if err != nil {
@@ -98,7 +92,7 @@ func newItemFilesUploadCommand(getClient clientFactory) *cobra.Command {
 			return plakydx.EmitJSON(cmd, out)
 		},
 	}
-	addItemFileIDFlags(cmd, false)
+	addItemIDFlags(cmd, false)
 	cmd.Flags().String("file", "", "File to upload; use - for stdin (required)")
 	cmd.Flags().String("filename", "", "Filename; required with --file - and otherwise defaults to the path basename")
 	cmd.Flags().String("content-type", "", "Optional file media type")
@@ -151,11 +145,11 @@ func newItemFilesDownloadLinkCommand(getClient clientFactory) *cobra.Command {
 			return plakydx.EmitJSON(cmd, out)
 		},
 	}
-	addItemFileIDFlags(cmd, true)
+	addItemIDFlags(cmd, true)
 	return cmd
 }
 
-func addItemFileIDFlags(cmd *cobra.Command, includeFileID bool) {
+func addItemIDFlags(cmd *cobra.Command, includeFileID bool) {
 	cmd.Flags().String("space-id", "", "Space ID (required)")
 	cmd.Flags().String("board-id", "", "Board ID (required)")
 	cmd.Flags().String("item-id", "", "Item ID (required)")
@@ -165,60 +159,4 @@ func addItemFileIDFlags(cmd *cobra.Command, includeFileID bool) {
 		required = append(required, "item-file-id")
 	}
 	markRequired(cmd, required...)
-}
-
-type curatedUploadInput struct {
-	reader      io.Reader
-	fileName    string
-	contentType string
-	close       func() error
-}
-
-func curatedUpload(cmd *cobra.Command) (*curatedUploadInput, error) {
-	source, _ := cmd.Flags().GetString("file")
-	fileName, _ := cmd.Flags().GetString("filename")
-	contentType, _ := cmd.Flags().GetString("content-type")
-	if contentType == "" {
-		contentType = "application/octet-stream"
-	}
-	if source == "-" {
-		if fileName == "" {
-			return nil, fmt.Errorf("--filename is required with --file -")
-		}
-		validatedType, err := plakydx.ValidateUploadMetadata(fileName, contentType)
-		if err != nil {
-			return nil, err
-		}
-		data, err := io.ReadAll(io.LimitReader(cmd.InOrStdin(), plakydx.MaxUploadBytes+1))
-		if err != nil {
-			return nil, fmt.Errorf("read --file -: %w", err)
-		}
-		if int64(len(data)) > plakydx.MaxUploadBytes {
-			return nil, fmt.Errorf("upload exceeds the %d-byte limit", plakydx.MaxUploadBytes)
-		}
-		return &curatedUploadInput{reader: bytes.NewReader(data), fileName: fileName, contentType: validatedType, close: func() error { return nil }}, nil
-	}
-	info, err := os.Stat(source)
-	if err != nil {
-		return nil, fmt.Errorf("stat --file: %w", err)
-	}
-	if info.Size() > plakydx.MaxUploadBytes {
-		return nil, fmt.Errorf("upload exceeds the %d-byte limit", plakydx.MaxUploadBytes)
-	}
-	if !info.Mode().IsRegular() {
-		return nil, fmt.Errorf("--file must name a regular file")
-	}
-	file, err := os.Open(source)
-	if err != nil {
-		return nil, fmt.Errorf("open --file: %w", err)
-	}
-	if fileName == "" {
-		fileName = filepath.Base(source)
-	}
-	validatedType, err := plakydx.ValidateUploadMetadata(fileName, contentType)
-	if err != nil {
-		_ = file.Close()
-		return nil, err
-	}
-	return &curatedUploadInput{reader: file, fileName: fileName, contentType: validatedType, close: file.Close}, nil
 }

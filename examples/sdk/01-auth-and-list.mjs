@@ -1,4 +1,3 @@
-// Authenticate and list spaces. Verifies connectivity and the API key.
 import { PlakyClient } from "plaky115";
 import { clientOptions } from "./env.mjs";
 

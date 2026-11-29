@@ -1,0 +1,207 @@
+-------------------------- MODULE MutationReceipts --------------------------
+EXTENDS Naturals
+CONSTANT Scenarios
+VARIABLE calls
+
+Indices == 1..2
+Ids == <<"100", "101">>
+Receipt(k, status) ==
+    [index |-> k-1, targetId |-> Ids[k], status |-> status,
+     attempted |-> status \notin {"absent","planned"}, mayHaveCommitted |-> status \in {"ambiguous","request-started"}]
+Empty == [Receipt(1,"absent") EXCEPT !.targetId = ""]
+CallReceipt(c,k,status) ==
+    IF c.kind = "raw" /\ status # "completed" THEN [Receipt(k,status) EXCEPT !.targetId = ""]
+    ELSE Receipt(k,status)
+Receipts(c) == {c.receipts[k] : k \in Indices}
+Fresh(kind) ==
+    [kind |-> kind, mode |-> CASE kind = "raw" -> "generated"
+                                 [] kind \in {"transport", "sdkPreview"} -> "sdk"
+                                 [] OTHER -> "curated",
+     scope |-> IF kind = "denied" THEN "read" ELSE "write",
+     dryRun |-> kind \in {"preview", "sdkPreview"}, callerDryRun |-> kind \in {"preview", "sdkPreview"}, cancelled |-> FALSE,
+     pc |-> "invokeTool", phase |-> "preflight", index |-> 1, stopAfter |-> 2,
+     declared |-> "GET", effective |-> "GET", retries |-> 0, resolverWrites |-> 0, resolverCalls |-> 0,
+     resolverFailed |-> FALSE, fault |-> "none", attempted |-> FALSE,
+     mayHaveCommitted |-> FALSE, outcome |-> "pending", retryable |-> FALSE,
+     writes |-> [k \in Indices |-> [targetId |-> Ids[k], dispatchCount |-> 0,
+                                   remoteEffect |-> "none", localKnowledge |-> "unsent"]],
+     receipts |-> <<Empty, Empty>>, delivered |-> <<Empty, Empty>>]
+Init == \E kind \in Scenarios : calls = <<Fresh(kind), Fresh("peer")>>
+SetCall(i, c) == calls' = [calls EXCEPT ![i] = c]
+Count(c) == IF c.kind = "bulk" THEN 2 ELSE 1
+Last(c) == c.index = Count(c)
+Batch == {"bulk", "sdkPreview"}
+CanRetry(c) == c.declared = "GET" /\ c.effective = "GET" /\ c.retries = 0
+
+ChangeCallerOptions(i,c) ==
+    /\ c.kind = "sdkPreview" /\ c.callerDryRun /\ c.pc # "done"
+    /\ SetCall(i,[c EXCEPT !.callerDryRun = FALSE])
+
+InvokeTool(i,c) ==
+    /\ c.pc = "invokeTool"
+    /\ SetCall(i, [c EXCEPT !.pc = CASE c.scope = "read" -> "denied"
+                    [] c.kind = "transport" -> "intercept"
+                    [] c.mode = "generated" -> "mutate" [] OTHER -> "resolve",
+                    !.declared = IF c.kind = "raw" THEN "POST" ELSE @])
+
+ResolveSpaceAndBoard(i,c) ==
+    /\ c.pc = "resolve"
+    /\ \E pc \in (IF c.kind = "sdkPreview" THEN {"resolverIntercept"} ELSE {"resolveResult","resolverIntercept"}) :
+        SetCall(i, [c EXCEPT !.pc = pc])
+
+Methods == {"GET","POST","PATCH","PUT","DELETE"}
+MethodAllowed(declared, effective) == effective = declared
+
+ResolverInterceptor(i,c) ==
+    /\ c.pc = "resolverIntercept"
+    /\ \E m \in Methods :
+        IF MethodAllowed("GET", m)
+        THEN SetCall(i,[c EXCEPT !.pc = "resolverFetch", !.effective = m])
+        ELSE SetCall(i,[c EXCEPT !.pc = IF c.kind = "sdkPreview" THEN "resolverThrow" ELSE "error",
+                       !.resolverFailed = TRUE, !.fault = IF c.kind = "sdkPreview" THEN "readOnly" ELSE "methodChange"])
+ResolverFetch(i,c) ==
+    /\ c.pc = "resolverFetch"
+    /\ SetCall(i, [c EXCEPT !.resolverCalls = IF c.kind = "sdkPreview" THEN @+1 ELSE @, !.resolverWrites = IF c.effective # "GET" THEN @+1 ELSE @,
+                   !.pc = "resolveResult"])
+ResolveResult(i,c) ==
+    /\ c.pc = "resolveResult"
+    /\ \/ /\ c.kind \notin {"peer","sdkPreview"}
+          /\ \E f \in {"503","429","408","missing"} : SetCall(i, [c EXCEPT !.pc = "error", !.fault = f,
+                         !.resolverFailed = TRUE])
+       \/ /\ c.kind = "sdkPreview"
+          /\ \/ SetCall(i, [c EXCEPT !.pc = "resolverThrow", !.resolverFailed = TRUE])
+             \/ /\ c.resolverCalls = 1
+                /\ SetCall(i, [c EXCEPT !.pc = "resolverIntercept"])
+             \/ /\ c.resolverCalls = 2
+                /\ SetCall(i, [c EXCEPT !.pc = IF c.dryRun THEN "preview" ELSE "nextItem", !.declared = "PATCH",
+                             !.receipts = [k \in Indices |-> Receipt(k,"planned")]])
+       \/ /\ c.kind # "sdkPreview"
+          /\ SetCall(i, [c EXCEPT !.pc = CASE c.dryRun -> "preview"
+                     [] c.kind = "bulk" -> "nextItem" [] OTHER -> "mutate",
+                     !.declared = IF c.kind = "bulk" THEN "PATCH" ELSE "POST",
+                     !.receipts = IF c.kind \in Batch
+                                  THEN [k \in Indices |-> Receipt(k,"planned")] ELSE @])
+
+PrepareWrite(i,c) ==
+    /\ c.pc \in {"nextItem","mutate"}
+    /\ SetCall(i, [c EXCEPT !.pc = "intercept", !.phase = "preflight"])
+FailedBeforeSend(c) ==
+    [c EXCEPT !.pc = "error", !.phase = "preflight", !.stopAfter = c.index,
+                   !.writes[c.index].localKnowledge = "failed",
+                   !.receipts[c.index] = [CallReceipt(c,c.index,"failed") EXCEPT !.attempted = FALSE]]
+PreDispatchFailure(i,c) ==
+    /\ c.pc \in {"intercept","fetch"} /\ c.kind \in {"bulk","curated","raw"}
+    /\ SetCall(i, FailedBeforeSend(c))
+StopBeforeNextWrite(i,c) ==
+    /\ c.pc = "nextItem"
+    /\ SetCall(i, [c EXCEPT !.pc = "error", !.cancelled = TRUE, !.stopAfter = c.index-1])
+RequestInterceptor(i,c) ==
+    /\ c.pc = "intercept"
+    /\ \E m \in Methods :
+        IF MethodAllowed(c.declared, m)
+        THEN SetCall(i, [c EXCEPT !.effective = m, !.pc = "fetch"])
+        ELSE IF c.kind = "transport"
+             THEN SetCall(i, [c EXCEPT !.pc = "transportReturn", !.fault = "methodChange", !.phase = "preflight"])
+             ELSE SetCall(i, [FailedBeforeSend(c) EXCEPT !.fault = "methodChange"])
+OnBeforeDispatchAndFetch(i,c) ==
+    /\ c.pc = "fetch"
+    /\ SetCall(i, [c EXCEPT !.pc = "inFlight", !.phase = "request",
+                   !.receipts[c.index] = IF c.kind = "transport" THEN @ ELSE CallReceipt(c,c.index,"request-started"),
+                   !.writes[c.index].dispatchCount = IF c.effective = "GET" THEN @ ELSE @+1])
+RemoteEffect(i,c) ==
+    /\ c.pc = "inFlight"
+    /\ \E effect \in (CASE c.effective = "GET" -> {"none"} [] c.kind = "peer" -> {"committed"}
+                       [] OTHER -> {"none","committed","rejected"}) :
+        SetCall(i, [c EXCEPT !.writes[c.index].remoteEffect = effect, !.pc = "awaitResponse"])
+RemoteReply(i,c) ==
+    /\ c.pc = "awaitResponse"
+    /\ \E f \in (IF c.kind = "peer" THEN {"ok"} ELSE {"ok","202","400","408","429","503","501","timeout","lostAck","abort"}
+                   \cup (IF c.kind = "raw" THEN {"roundedId","oversized400"} ELSE {})) :
+        /\ c.effective = "GET" \/ CASE f \in {"ok","roundedId"} -> c.writes[c.index].remoteEffect = "committed"
+                                     [] f \in {"400","oversized400"} -> c.writes[c.index].remoteEffect = "rejected"
+                                     [] OTHER -> TRUE
+        /\ SetCall(i, [c EXCEPT !.fault = f, !.pc = "retryPolicy", !.cancelled = f = "abort",
+                       !.phase = IF f \in {"ok","roundedId","oversized400","202","400","408","429","503","501"} THEN "response" ELSE "request"])
+LateCommit(i,c) ==
+    /\ c.writes[c.index].localKnowledge = "ambiguous" /\ c.writes[c.index].remoteEffect = "none"
+    /\ SetCall(i, [c EXCEPT !.writes[c.index].remoteEffect = "committed"])
+RetryPolicy(i,c) ==
+    /\ c.pc = "retryPolicy"
+    /\ IF c.fault \in {"408","429","503","timeout","lostAck"} /\ CanRetry(c)
+       THEN SetCall(i, [c EXCEPT !.retries = @+1, !.pc = "intercept"])
+       ELSE SetCall(i, [c EXCEPT !.pc = IF c.kind = "transport" THEN "transportReturn" ELSE "record"])
+RecordReceipt(i,c) ==
+    /\ c.pc = "record"
+    /\ LET status == CASE c.fault = "ok" -> "completed"
+                         [] c.fault \in {"400","oversized400"} -> "failed" [] OTHER -> "ambiguous"
+       IN SetCall(i, [c EXCEPT !.receipts[c.index] = CallReceipt(c,c.index,status),
+                      !.writes[c.index].localKnowledge = IF status = "completed" THEN "confirmed" ELSE status,
+                      !.pc = IF status # "completed" THEN "error"
+                              ELSE IF c.kind = "bulk" THEN "progress" ELSE "respond",
+                      !.stopAfter = IF status = "completed" THEN @ ELSE c.index,
+                      !.phase = IF status = "completed" THEN "completed" ELSE "response"])
+ReportBulkProgress(i,c) ==
+    /\ c.pc = "progress"
+    /\ \/ SetCall(i, [c EXCEPT !.pc = IF Last(c) THEN "respond" ELSE "nextItem",
+                      !.index = IF Last(c) THEN @ ELSE @+1])
+       \/ /\ c.kind = "bulk"
+          /\ SetCall(i, [c EXCEPT !.pc = "error", !.stopAfter = c.index])
+Respond(i,c) ==
+    /\ c.pc = "respond"
+    /\ \/ SetCall(i, [c EXCEPT !.pc = "done", !.outcome = "success",
+                      !.delivered = c.receipts])
+       \/ /\ c.kind # "peer"
+          /\ \E f \in {"responseSize","compaction","outputValidation"} :
+              SetCall(i, [c EXCEPT !.fault = f, !.pc = "error"])
+Attempted(c) == \E r \in Receipts(c) : r.attempted
+MayHaveCommitted(c) == \E r \in Receipts(c) : r.mayHaveCommitted
+ToToolErrorResponse(i,c) ==
+    /\ c.pc = "error"
+    /\ SetCall(i, [c EXCEPT !.outcome = "error", !.pc = "done", !.delivered = c.receipts,
+                   !.attempted = Attempted(c), !.retryable = c.resolverFailed /\ c.fault \in {"503","429","408"} /\ ~Attempted(c),
+                   !.mayHaveCommitted = MayHaveCommitted(c),
+                   !.phase = IF c.resolverFailed THEN "preflight" ELSE c.phase])
+ReturnResult(i,c) ==
+    /\ c.pc \in {"denied","preview","transportReturn","resolverThrow"}
+    /\ SetCall(i, [c EXCEPT !.pc = "done",
+                   !.outcome = IF c.pc \in {"denied","resolverThrow"} \/ (c.pc = "transportReturn" /\ c.fault # "ok")
+                               THEN "error" ELSE "success", !.delivered = c.receipts,
+                   !.phase = IF c.pc = "denied" THEN "failed" ELSE @])
+
+Step(i) == LET c == calls[i] IN
+    ChangeCallerOptions(i,c) \/ InvokeTool(i,c) \/ ResolveSpaceAndBoard(i,c) \/ ResolverInterceptor(i,c) \/ ResolverFetch(i,c) \/ ResolveResult(i,c)
+    \/ PrepareWrite(i,c) \/ PreDispatchFailure(i,c) \/ StopBeforeNextWrite(i,c) \/ RequestInterceptor(i,c) \/ OnBeforeDispatchAndFetch(i,c)
+    \/ RemoteEffect(i,c) \/ RemoteReply(i,c) \/ LateCommit(i,c) \/ RetryPolicy(i,c) \/ RecordReceipt(i,c) \/ ReportBulkProgress(i,c)
+    \/ Respond(i,c) \/ ToToolErrorResponse(i,c) \/ ReturnResult(i,c)
+Next == (\E i \in 1..2 : Step(i)) \/ ((\A i \in 1..2 : calls[i].pc = "done") /\ UNCHANGED calls)
+
+SingleWriteDispatch == \A c \in {calls[1],calls[2]} :
+    /\ \A k \in Indices : c.writes[k].dispatchCount \in 0..1
+    /\ c.resolverWrites = 0
+    /\ (c.pc = "inFlight" => c.effective = c.declared)
+DryRunAndDeniedZeroWrites == \A c \in {calls[1],calls[2]} : c.kind \in {"preview","sdkPreview"} \/ c.scope = "read" =>
+    c.resolverWrites = 0 /\ (\A k \in Indices : c.writes[k].dispatchCount = 0)
+NoAttemptBeforeSend == \A c \in {calls[1],calls[2]} :
+    /\ (\A k \in Indices : c.writes[k].dispatchCount = 0 =>
+         ~c.receipts[k].attempted /\ ~c.receipts[k].mayHaveCommitted)
+    /\ (c.pc = "done" /\ (\A k \in Indices : c.writes[k].dispatchCount = 0) =>
+         ~c.attempted /\ ~c.mayHaveCommitted)
+ConfirmedEffectReported == \A c \in {calls[1],calls[2]}, k \in Indices :
+    /\ (c.outcome # "pending" /\ c.writes[k].localKnowledge = "confirmed" =>
+        c.delivered[k] = Receipt(k,"completed") /\ ~c.retryable)
+    /\ (c.delivered[k].status = "completed" =>
+        c.writes[k].dispatchCount = 1 /\ c.writes[k].remoteEffect = "committed")
+AmbiguousNeverRetryable == \A c \in {calls[1],calls[2]}, k \in Indices :
+    /\ (c.writes[k].localKnowledge = "ambiguous" => ~c.retryable)
+    /\ (c.pc = "done" /\ k = c.index /\ c.kind # "transport" /\ c.writes[k].dispatchCount > 0
+         /\ c.fault \in {"202","408","429","roundedId"} => c.delivered[k] = CallReceipt(c,k,"ambiguous") /\ ~c.retryable)
+    /\ (c.pc = "done" /\ c.fault = "roundedId" => c.delivered[c.index].targetId = "")
+DefiniteRejectionReported == \A c \in {calls[1],calls[2]} :
+    c.pc = "done" /\ c.kind # "transport" /\ c.fault \in {"400","oversized400"} =>
+        c.delivered[c.index] = CallReceipt(c,c.index,"failed") /\ ~c.mayHaveCommitted /\ ~c.retryable
+CompletedPrefixPreserved == \A c \in {calls[1],calls[2]}, k \in Indices : c.kind = "bulk" =>
+    /\ (c.writes[k].localKnowledge = "confirmed" => c.receipts[k] = Receipt(k,"completed")
+        /\ (c.pc = "done" => c.delivered[k] = Receipt(k,"completed")))
+    /\ (k > c.stopAfter => c.writes[k].dispatchCount = 0 /\ c.receipts[k] = Receipt(k,"planned")
+        /\ (c.pc = "done" => c.delivered[k] = Receipt(k,"planned")))
+=============================================================================

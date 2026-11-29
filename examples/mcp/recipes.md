@@ -1,7 +1,7 @@
 # MCP recipes
 
 The MCP server exposes curated workflow tools and one generated raw tool per
-Plaky operation. Start it in curated mode for assistant-friendly workflows:
+Plaky operation. Use a client supporting protocol revision `2026-07-28`. Start in curated mode:
 
 ```bash
 npx --yes plaky115-mcp --mode curated --scope read
@@ -27,7 +27,7 @@ npx --yes plaky115-mcp --mode all --scope read --scope write --scope destructive
 - `--mode generated` exposes one raw tool per operation.
 - `--mode all` exposes both.
 - `--scope read` for read-only, `--scope write` to allow mutations, `--scope
-  destructive` to allow deletes. Destructive operations carry a `destructiveHint`
+  destructive` for deletes, archives and subscriber replacement. Destructive operations carry a `destructiveHint`
   annotation; the host is expected to confirm before running them. See
   `../../SECURITY.md`.
 
@@ -37,7 +37,28 @@ npx --yes plaky115-mcp --mode all --scope read --scope write --scope destructive
 - `plaky_search_docs` - search the bundled API/usage docs.
 - `plaky_find` - find spaces, boards, or items by text.
 - `plaky_plan_mutation` - preview a mutation payload before running it.
-- `plaky_execute_workflow` - run a curated multi-step workflow.
+- `plaky_execute_read_workflow` - read workspace data, including subscribers.
+- `plaky_execute_mutation_workflow` - preview a mutation, or pass `dryRun: false` to execute.
+
+Start at the read-only resource `plaky://docs/index` to browse operations, workflows and guides.
+
+## Move and subscription workflows
+
+Pass each object to MCP `tools/call`. Replace the example IDs with IDs from
+your board. The first call needs read scope. The move preview also needs write
+scope. Subscriber replacement requires read, write and destructive scopes.
+
+```json
+{"name":"plaky_execute_read_workflow","arguments":{"workflowId":"items.getSubscriptions","input":{"spaceId":123,"boardId":456,"itemId":789}}}
+```
+
+```json
+{"name":"plaky_execute_mutation_workflow","arguments":{"workflowId":"items.moveToGroup","input":{"spaceId":123,"boardId":456,"itemId":789,"itemGroupId":321},"dryRun":true}}
+```
+
+```json
+{"name":"plaky_execute_mutation_workflow","arguments":{"workflowId":"items.overrideSubscriptions","input":{"spaceId":123,"boardId":456,"itemId":789,"userIds":["9007199254740993"],"teamIds":[]},"dryRun":true}}
+```
 
 ## Example prompts
 
@@ -56,14 +77,14 @@ with structured error details.
 ## Item Group and file raw recipes
 
 Start with `--mode generated --scope read` for the list/get/download tools. The
-host can call these exact tools with API-shaped arguments:
+host can pass each line separately to `tools/call`:
 
-```json
-{ "tool": "plaky_list_item_groups", "arguments": { "spaceId": 123, "boardId": 456, "page": 1, "pageSize": 100 } }
-{ "tool": "plaky_get_item_group", "arguments": { "spaceId": 123, "boardId": 456, "itemGroupId": 321 } }
-{ "tool": "plaky_list_item_files", "arguments": { "spaceId": 123, "boardId": 456, "itemId": 789 } }
-{ "tool": "plaky_get_item_file", "arguments": { "spaceId": 123, "boardId": 456, "itemId": 789, "itemFileId": 654 } }
-{ "tool": "plaky_get_item_file_download", "arguments": { "spaceId": 123, "boardId": 456, "itemId": 789, "itemFileId": 654 } }
+```jsonl
+{ "name": "plaky_list_item_groups", "arguments": { "spaceId": 123, "boardId": 456, "page": 1, "pageSize": 100 } }
+{ "name": "plaky_get_item_group", "arguments": { "spaceId": 123, "boardId": 456, "itemGroupId": 321 } }
+{ "name": "plaky_list_item_files", "arguments": { "spaceId": 123, "boardId": 456, "itemId": 789 } }
+{ "name": "plaky_get_item_file", "arguments": { "spaceId": 123, "boardId": 456, "itemId": 789, "itemFileId": 654 } }
+{ "name": "plaky_get_item_file_download", "arguments": { "spaceId": 123, "boardId": 456, "itemId": 789, "itemFileId": 654 } }
 ```
 
 The download result is a short-lived bearer capability. Ask the host to use it
@@ -73,14 +94,14 @@ to follow it.
 Mutation examples require `--scope write`; archive/delete additionally require
 `--scope destructive` and host confirmation:
 
-```json
-{ "tool": "plaky_create_item_group", "arguments": { "spaceId": 123, "boardId": 456, "body": { "title": "Review" } } }
-{ "tool": "plaky_update_item_group", "arguments": { "spaceId": 123, "boardId": 456, "itemGroupId": 321, "body": { "title": "Reviewed", "ranking": "0|hzzzzz:" } } }
-{ "tool": "plaky_archive_item_group", "arguments": { "spaceId": 123, "boardId": 456, "itemGroupId": 321 } }
-{ "tool": "plaky_delete_item_group", "arguments": { "spaceId": 123, "boardId": 456, "itemGroupId": 321 } }
-{ "tool": "plaky_upload_item_file", "arguments": { "spaceId": 123, "boardId": 456, "itemId": 789, "fileBase64": "aGVsbG8K", "fileName": "note.txt", "contentType": "text/plain" } }
-{ "tool": "plaky_update_item_file", "arguments": { "spaceId": 123, "boardId": 456, "itemId": 789, "itemFileId": 654, "body": { "name": "renamed.txt" } } }
-{ "tool": "plaky_delete_item_file", "arguments": { "spaceId": 123, "boardId": 456, "itemId": 789, "itemFileId": 654 } }
+```jsonl
+{ "name": "plaky_create_item_group", "arguments": { "spaceId": 123, "boardId": 456, "body": { "title": "Review", "color": "#3366FF", "ranking": "0|hzzzzz:" } } }
+{ "name": "plaky_update_item_group", "arguments": { "spaceId": 123, "boardId": 456, "itemGroupId": 321, "body": { "title": "Reviewed", "color": "#3366FF", "ranking": "0|hzzzzz:" } } }
+{ "name": "plaky_archive_item_group", "arguments": { "spaceId": 123, "boardId": 456, "itemGroupId": 321 } }
+{ "name": "plaky_delete_item_group", "arguments": { "spaceId": 123, "boardId": 456, "itemGroupId": 321 } }
+{ "name": "plaky_upload_item_file", "arguments": { "spaceId": 123, "boardId": 456, "itemId": 789, "fileBase64": "aGVsbG8K", "fileName": "note.txt", "contentType": "text/plain" } }
+{ "name": "plaky_update_item_file", "arguments": { "spaceId": 123, "boardId": 456, "itemId": 789, "itemFileId": 654, "body": { "name": "renamed.txt" } } }
+{ "name": "plaky_delete_item_file", "arguments": { "spaceId": 123, "boardId": 456, "itemId": 789, "itemFileId": 654 } }
 ```
 
 MCP upload accepts base64 only, with no local path input. The SDK uses `Blob`

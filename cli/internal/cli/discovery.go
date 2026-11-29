@@ -1,4 +1,3 @@
-// Curated CLI commands for discovery.
 package cli
 
 import (
@@ -88,11 +87,16 @@ func newFindCommand(getClient clientFactory) *cobra.Command {
 				if limit <= 0 {
 					return fmt.Errorf("--limit must be a positive integer")
 				}
+				page, _ := cmd.Flags().GetInt("page")
+				index, _ := cmd.Flags().GetInt("page-index")
+				if page < 1 || page > 2147483647 || index < 0 {
+					return fmt.Errorf("--page must be a positive int32 and --page-index must be non-negative")
+				}
 				c, err := getClient(cmd)
 				if err != nil {
 					return err
 				}
-				return emitDetailedItemSearch(cmd, c, spaceID, boardID, needle, limit)
+				return emitDetailedItemSearch(cmd, c, spaceID, boardID, needle, limit, page, index)
 			default:
 				return fmt.Errorf("--type must be one of: space, board, item")
 			}
@@ -102,17 +106,19 @@ func newFindCommand(getClient clientFactory) *cobra.Command {
 	cmd.Flags().String("query", "", "Case-insensitive needle (required)")
 	cmd.Flags().String("space-id", "", "Required when type=board or type=item")
 	cmd.Flags().String("board-id", "", "Required when type=item")
+	cmd.Flags().Int("page", 1, "Item search continuation page")
+	cmd.Flags().Int("page-index", 0, "Zero-based item index on the continuation page")
 	cmd.Flags().Int("limit", 200, "Maximum items to scan when type=item")
 	markRequired(cmd, "type", "query")
 	return cmd
 }
 
-func emitDetailedItemSearch(cmd *cobra.Command, c *plakysdk.Client, spaceID, boardID, needle string, limit int) error {
+func emitDetailedItemSearch(cmd *cobra.Command, c *plakysdk.Client, spaceID, boardID, needle string, limit, page, index int) error {
 	ctx := cmd.Context()
 	hits := []map[string]any{}
 	scanned := 0
-	for page := 1; scanned < limit; page++ {
-		pageSize := min(200, limit-scanned)
+	const pageSize = 100
+	for pagesRead := 0; pagesRead < maxPaginationPages; pagesRead++ {
 		raw, err := c.ListItems(ctx, plakysdk.ListItemsOptions{SpaceId: spaceID, BoardId: boardID, Page: page, PageSize: pageSize})
 		if err != nil {
 			return err
@@ -121,11 +127,12 @@ func emitDetailedItemSearch(cmd *cobra.Command, c *plakysdk.Client, spaceID, boa
 		if err != nil {
 			return err
 		}
-		remaining := limit - scanned
-		if len(batch) > remaining {
-			batch = batch[:remaining]
+		if index > len(batch) {
+			return fmt.Errorf("item search continuation index %d exceeds page %d length", index, page)
 		}
-		for _, value := range batch {
+		for index < len(batch) && scanned < limit {
+			value := batch[index]
+			index++
 			item, err := plakydx.RequireRecord(value, "search item")
 			if err != nil {
 				return err
@@ -135,21 +142,23 @@ func emitDetailedItemSearch(cmd *cobra.Command, c *plakysdk.Client, spaceID, boa
 				hits = append(hits, map[string]any{"id": item["id"], "title": item["title"]})
 			}
 		}
-		if !hasMore {
-			return plakydx.EmitJSON(cmd, map[string]any{
-				"data": hits, "scanned": scanned, "matched": len(hits), "truncated": false,
-			})
+		more := index < len(batch) || hasMore
+		if !more || scanned == limit {
+			report := map[string]any{"data": hits, "scanned": scanned, "matched": len(hits), "truncated": more}
+			if more {
+				if index == len(batch) {
+					page++
+					index = 0
+				}
+				report["continuation"] = map[string]int{"page": page, "index": index}
+				report["nextPage"] = page
+			}
+			return plakydx.EmitJSON(cmd, report)
 		}
-		if scanned >= limit {
-			return plakydx.EmitJSON(cmd, map[string]any{
-				"data": hits, "scanned": scanned, "matched": len(hits), "truncated": true, "nextPage": page + 1,
-			})
-		}
-		if len(batch) == 0 {
-			return fmt.Errorf("item search page %d was empty while hasMore was true", page)
-		}
+		page++
+		index = 0
 	}
-	return nil
+	return fmt.Errorf("pagination aborted after %d pages", maxPaginationPages)
 }
 
 func itemMatchesSearch(item map[string]any, needle string) bool {
@@ -242,8 +251,6 @@ func newFieldsListCommand(getClient clientFactory) *cobra.Command {
 						row[k] = v
 					}
 				}
-				// Surface the human label under a stable "label" key whichever
-				// of name/title the API used. Lets agents key off one field.
 				if v, ok := row["name"]; ok {
 					row["label"] = v
 				} else if v, ok := row["title"]; ok {

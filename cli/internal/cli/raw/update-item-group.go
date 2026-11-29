@@ -21,6 +21,6 @@ func newUpdateItemGroupCmd(getClient ClientFactory) *cobra.Command {
 	cmd.Flags().String("board-id", "", "Represents unique board identifier across the system. (required)")
 	cmd.Flags().String("item-group-id", "", "Represents unique item group identifier across the system. (required)")
 	cmd.Flags().String("body", "", "Request body JSON, @file.json, or @- for stdin (required)")
-	cmd.Flags().String("idempotency-key", "", "Idempotency-Key header for safe write retries")
+	cmd.Flags().String("idempotency-key", "", "Optional Idempotency-Key header. This write is sent once.")
 	return cmd
 }

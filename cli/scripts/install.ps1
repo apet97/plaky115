@@ -1,7 +1,9 @@
+#Requires -Version 7.2
 [CmdletBinding()]
 param()
 
 $ErrorActionPreference = 'Stop'
+if ($PSVersionTable.PSVersion -lt [version]'7.2') { throw "The plaky115 installer requires PowerShell 7.2 or later (pwsh)." }
 $Repo = "apet97/plaky115"
 $BinaryName = "plaky115"
 $Version = if ($env:PLAKY115_VERSION) { $env:PLAKY115_VERSION } else { "latest" }
@@ -22,11 +24,6 @@ $handler.ConnectTimeout = [TimeSpan]::FromSeconds($ConnectTimeoutSeconds)
 $script:HttpClient = [Net.Http.HttpClient]::new($handler)
 $script:HttpClient.Timeout = [TimeSpan]::FromSeconds($TotalTimeoutSeconds)
 
-function Assert-FileSize([string] $Path, [long] $Maximum) {
-    $length = (Get-Item -LiteralPath $Path).Length
-    if ($length -gt $Maximum) { throw "download exceeds the size limit" }
-}
-
 function Assert-AllowedUrl([Uri] $Uri) {
     if ($Testing -and $Uri.Scheme -eq "file") { return }
     if ($Testing -and $Uri.Scheme -eq "http" -and @("127.0.0.1", "localhost") -contains $Uri.Host) { return }
@@ -34,51 +31,55 @@ function Assert-AllowedUrl([Uri] $Uri) {
     if ($Uri.Scheme -ne "https" -or $allowedHosts -notcontains $Uri.Host) { throw "download URL is not allowed" }
 }
 
+function Copy-BoundedStream([IO.Stream] $Source, [string] $Destination, [long] $Maximum, [Threading.CancellationToken] $Token) {
+    $output = [IO.File]::Open($Destination, [IO.FileMode]::CreateNew, [IO.FileAccess]::Write, [IO.FileShare]::None)
+    try {
+        $buffer = [byte[]]::new(65536)
+        [long]$total = 0
+        while ($true) {
+            $Token.ThrowIfCancellationRequested()
+            $count = [int][Math]::Min([long]$buffer.Length, $Maximum - $total + 1)
+            $read = $Source.ReadAsync($buffer, 0, $count, $Token).GetAwaiter().GetResult()
+            if ($read -eq 0) { break }
+            $total += $read
+            if ($total -gt $Maximum) { throw "download exceeds the size limit" }
+            $output.WriteAsync($buffer, 0, $read, $Token).GetAwaiter().GetResult() | Out-Null
+        }
+    } finally { $output.Dispose() }
+}
+
 function Copy-BoundedUrl([string] $Url, [string] $Destination, [long] $Maximum) {
     $current = [Uri]$Url
-    for ($redirect = 0; $redirect -le $MaxRedirects; $redirect++) {
-        Assert-AllowedUrl $current
-        if ($current.Scheme -eq "file") {
-            Copy-Item -LiteralPath $current.LocalPath -Destination $Destination
-            Assert-FileSize $Destination $Maximum
-            return
-        }
-        $request = [Net.Http.HttpRequestMessage]::new([Net.Http.HttpMethod]::Get, $current)
-        $response = $null
-        try {
-            $response = $script:HttpClient.SendAsync($request, [Net.Http.HttpCompletionOption]::ResponseHeadersRead).GetAwaiter().GetResult()
-            if ([int]$response.StatusCode -ge 300 -and [int]$response.StatusCode -lt 400) {
-                if (-not $response.Headers.Location) { throw "download redirect is missing a location" }
-                $next = [Uri]::new($current, $response.Headers.Location)
-                $response.Dispose()
-                $request.Dispose()
-                $current = $next
-                continue
+    $deadline = [Threading.CancellationTokenSource]::new([TimeSpan]::FromSeconds($TotalTimeoutSeconds))
+    try {
+        for ($redirect = 0; $redirect -le $MaxRedirects; $redirect++) {
+            Assert-AllowedUrl $current
+            if ($current.Scheme -eq "file") {
+                $source = [IO.File]::OpenRead($current.LocalPath)
+                try { Copy-BoundedStream $source $Destination $Maximum $deadline.Token } finally { $source.Dispose() }
+                return
             }
-            if (-not $response.IsSuccessStatusCode) { throw "download failed" }
-            if ($response.Content.Headers.ContentLength -and $response.Content.Headers.ContentLength -gt $Maximum) { throw "download exceeds the size limit" }
-            $input = $response.Content.ReadAsStreamAsync().GetAwaiter().GetResult()
-            $output = [IO.FileStream]::new($Destination, [IO.FileMode]::Create, [IO.FileAccess]::Write, [IO.FileShare]::None)
+            $request = [Net.Http.HttpRequestMessage]::new([Net.Http.HttpMethod]::Get, $current)
+            $response = $null
             try {
-                $buffer = New-Object byte[] 65536
-                [long]$total = 0
-                while (($read = $input.Read($buffer, 0, $buffer.Length)) -gt 0) {
-                    $total += $read
-                    if ($total -gt $Maximum) { throw "download exceeds the size limit" }
-                    $output.Write($buffer, 0, $read)
+                $response = $script:HttpClient.SendAsync($request, [Net.Http.HttpCompletionOption]::ResponseHeadersRead, $deadline.Token).GetAwaiter().GetResult()
+                if ([int]$response.StatusCode -ge 300 -and [int]$response.StatusCode -lt 400) {
+                    if (-not $response.Headers.Location) { throw "download redirect is missing a location" }
+                    $current = [Uri]::new($current, $response.Headers.Location)
+                    continue
                 }
+                if (-not $response.IsSuccessStatusCode) { throw "download failed" }
+                if ($response.Content.Headers.ContentLength -gt $Maximum) { throw "download exceeds the size limit" }
+                $source = $response.Content.ReadAsStreamAsync($deadline.Token).GetAwaiter().GetResult()
+                try { Copy-BoundedStream $source $Destination $Maximum $deadline.Token } finally { $source.Dispose() }
+                return
             } finally {
-                $output.Dispose()
-                $input.Dispose()
+                if ($response) { $response.Dispose() }
+                $request.Dispose()
             }
-            Assert-FileSize $Destination $Maximum
-            return
-        } finally {
-            if ($response) { $response.Dispose() }
-            $request.Dispose()
         }
-    }
-    throw "download exceeded redirect limit"
+        throw "download exceeded redirect limit"
+    } finally { $deadline.Dispose() }
 }
 
 if ($Version -eq "latest") {
@@ -114,7 +115,7 @@ New-Item -ItemType Directory -Path $tempDir | Out-Null
 $staged = $null
 $target = $null
 $backup = $null
-$backupPreserved = $false
+$transaction = [guid]::NewGuid()
 try {
     $archivePath = Join-Path $tempDir $archiveName
     $checksumsPath = Join-Path $tempDir "checksums.txt"
@@ -149,48 +150,48 @@ try {
         $binaries = @($zip.Entries | Where-Object { $_.FullName -ceq "plaky115.exe" -and $_.Name -ceq "plaky115.exe" })
         if ($binaries.Count -ne 1) { throw "archive must contain exactly one plaky115.exe binary" }
         $extracted = Join-Path $tempDir "plaky115.exe"
-        [IO.Compression.ZipFileExtensions]::ExtractToFile($binaries[0], $extracted, $false)
-        Assert-FileSize $extracted $MaxEntryBytes
+        $source = $binaries[0].Open()
+        try { Copy-BoundedStream $source $extracted $MaxEntryBytes ([Threading.CancellationToken]::None) } finally { $source.Dispose() }
+        if ((Get-Item -LiteralPath $extracted).Length -eq 0) { throw "archive binary is empty" }
     } finally { $zip.Dispose() }
 
     New-Item -ItemType Directory -Path $InstallDir -Force | Out-Null
     $target = Join-Path $InstallDir "plaky115.exe"
-    $staged = Join-Path $InstallDir ".plaky115.new.$([guid]::NewGuid())"
-    Copy-Item -LiteralPath $extracted -Destination $staged
+    $staged = Join-Path $InstallDir ".plaky115.stage.$transaction"
+    [IO.File]::Copy($extracted, $staged)
+    if ((Get-FileHash -Algorithm SHA256 -LiteralPath $staged).Hash -ne (Get-FileHash -Algorithm SHA256 -LiteralPath $extracted).Hash) { throw "staged binary failed validation" }
+    $simulateFailure = $Testing -and $env:PLAKY115_INSTALL_TEST_FAIL_REPLACE -eq "1"
     if (Test-Path -LiteralPath $target) {
-        $backup = Join-Path $InstallDir ".plaky115.backup.$([guid]::NewGuid())"
-        Move-Item -LiteralPath $target -Destination $backup
-    }
-    try {
-        if ($Testing -and $env:PLAKY115_INSTALL_TEST_FAIL_REPLACE -eq "1") { throw "simulated atomic replacement failure" }
-        Move-Item -LiteralPath $staged -Destination $target
-        $staged = $null
-        $targetItem = Get-Item -LiteralPath $target
-        if ($targetItem.PSIsContainer -or ($targetItem.Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw "installed binary is not a regular file" }
-        if ($backup) {
-            Remove-Item -LiteralPath $backup -Force
-            $backup = $null
+        $targetItem = Get-Item -Force -LiteralPath $target
+        if ($targetItem.PSIsContainer -or ($targetItem.Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw "existing binary is not a regular file" }
+        if ($simulateFailure -and $env:PLAKY115_INSTALL_TEST_FAIL_RESTORE -ne "1") { throw "simulated atomic replacement failure" }
+        $backup = Join-Path $InstallDir ".plaky115.backup.$transaction"
+        $originalHash = (Get-FileHash -Algorithm SHA256 -LiteralPath $target).Hash
+        try { [System.IO.File]::Copy($target, $backup) } catch { throw "could not copy the existing binary" }
+        try {
+            if ((Get-FileHash -Algorithm SHA256 -LiteralPath $backup).Hash -ne $originalHash) { throw "backup failed validation" }
+        } catch {
+            Remove-Item -LiteralPath $backup -Force -ErrorAction SilentlyContinue
+            throw "could not create a verified backup"
         }
-    } catch {
-        $replacementError = $_
-        if ($backup) {
-            try {
-                if ($Testing -and $env:PLAKY115_INSTALL_TEST_FAIL_RESTORE -eq "1") { throw "simulated restore failure" }
-                if (Test-Path -LiteralPath $target) { Remove-Item -LiteralPath $target -Force }
-                Move-Item -LiteralPath $backup -Destination $target
-                $backup = $null
-            } catch {
-                $backupPreserved = $true
+        try {
+            if ($simulateFailure) { [System.IO.File]::Delete($staged) }
+            [System.IO.File]::Move($staged, $target, $true)
+        } catch {
+            if ([System.IO.File]::Exists($backup) -and (Get-FileHash -Algorithm SHA256 -LiteralPath $backup).Hash -eq $originalHash) {
                 throw "replacement failed; recovery backup preserved at $backup"
             }
+            throw
         }
-        throw $replacementError
+        try { [System.IO.File]::Delete($backup) } catch { Write-Warning "Installed successfully but could not clean up the backup." }
+    } else {
+        if ($simulateFailure) { throw "simulated atomic replacement failure" }
+        [IO.File]::Move($staged, $target)
     }
     Write-Host "plaky115 $Version installed to $target"
 } finally {
-    if ($staged -and (Test-Path -LiteralPath $staged)) { Remove-Item -LiteralPath $staged -Force }
-    if ($backup -and -not $backupPreserved -and (Test-Path -LiteralPath $backup)) { Remove-Item -LiteralPath $backup -Force }
-    if (Test-Path -LiteralPath $tempDir) { Remove-Item -LiteralPath $tempDir -Recurse -Force }
+    if ($staged -and (Test-Path -LiteralPath $staged)) { Remove-Item -LiteralPath $staged -Force -ErrorAction Continue }
+    if (Test-Path -LiteralPath $tempDir) { Remove-Item -LiteralPath $tempDir -Recurse -Force -ErrorAction Continue }
     if ($script:HttpClient) { $script:HttpClient.Dispose() }
     if ($handler) { $handler.Dispose() }
 }

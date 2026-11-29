@@ -1,7 +1,6 @@
 LICENSE
 README.md
 bin/mcp-server.js
-bin/mcp-server.js.map
 esm/runtime/attempts.d.ts
 esm/runtime/attempts.d.ts.map
 esm/runtime/attempts.js
@@ -30,10 +29,6 @@ esm/runtime/upload.d.ts
 esm/runtime/upload.d.ts.map
 esm/runtime/upload.js
 esm/runtime/upload.js.map
-esm/server/build.d.mts
-esm/server/build.d.mts.map
-esm/server/build.mjs
-esm/server/build.mjs.map
 esm/server/config.d.ts
 esm/server/config.d.ts.map
 esm/server/config.js
@@ -158,6 +153,10 @@ esm/tools/raw/get-space.d.ts
 esm/tools/raw/get-space.d.ts.map
 esm/tools/raw/get-space.js
 esm/tools/raw/get-space.js.map
+esm/tools/raw/get-subscriptions.d.ts
+esm/tools/raw/get-subscriptions.d.ts.map
+esm/tools/raw/get-subscriptions.js
+esm/tools/raw/get-subscriptions.js.map
 esm/tools/raw/get-team.d.ts
 esm/tools/raw/get-team.d.ts.map
 esm/tools/raw/get-team.js
@@ -202,6 +201,14 @@ esm/tools/raw/list-users.d.ts
 esm/tools/raw/list-users.d.ts.map
 esm/tools/raw/list-users.js
 esm/tools/raw/list-users.js.map
+esm/tools/raw/move-item-to-group.d.ts
+esm/tools/raw/move-item-to-group.d.ts.map
+esm/tools/raw/move-item-to-group.js
+esm/tools/raw/move-item-to-group.js.map
+esm/tools/raw/override-subscriptions.d.ts
+esm/tools/raw/override-subscriptions.d.ts.map
+esm/tools/raw/override-subscriptions.js
+esm/tools/raw/override-subscriptions.js.map
 esm/tools/raw/replace-comment-reactions.d.ts
 esm/tools/raw/replace-comment-reactions.d.ts.map
 esm/tools/raw/replace-comment-reactions.js

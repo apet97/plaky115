@@ -14,7 +14,9 @@ test("postgen-dx is idempotent", () => {
     const args = ["scripts/postgen-dx.mjs", "--source-root", root, "--output-root", outputRoot];
     assert.equal(spawnSync(process.execPath, args, { cwd: root }).status, 0);
     const a = readPackages(outputRoot);
-    assert.equal(spawnSync(process.execPath, args, { cwd: root }).status, 0);
+    assert.equal(a, readPackages(root));
+    const rerun = ["scripts/postgen-dx.mjs", "--source-root", outputRoot, "--output-root", outputRoot];
+    assert.equal(spawnSync(process.execPath, rerun, { cwd: root }).status, 0);
     const b = readPackages(outputRoot);
     assert.equal(a, b);
   } finally {

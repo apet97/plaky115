@@ -55,7 +55,9 @@ test("request media type and response kind drift are transport changes", () => {
     type: "array",
     items: { type: "object" },
   };
-  assert.equal(diffOpenApiContracts(baseSpec(), responseChanged).classification, "transport");
+  const diff = diffOpenApiContracts(baseSpec(), responseChanged);
+  assert.ok(diff.changes.some(change => change.kind === "response-kind" && change.severity === "transport"));
+  assert.ok(diff.changes.some(change => change.pointer.endsWith("/items") && change.severity === "review-required"));
 });
 
 test("operation, parameter, request, and response changes have bounded pointer records", () => {
@@ -182,3 +184,63 @@ function operation(operationId) {
     },
   };
 }
+
+test("comment properties losing their only type assertion are breaking", () => {
+  const before = baseSpec();
+  const fields = { CommentRequest: "text", CommentResponse: "content" };
+  for (const [schema, field] of Object.entries(fields)) {
+    before.components.schemas[schema] = { properties: { [field]: { type: "string", description: "Comment" } } };
+  }
+  const after = structuredClone(before);
+  for (const [schema, field] of Object.entries(fields)) delete after.components.schemas[schema].properties[field].type;
+  const diff = diffOpenApiContracts(before, after);
+  assert.equal(diff.classification, "breaking");
+  assert.deepEqual(diff.changes.map(({ kind, pointer }) => [kind, pointer]).sort(), [
+    ["property-type", "#/components/schemas/CommentRequest/properties/text"],
+    ["property-type", "#/components/schemas/CommentResponse/properties/content"],
+  ]);
+});
+
+for (const keyword of ["oneOf", "anyOf"]) {
+  test(`${keyword} tracks member identity across reordering, insertion and removal`, () => {
+    const before = baseSpec();
+    const members = [{ $ref: "#/components/schemas/Widget" }, { type: "string" }];
+    before.components.schemas.Result = { [keyword]: members };
+    const after = structuredClone(before);
+    const variants = after.components.schemas.Result[keyword];
+    variants.reverse();
+    assert.deepEqual(diffOpenApiContracts(before, after).changes, []);
+    variants.unshift({ $ref: "#/components/schemas/New" });
+    const added = diffOpenApiContracts(before, after).changes;
+    assert.equal(added.length, 1);
+    assert.equal(added[0].kind, "union-member-added");
+    assert.equal(added[0].to.$ref, "#/components/schemas/New");
+    const removed = diffOpenApiContracts(after, before).changes;
+    assert.equal(removed.length, 1);
+    assert.equal(removed[0].kind, "union-member-removed");
+  });
+}
+
+for (const [label, before, after, expected] of [
+  ["nested pattern", { type: "string" }, { type: "string", pattern: "^W" }, "review-required"],
+  ["unique array", { type: "array" }, { type: "array", uniqueItems: true }, "review-required"],
+  ["new enum", { type: "string" }, { type: "string", enum: ["W"] }, "breaking"],
+  ["tightened maximum", { maximum: 9 }, { maximum: 8 }, "breaking"],
+  ["mixed bounds", { minimum: 3, maximum: 9 }, { minimum: 2, maximum: 8 }, "breaking"],
+]) {
+  test(label, () => {
+    const spec = schema => ({ paths: { "/input": { post: { operationId: "input", requestBody: {
+      content: { "application/json": { schema: { type: "object", properties: { input: schema } } } },
+    } } } } });
+    assert.equal(diffOpenApiContracts(spec(before), spec(after)).classification, expected);
+  });
+}
+
+test("a property named type cannot hide changes below its schema", () => {
+  const spec = pattern => ({ components: { schemas: { Example: {
+    type: "object", properties: { type: { type: "string", pattern } },
+  } } } });
+  const diff = diffOpenApiContracts(spec("^a"), spec("^b"));
+  assert.equal(diff.classification, "review-required");
+  assert.equal(diff.changes[0].pointer, "#/components/schemas/Example/properties/type/pattern");
+});

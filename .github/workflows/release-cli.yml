@@ -49,14 +49,10 @@ jobs:
       - name: Set up Go
         uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
-          go-version: "1.26.6"
+          go-version: "1.26.11"
           cache: true
           cache-dependency-path: cli/go.sum
 
-      - name: Set up Bun
-        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
-        with:
-          bun-version: "1.2.17"
 
       - name: Set up Ruby
         uses: ruby/setup-ruby@003a5c4d8d6321bd302e38f6f0ec593f77f06600 # v1.319.0
@@ -76,6 +72,19 @@ jobs:
           distribution: goreleaser
           version: "v2.15.2"
           install-only: true
+
+      - name: Set up Java 21
+        uses: actions/setup-java@c5195efecf7bdfc987ee8bae7a71cb8b11521c00 # v4.7.1
+        with:
+          distribution: temurin
+          java-version: "21"
+      - name: Install verified TLA+ tools
+        shell: bash
+        run: |
+          jar_dir="$HOME/.cache/tla2tools/v1.7.4"
+          mkdir -p "$jar_dir"
+          curl --fail --silent --show-error --location https://github.com/tlaplus/tlaplus/releases/download/v1.7.4/tla2tools.jar --output "$jar_dir/tla2tools.jar"
+          echo "936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88  $jar_dir/tla2tools.jar" | sha256sum --check
 
       - name: Validate exact release and security gates
         run: |

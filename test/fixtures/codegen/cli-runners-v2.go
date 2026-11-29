@@ -1,15 +1,14 @@
 // AUTO-GENERATED. Source: openapi/plaky115-operation-metadata.json
-// Regenerate: npm run generate:cli
 package plakydx
 
 import (
 	"context"
+	"fmt"
 
 	"github.com/apet97/plaky115-cli/internal/plakysdk"
 	"github.com/spf13/cobra"
 )
 
-// RunGetWidget reads raw flags and executes getWidget.
 func RunGetWidget(ctx context.Context, cmd *cobra.Command, getClient func(*cobra.Command) (*plakysdk.Client, error)) error {
 	widgetId, err := requiredStringFlag(cmd, "widget-id")
 	if err != nil {
@@ -18,6 +17,13 @@ func RunGetWidget(ctx context.Context, cmd *cobra.Command, getClient func(*cobra
 	status, err := optionalStringFlag(cmd, "status")
 	if err != nil {
 		return err
+	}
+	if cmd.Flags().Changed("status") {
+		switch status {
+		case "OPEN", "DONE":
+		default:
+			return fmt.Errorf("invalid status")
+		}
 	}
 	limit, err := optionalIntFlag(cmd, "limit")
 	if err != nil {
@@ -49,7 +55,6 @@ func RunGetWidget(ctx context.Context, cmd *cobra.Command, getClient func(*cobra
 	return EmitJSON(cmd, out)
 }
 
-// RunCreateWidget reads raw flags and executes createWidget.
 func RunCreateWidget(ctx context.Context, cmd *cobra.Command, getClient func(*cobra.Command) (*plakysdk.Client, error)) error {
 	jsonBody, err := jsonBodyFlag(cmd, true)
 	if err != nil {
@@ -74,7 +79,6 @@ func RunCreateWidget(ctx context.Context, cmd *cobra.Command, getClient func(*co
 	return EmitJSON(cmd, out)
 }
 
-// RunArchiveWidget reads raw flags and executes archiveWidget.
 func RunArchiveWidget(ctx context.Context, cmd *cobra.Command, getClient func(*cobra.Command) (*plakysdk.Client, error)) error {
 	if err := confirmationFlag(cmd); err != nil {
 		return err
@@ -96,7 +100,6 @@ func RunArchiveWidget(ctx context.Context, cmd *cobra.Command, getClient func(*c
 	return emitVoid(cmd)
 }
 
-// RunUploadWidgetFile reads raw flags and executes uploadWidgetFile.
 func RunUploadWidgetFile(ctx context.Context, cmd *cobra.Command, getClient func(*cobra.Command) (*plakysdk.Client, error)) error {
 	widgetId, err := requiredStringFlag(cmd, "widget-id")
 	if err != nil {
@@ -131,7 +134,6 @@ func RunUploadWidgetFile(ctx context.Context, cmd *cobra.Command, getClient func
 	return EmitJSON(cmd, out)
 }
 
-// RunDeleteWidget reads raw flags and executes deleteWidget.
 func RunDeleteWidget(ctx context.Context, cmd *cobra.Command, getClient func(*cobra.Command) (*plakysdk.Client, error)) error {
 	if err := confirmationFlag(cmd); err != nil {
 		return err

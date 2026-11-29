@@ -1,4 +1,3 @@
-// Curated CLI commands for comments.
 package cli
 
 import (
@@ -50,10 +49,10 @@ func newCommentsAddCommand(getClient clientFactory) *cobra.Command {
 				return err
 			}
 			out, err := c.CreateItemComment(cmd.Context(), plakysdk.CreateItemCommentOptions{
-				SpaceId: spaceID,
-				BoardId: boardID,
-				ItemId:  itemID,
-				Body:    body,
+				SpaceId:  spaceID,
+				BoardId:  boardID,
+				ItemId:   itemID,
+				JSONBody: body,
 			})
 			if err != nil {
 				return err

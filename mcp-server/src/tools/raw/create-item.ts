@@ -1,16 +1,16 @@
 // AUTO-GENERATED. Source: openapi/plaky115-operation-metadata.json operationId=createItem
-import { z } from "zod/v3";
+import { z } from "zod";
 import { request } from "plaky115/runtime/http.js";
 import { int64Id } from "../../runtime/ids.js";
 import type { McpToolDefinition } from "../../runtime/types.js";
 
-const args = z.object({
+const args = z.strictObject({
   spaceId: int64Id.describe("Represents unique space identifier across the system."),
   boardId: int64Id.describe("Represents unique board identifier across the system."),
-  body: z.record(z.unknown()).describe("JSON request body for Create an item."),
-}).strict();
-const output = z.object({ id: z.unknown() }).passthrough();
-const rawOutput = z.object({ id: z.unknown() }).passthrough();
+  body: z.record(z.string(), z.unknown()).describe("JSON request body for Create an item."),
+});
+const rawOutput = z.looseObject({ id: z.unknown(), fields: z.array(z.unknown()).optional() });
+const output = rawOutput.extend({ receipts: z.array(z.unknown()) });
 
 export const createItemTool: McpToolDefinition = {
   name: "plaky_create_item",
@@ -30,12 +30,14 @@ export const createItemTool: McpToolDefinition = {
     const parsed = args.parse(input);
     const result = await ctx.attempt.mutate({
       operation: "createItem",
-      targetIds: { spaceId: String(parsed.spaceId), boardId: String(parsed.boardId) },
+      targetIds: { spaceId: String(parsed.spaceId), boardId: String(parsed.boardId), ...(parsed.body?.["groupId"] != null ? { groupId: int64Id.parse(parsed.body?.["groupId"]) } : {}), ...(parsed.body?.["parentId"] != null ? { parentId: int64Id.parse(parsed.body?.["parentId"]) } : {}) },
       createdIdKey: "itemId",
       run: async () => {
         const result = await request<Record<string, unknown>>({
           method: "POST",
           path: `/v1/public/spaces/${encodeURIComponent(String(parsed.spaceId))}/boards/${encodeURIComponent(String(parsed.boardId))}/items`,
+          expectedStatuses: [201],
+          requireCreatedId: true,
           body: parsed.body,
           operationId: "createItem",
         }, ctx.requestOptions);
@@ -43,6 +45,6 @@ export const createItemTool: McpToolDefinition = {
         return result;
       },
     });
-    return ctx.respond(result, { compactKind: "item" });
+    return ctx.respond(result, { compactKind: "item", includeReceipts: true });
   },
 };

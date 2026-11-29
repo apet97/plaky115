@@ -1,18 +1,18 @@
 // AUTO-GENERATED. Source: openapi/plaky115-operation-metadata.json operationId=updateItemField
-import { z } from "zod/v3";
+import { z } from "zod";
 import { request } from "plaky115/runtime/http.js";
 import { int64Id } from "../../runtime/ids.js";
 import type { McpToolDefinition } from "../../runtime/types.js";
 
-const args = z.object({
+const args = z.strictObject({
   spaceId: int64Id.describe("Represents unique space identifier across the system."),
   boardId: int64Id.describe("Represents unique board identifier across the system."),
   itemId: int64Id.describe("Represents unique item identifier across the system."),
-  itemFieldKey: z.string().describe("Represents key of the field."),
-  body: z.record(z.unknown()).describe("JSON request body for Update one item field."),
-}).strict();
-const output = z.object({}).passthrough();
-const rawOutput = z.object({}).passthrough();
+  itemFieldKey: z.string().refine(value => value !== "" && value !== "." && value !== "..", "invalid path segment").describe("Represents key of the field."),
+  body: z.record(z.string(), z.unknown()).describe("JSON request body for Update one item field."),
+});
+const rawOutput = z.looseObject({ fields: z.array(z.unknown()).optional() });
+const output = rawOutput.extend({ receipts: z.array(z.unknown()) });
 
 export const updateItemFieldTool: McpToolDefinition = {
   name: "plaky_update_item_field",
@@ -37,6 +37,7 @@ export const updateItemFieldTool: McpToolDefinition = {
         const result = await request<Record<string, unknown>>({
           method: "PATCH",
           path: `/v1/public/spaces/${encodeURIComponent(String(parsed.spaceId))}/boards/${encodeURIComponent(String(parsed.boardId))}/items/${encodeURIComponent(String(parsed.itemId))}/fields/${encodeURIComponent(String(parsed.itemFieldKey))}`,
+          expectedStatuses: [200],
           body: parsed.body,
           operationId: "updateItemField",
         }, ctx.requestOptions);
@@ -44,6 +45,6 @@ export const updateItemFieldTool: McpToolDefinition = {
         return result;
       },
     });
-    return ctx.respond(result, { compactKind: "item" });
+    return ctx.respond(result, { compactKind: "item", includeReceipts: true });
   },
 };

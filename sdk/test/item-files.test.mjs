@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
+import { inspect } from "node:util";
 import { test } from "node:test";
-import { PlakyClient } from "../esm/index.js";
+import { PlakyClient, PlakyDecodeError, PlakyPermissionError, normalizeUploadMediaType } from "../esm/index.js";
 
 function json(body, status = 200) {
   return new Response(JSON.stringify(body), {
@@ -151,4 +152,71 @@ test("itemFiles mutations make one fetch on failure even with an explicit key", 
     /upload failed/,
   );
   assert.equal(fetchCalls, 1);
+});
+
+test("implicit File names are validated once and live uploads do not read bytes for hashing", async () => {
+  const names = [];
+  const client = clientWith(async (_url, init) => {
+    names.push(init.body.get("file").name);
+    return json({ id: 7 }, 201);
+  });
+  const scope = { spaceId: 1, boardId: 2, itemId: 3 };
+  await assert.rejects(client.itemFiles.upload({ ...scope, file: new File(["x"], "bad/name") }), /fileName/);
+  const file = new File(["x"], "résumé.txt", { type: 'text/plain; label="a=b"' });
+  file.arrayBuffer = () => assert.fail("unexpected live hash");
+  await client.itemFiles.upload({ ...scope, file });
+  await client.itemFiles.upload({ ...scope, file, fileName: "override.txt" });
+  assert.deepEqual(names, ["résumé.txt", "override.txt"]);
+  assert.equal(normalizeUploadMediaType('text/plain; label="a=b;c=d"'), 'text/plain;label="a=b;c=d"');
+  assert.throws(() => normalizeUploadMediaType("text/plain; label=a=b"));
+});
+
+test("both download accessors require an HTTPS URL and a canonical expiry without exposing rejected data", async () => {
+  const scope = { spaceId: 1, boardId: 2, itemId: 3, itemFileId: 4 };
+  const marker = "private-marker";
+  for (const body of [
+    {}, { url: "/relative" }, { url: "data:text/plain,private-marker" }, { url: "https://" },
+    { url: "http://example.test/private-marker" }, { url: [] },
+    ...[-1, "01", "9223372036854775808", null, {}].map(expiresInSeconds => ({ url: "https://example.test/private-marker", expiresInSeconds })),
+  ]) {
+    const client = clientWith(async () => json(body));
+    for (const method of ["getDownload", "getDownloadLink"]) {
+      await assert.rejects(client.itemFiles[method](scope), (err) =>
+        err instanceof PlakyDecodeError && !err.message.includes(marker) && err.cause === undefined);
+    }
+  }
+  const client = clientWith(async () => new Response('{"url":"https://example.test/file","expiresInSeconds":9223372036854775807}'));
+  assert.equal((await client.itemFiles.getDownloadLink(scope)).expiresInSeconds, "9223372036854775807");
+});
+
+test("download link failures suppress reflected capabilities in errors and diagnostics", async () => {
+  const secret = "https://download.example.test/file?signature=fixture";
+  const client = clientWith(async () => Response.json({ message: secret, errorCode: secret }, {
+    status: 403, headers: { "x-request-id": secret },
+  }));
+  const params = { spaceId: 1, boardId: 2, itemId: 3, itemFileId: 4 };
+  await assert.rejects(client.itemFiles.getDownloadLink(params), error => {
+    assert.ok(error instanceof PlakyPermissionError);
+    assert.equal(error.status, 403);
+    assert.equal(error.message, "Item file download failed.");
+    assert.equal(error.headers.has("x-request-id"), false);
+    assert.deepEqual([error.body, error.code, error.requestId], [undefined, undefined, undefined]);
+    for (const text of [error.message, JSON.stringify(error.problem ?? {}), JSON.stringify(error), inspect(error)]) {
+      assert.equal(text.includes(secret), false);
+    }
+    return true;
+  });
+  const malformed = clientWith(async () => new Response(`{"url":"${secret}"`, {
+    status: 200, headers: { "content-type": "application/json", "x-request-id": secret },
+  }));
+  await assert.rejects(malformed.itemFiles.getDownloadLink(params), error => {
+    assert.ok(error instanceof PlakyDecodeError);
+    assert.equal(error.status, 200);
+    assert.equal(error.cause, undefined);
+    assert.equal(error.requestId, undefined);
+    for (const text of [error.message, JSON.stringify(error), inspect(error)]) {
+      assert.equal(text.includes(secret), false);
+    }
+    return true;
+  });
 });

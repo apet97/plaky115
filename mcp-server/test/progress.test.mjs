@@ -21,3 +21,11 @@ test("progress reporter waits for delivery order and treats notification failure
   for (const value of [1, 2, 3]) await report(value);
   assert.deepEqual(updates, ["start:1", "end:1", "start:2", "end:2", "start:3", "end:3"]);
 });
+
+test("stalled notification delivery times out once per operation", { timeout: 4000 }, async () => {
+  let calls = 0;
+  const report = createProgressReporter(() => { calls++; return new Promise(() => {}); }, 2, "items scanned");
+  await report(1);
+  await report(2);
+  assert.equal(calls, 1);
+});

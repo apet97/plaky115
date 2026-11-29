@@ -1,5 +1,4 @@
 #!/usr/bin/env node
-import { spawnSync } from "node:child_process";
 import { mkdirSync, writeFileSync, readdirSync, rmSync, existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -34,7 +33,6 @@ const rawRootPath = join(outDir, "raw.go");
 assertGeneratedOrMissing(rawRootPath);
 writeFileSync(rawRootPath, buildRawRoot(ops));
 
-// Go SDK operations live next to the hand-crafted client.
 const sdkDir = join(generatedRoot, "cli/internal/plakysdk");
 mkdirSync(sdkDir, { recursive: true });
 const operationsPath = join(sdkDir, "operations.go");
@@ -46,17 +44,6 @@ mkdirSync(dxDir, { recursive: true });
 const runnersPath = join(dxDir, "runners_generated.go");
 assertGeneratedOrMissing(runnersPath);
 writeFileSync(runnersPath, buildGoRunners(ops));
-
-const goFiles = [
-  ...readdirSync(outDir).filter((f) => f.endsWith(".go")).map((f) => join(outDir, f)),
-  operationsPath,
-  runnersPath,
-];
-const gofmt = spawnSync("gofmt", ["-w", ...goFiles], { encoding: "utf8" });
-if (gofmt.status !== 0) {
-  process.stderr.write(gofmt.stderr);
-  process.exit(gofmt.status ?? 1);
-}
 
 console.log(`generate-cli: wrote ${ops.length} raw cobra commands + operations.go`);
 

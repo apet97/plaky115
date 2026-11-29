@@ -1,20 +1,8 @@
 #!/usr/bin/env bash
-# Read-only and dry-run CLI recipes. The CLI reads PLAKY115_API_KEY from the
-# environment; never pass the key on the command line where it can be logged.
-#
-#   export PLAKY115_API_KEY=...
-#   export PLAKY115_SPACE_ID=...   # for board/item recipes
-#   export PLAKY115_BOARD_ID=...   # for item recipes
-#   export PLAKY115_ITEM_ID=...    # for item-file recipes
-#   # Real workspaces are account-prefixed; set when the generic host does not route:
-#   export PLAKY115_BASE_URL=https://<account>.api.plaky.com
-#
-# Build the CLI first, then run:  PATH="/tmp:$PATH" bash cli/recipes.sh
 set -euo pipefail
 
 : "${PLAKY115_API_KEY:?Set PLAKY115_API_KEY}"
 
-# Account-prefixed host support: pass --server-url only when PLAKY115_BASE_URL is set.
 SERVER_ARGS=()
 if [ -n "${PLAKY115_BASE_URL:-}" ]; then
   SERVER_ARGS=(--server-url "$PLAKY115_BASE_URL")
@@ -43,23 +31,33 @@ if [ -n "${PLAKY115_SPACE_ID:-}" ] && [ -n "${PLAKY115_BOARD_ID:-}" ]; then
   echo "## item-groups-create (dry-run; writes nothing)"
   plaky115 "${SERVER_ARGS[@]}" item-groups-create \
     --space-id "$PLAKY115_SPACE_ID" --board-id "$PLAKY115_BOARD_ID" \
-    --title "Recipe group" --dry-run
+    --title "Recipe group" --color "#3366FF" --dry-run
 
   echo "## item-groups-archive (dry-run; writes nothing)"
   plaky115 "${SERVER_ARGS[@]}" item-groups-archive \
     --space-id "$PLAKY115_SPACE_ID" --board-id "$PLAKY115_BOARD_ID" \
     --item-group-id 1 --dry-run
 
+  plaky115 "${SERVER_ARGS[@]}" items-create-simple \
+    --space-id "$PLAKY115_SPACE_ID" --board-id "$PLAKY115_BOARD_ID" --title "Recipe item" \
+    --subscribed-user-id 9007199254740993 --subscribed-team-id 7 --dry-run
+
   if [ -n "${PLAKY115_ITEM_ID:-}" ]; then
+    item=(--space-id "$PLAKY115_SPACE_ID" --board-id "$PLAKY115_BOARD_ID" --item-id "$PLAKY115_ITEM_ID")
+    plaky115 "${SERVER_ARGS[@]}" items-get-subscriptions "${item[@]}"
+    plaky115 "${SERVER_ARGS[@]}" items-override-subscriptions "${item[@]}" --clear --dry-run
+    if [ -n "${PLAKY115_ITEM_GROUP_ID:-}" ]; then
+      plaky115 "${SERVER_ARGS[@]}" items-move-to-group "${item[@]}" --item-group-id "$PLAKY115_ITEM_GROUP_ID" --dry-run
+    fi
     echo "## item-files-list"
     plaky115 "${SERVER_ARGS[@]}" item-files-list \
       --space-id "$PLAKY115_SPACE_ID" --board-id "$PLAKY115_BOARD_ID" \
       --item-id "$PLAKY115_ITEM_ID"
   else
-    echo "(set PLAKY115_ITEM_ID for item-file list/upload/download-link recipes)"
+    echo "(set PLAKY115_ITEM_ID for subscriber and file reads)"
   fi
 
-  echo "## items-export as JSONL"
+  echo "## items-export as CSV"
   plaky115 "${SERVER_ARGS[@]}" items-export \
     --space-id "$PLAKY115_SPACE_ID" --board-id "$PLAKY115_BOARD_ID" \
     --format csv --csv-safety spreadsheet

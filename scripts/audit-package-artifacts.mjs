@@ -48,15 +48,6 @@ if (privateExports.length > 0) {
   console.log(`sdk: private package exports present: ${privateExports.join(", ")}`);
   bad = true;
 }
-// Every top-level module under sdk/src/runtime/ (not the always-private
-// sdk/src/runtime/internal/, already covered by privateExportPrefixes above)
-// must be a deliberate decision: either listed in the shared
-// publicRuntimeModules (scripts/lib/sdk-runtime-modules.mjs), or named below
-// as intentionally private. Without this check, a hand-added runtime module
-// that nobody exported would pass artifact checks silently, because
-// postgen-dx.mjs only ever rebuilds exports from publicRuntimeModules, never
-// from the filesystem, so it can't notice a module it doesn't already know
-// about.
 const intentionallyPrivateRuntimeModules = ["mutations", "upload"];
 const runtimeDir = join(root, "sdk", "src", "runtime");
 const runtimeModules = existsSync(runtimeDir)

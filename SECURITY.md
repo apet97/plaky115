@@ -90,20 +90,15 @@ surface is local credential handling, transport, and the request/response path.
 
 ## MCP destructive model
 
-The MCP server has no `--confirm` primitive; that is an MCP protocol fact, not a
-gap relative to the CLI. Destructive operations are gated through tool
-annotations instead:
+The server enforces the configured scopes. Replacing item subscribers requires
+destructive scope because it can remove every user and team. The curated
+plan shows additions and removals before execution. Tool annotations tell the
+host which calls warrant confirmation. CLI destructive commands require
+`--confirm`.
 
-- Each tool carries hints such as `destructiveHint`, `readOnlyHint`, and
-  `idempotentHint`, derived from the operation metadata.
-- Destructive operations are marked `destructiveHint: true` and require the
-  `destructive` scope to be enabled.
-- The MCP host (for example Claude Desktop) is responsible for honoring these
-  annotations and prompting the user before running destructive tools.
-
-So the CLI `--confirm` flag and the MCP `destructiveHint` annotation are two
-correct gating mechanisms for two different runtimes. They are not an
-inconsistency to reconcile.
+Plaky enforces field permissions for the credential used on every surface.
+Hidden fields are omitted from board metadata and item reads. See the
+[create, update and search behavior](docs/api-behavior.md#field-permissions).
 
 ## Supported surfaces
 

@@ -33,7 +33,7 @@ less install-plaky115.sh
 PLAKY115_VERSION="$version" bash install-plaky115.sh
 ```
 
-Windows PowerShell:
+Windows with PowerShell 7.2+ (`pwsh`)
 
 ```powershell
 $version = "v1.0.14"
@@ -45,8 +45,8 @@ $env:PLAKY115_VERSION = $version
 
 Both installers download the archive and `checksums.txt` from the same exact
 release with HTTPS-only bounded redirects/timeouts, verify SHA-256 before
-extraction, reject unsafe/non-regular archive entries, and replace an existing
-binary through a recoverable backup. Set
+extraction, reject unsafe/non-regular archive entries, and atomically replace an existing
+binary after staging it in the install directory, with a recoverable backup. Set
 `PLAKY115_VERSION` to a specific `v*` tag or leave it unset for the latest
 release. The reviewed installer limits are recorded in
 `../scripts/installer-limits.json` and checked against both implementations.
@@ -61,19 +61,20 @@ plaky115 find --type board --space-id 123 --query "roadmap"
 plaky115 find --type item --space-id 123 --board-id 456 --query "invoice"
 plaky115 fields-list --space-id 123 --board-id 456 --show-config
 plaky115 items-export --space-id 123 --board-id 456 --format csv
-plaky115 items-create-simple --space-id 123 --board-id 456 --title "New item" --dry-run
+plaky115 items-create-simple --space-id 123 --board-id 456 --title "New item" --subscribed-user-id 42 --subscribed-team-id 7 --dry-run
+plaky115 items-move-to-group --space-id 123 --board-id 456 --item-id 789 --item-group-id 321 --dry-run
+plaky115 items-get-subscriptions --space-id 123 --board-id 456 --item-id 789
+plaky115 items-override-subscriptions --space-id 123 --board-id 456 --item-id 789 --team-id 42 --dry-run
 plaky115 comments-add --space-id 123 --board-id 456 --item-id 789 --text "Note" --dry-run
 plaky115 comments-thread --space-id 123 --board-id 456 --item-id 789
 plaky115 reactions-replace --space-id 123 --board-id 456 --item-id 789 --comment-id 321 --body '{"reactions":[{"value":"1f44d"}]}' --dry-run
 plaky115 items-bulk-update --file updates.json --dry-run
 
-# Item Groups: exact IDs only; list drains every page.
 plaky115 item-groups-list --space-id 123 --board-id 456
 plaky115 item-groups-create --space-id 123 --board-id 456 --title "Backlog" --color '#5b8def' --ranking m --dry-run
 plaky115 item-groups-archive --space-id 123 --board-id 456 --item-group-id 321 --dry-run
 plaky115 item-groups-archive --space-id 123 --board-id 456 --item-group-id 321 --confirm
 
-# Item files: upload streams a path or stdin; download-link returns metadata only.
 plaky115 item-files-list --space-id 123 --board-id 456 --item-id 789
 plaky115 item-files-upload --space-id 123 --board-id 456 --item-id 789 --file ./report.pdf --content-type application/pdf
 printf 'contents' | plaky115 item-files-upload --space-id 123 --board-id 456 --item-id 789 --file - --filename note.txt --content-type text/plain
@@ -86,15 +87,21 @@ workspace to a temporary file. Use `--max-items`, `--max-bytes`, `--page`,
 `--page-index`, and `--page-size` to bound or resume an export; a cap returns a
 machine-readable error containing `next-page` and `next-index`. A real item
 group archive requires `--confirm`; `--dry-run` prints its plan without writing.
-File uploads are single-attempt and accept an optional explicit
+`item-files-upload` streams a path or stdin in one attempt. It accepts an optional
 `--idempotency-key`. The download-link command prints the API's short-lived URL
-and expiry metadata but never follows or downloads the remote bytes; handle the
-URL as a bearer capability and do not persist it in logs.
+and expiry metadata but never follows or downloads the remote bytes; error paths
+suppress response bodies and diagnostic details, and callers must handle the
+URL as a bearer capability without persisting it in logs.
+
+Both subscriber flags are repeatable. Omit them to use the board’s creation defaults. Replacing subscriptions sends both lists.
+Use `--clear` to empty both lists and `--confirm` to apply a replacement.
+Bulk update writes an ordered JSON report and exits nonzero when any entry fails.
 
 Item search accepts `--limit` (default 200) and reports `data`, `scanned`,
-`matched`, `truncated`, and `nextPage` when another server page remains. CSV
+`matched`, and `truncated`. Resume a truncated search by passing
+`continuation.page` to `--page` and `continuation.index` to `--page-index`. CSV
 export is deterministic, fetches board field definitions before writing, and defaults to `--csv-safety spreadsheet`, which
-neutralizes leading formula characters in string cells. Use `--csv-safety raw`
+neutralizes leading formula characters in headers and string cells. Use `--csv-safety raw`
 only for a trusted consumer that explicitly requires the unmodified strings.
 
 Generated raw commands cover the remaining exact group/file operations:
@@ -114,7 +121,11 @@ plaky115 raw update-item-fields --space-id 123 --board-id 456 --item-id 789 --bo
 printf '{"title":"stdin"}' | plaky115 raw create-item --space-id 123 --board-id 456 --body @-
 ```
 
-Run `plaky115 raw --help` for the full operation list.
+Run `plaky115 raw --help` for all 35 operations. The Go transport retries transient
+GET failures up to twice by default. Set `--max-retries 0` to disable retries.
+Writes use one attempt on fresh connections and return an unexpected-status error
+for undocumented 2xx statuses (such as HTTP 202). Stdin inputs (`--api-key-stdin`
+and `--body @-`) respect context cancellation and size bounds.
 
 ## See Also
 

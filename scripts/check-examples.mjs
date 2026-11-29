@@ -1,7 +1,4 @@
 #!/usr/bin/env node
-// Offline syntax and packaged-MCP help gate for runnable examples. The MCP host
-// is started only with --help under a scrubbed environment, so this check never
-// needs PLAKY115_API_KEY or a network request.
 import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { join, resolve } from "node:path";

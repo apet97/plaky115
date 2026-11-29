@@ -1,6 +1,35 @@
-import { z } from "zod/v3";
-import { docsIndex, type PlakyDocsEntry } from "../../runtime/docs-index.js";
+import { z } from "zod";
+import { type McpServer, ResourceTemplate, ProtocolError, ProtocolErrorCode } from "@modelcontextprotocol/server";
 import type { McpToolDefinition } from "../../runtime/types.js";
+import { docsIndex, type PlakyDocsEntry } from "../../runtime/docs-index.js";
+import { workflowRegistry } from "./workflow-registry.js";
+
+export const docs: PlakyDocsEntry[] = [
+  ...docsIndex.filter(entry => entry.kind !== "workflow"),
+  ...workflowRegistry.map(workflow => ({
+    id: `wf:${workflow.id}`, kind: "workflow" as const, title: workflow.title,
+    text: `${workflow.description}\n${workflow.docsText}`, workflowId: workflow.id,
+    mutation: workflow.mutation, destructive: workflow.destructive, openWorld: workflow.openWorld,
+    schemaKey: workflow.schemaKey, scopes: [...workflow.scopes],
+  })),
+];
+
+export function registerDocs(server: McpServer): void {
+  const resources = docs.map(entry => ({
+    uri: `plaky://docs/${encodeURIComponent(entry.id)}`, name: entry.id, title: entry.title, mimeType: "text/plain",
+  }));
+  const entries = new Map(docs.map(entry => [entry.id, entry]));
+  server.registerResource("docs-index", "plaky://docs/index", {
+    title: "Plaky115 documentation index", mimeType: "application/json",
+  }, uri => ({ contents: [{ uri: uri.href, mimeType: "application/json", text: JSON.stringify(resources) }] }));
+  server.registerResource("docs-entry", new ResourceTemplate("plaky://docs/{slug}", {
+    list: () => ({ resources }),
+  }), { title: "Plaky115 documentation entry", mimeType: "text/plain" }, uri => {
+    const entry = entries.get(decodeURIComponent(uri.pathname.slice(1)));
+    if (!entry) throw new ProtocolError(ProtocolErrorCode.ResourceNotFound, "Unknown Plaky documentation entry");
+    return { contents: [{ uri: uri.href, mimeType: "text/plain", text: entry.text }] };
+  });
+}
 
 export type SearchHit = { id: string; title: string; kind: string; score: number; text?: string };
 
@@ -15,7 +44,7 @@ const searchHitSchema = z.object({
 export function searchDocs(query: string, limit = 5, opts: { includeRaw?: boolean } = {}): SearchHit[] {
   const terms = query.toLowerCase().split(/[^a-z0-9_.]+/).filter(Boolean);
   if (terms.length === 0) return [];
-  const scored = docsIndex
+  const scored = docs
     .map((entry) => ({ entry, score: scoreEntry(entry, terms) }))
     .filter((s) => s.score > 0);
   scored.sort((a, b) => b.score - a.score);

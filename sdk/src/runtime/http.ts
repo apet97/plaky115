@@ -1,7 +1,7 @@
-import { PlakyAbortError, PlakyConnectionError, PlakyDecodeError, PlakyResponseTooLargeError, PlakyTimeoutError, classify } from "./errors.js";
+import { PlakyError, PlakyReadOnlyError, PlakyUnexpectedStatusError, PlakyAbortError, PlakyConnectionError, PlakyDecodeError, PlakyResponseTooLargeError, PlakyTimeoutError, classify } from "./errors.js";
 import { buildHeaders, buildUrl, serializeBody } from "./internal/request-builders.js";
-import { attemptError, createAttemptDeadline, doFetch, getFetch, withAttemptDeadline, type AttemptDeadline } from "./internal/fetcher.js";
-import { getRequestId, parseErrorBody, parseResponse } from "./internal/responses.js";
+import { onDispatchPhase, requestFailures, attemptError, createAttemptDeadline, doFetch, getFetch, withAttemptDeadline, type AttemptDeadline } from "./internal/fetcher.js";
+import { assertCreatedId, getRequestId, parseErrorBody, parseResponse } from "./internal/responses.js";
 import { canRetry, canRetryError, parseRetryAfter, retryDelay, shouldRetryResponse } from "./internal/retry-policy.js";
 import type { Interceptors } from "./interceptors.js";
 import type { RateLimitSink } from "./rate-limit.js";
@@ -10,93 +10,60 @@ import { assertTrustedRequestURL, validateRequestOptions } from "./internal/vali
 
 export { mergeHeadersInto, resolveHeaders } from "./internal/request-builders.js";
 
-/** A raw, low-level request descriptor accepted by {@link request}. */
 export type RawRequest = {
-  /** HTTP method. */
   method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
-  /** Path beginning with `/v1/public/...`; joined onto `serverURL`. */
   path: string;
-  /** Optional query parameters; arrays are serialized per the param's `explode`. */
   query?: QueryParams | undefined;
-  /** Optional request body; objects are JSON-encoded. */
+  sensitiveOutput?: boolean;
+  requireCreatedId?: boolean;
+  expectedStatuses?: readonly number[];
+  queryArrayFormat?: Readonly<Record<string, "comma" | "repeat">> | undefined;
   body?: unknown;
-  /** Operation id used for interceptors, idempotency, and diagnostics. */
   operationId?: string | undefined;
-  /** Override how the response body is parsed (defaults to `json`). */
   responseType?: ResponseType | undefined;
 };
 
-/** Transport options for {@link request} / {@link requestWithResponse}. */
 export type PlakyRequestOptions = {
-  /** API key or a provider returning it; sent as the `X-API-Key` header. */
+  [onDispatchPhase]?: (phase: "preflight" | "request" | "response", status?: number) => void;
+  readOnly?: boolean | undefined;
+  onBeforeDispatch?: (() => void) | undefined;
   apiKey: ApiKeyProvider;
-  /** Base URL, for example `https://<account>.api.plaky.com`. */
   serverURL: string;
-  /** Per-request timeout in milliseconds (default `30000`). */
   timeoutMs?: number | undefined;
-  /** Max retries for retryable GET failures. Mutations are never retried. */
   maxRetries?: number | undefined;
-  /** Maximum bytes buffered for non-streaming success and error bodies. */
   maxResponseBytes?: number | undefined;
-  /** Extra headers to merge in. */
   headers?: HeaderProvider | undefined;
-  /** Custom `fetch` implementation (for proxying or testing). */
   fetch?: FetchLike | undefined;
-  /** Request/response interceptors. */
   interceptors?: Interceptors | undefined;
-  /** Abort signal to cancel the request. */
   signal?: AbortSignal | undefined;
-  /** Sink that records observed rate-limit headers. */
   rateLimitSink?: RateLimitSink | undefined;
-  /** Idempotency key to attach to writes. */
   idempotencyKey?: string | undefined;
-  /** Override the `User-Agent` header. */
   userAgent?: string | undefined;
-  /** Override how the response body is parsed (defaults to `json`). */
   responseType?: ResponseType | undefined;
 };
 
-/**
- * Execute a raw request and return only the parsed body. This is the transport
- * primitive resource methods build on; prefer the typed `client.*` methods.
- *
- * @typeParam T - The parsed response body type.
- * @param req - The request descriptor.
- * @param opts - Transport options (auth, base URL, retries, interceptors).
- * @returns The parsed response body.
- * @throws {@link PlakyApiError} for non-2xx responses (narrowed by `classify`),
- *   {@link PlakyTimeoutError}, {@link PlakyAbortError}, or {@link PlakyConnectionError}.
- */
 export async function request<T>(req: RawRequest, opts: PlakyRequestOptions): Promise<T> {
   const response = await requestWithResponse<T>(req, opts);
   return response.data;
 }
 
-/**
- * Execute a raw request and return the full {@link PlakyApiResponse} envelope
- * (parsed `data` plus `status`, `headers`, and `requestId`). Applies retries,
- * timeout, interceptors, and rate-limit observation.
- *
- * @typeParam T - The parsed response body type.
- * @param req - The request descriptor.
- * @param opts - Transport options (auth, base URL, retries, interceptors).
- * @returns The response envelope.
- * @throws {@link PlakyApiError} for non-2xx responses (narrowed by `classify`),
- *   {@link PlakyTimeoutError}, {@link PlakyAbortError}, or {@link PlakyConnectionError}.
- */
 export async function requestWithResponse<T>(req: RawRequest, opts: PlakyRequestOptions): Promise<PlakyApiResponse<T>> {
+  opts[onDispatchPhase]?.("preflight");
   const validated = validateRequestOptions(opts);
   const fetchFn = getFetch(opts.fetch);
   const operationId = req.operationId ?? `${req.method} ${req.path}`;
-  const maxRetries = canRetry(req, opts) ? validated.maxRetries : 0;
+  const originalMethod = req.method;
+  const readOnly = opts.readOnly;
 
   for (let attempt = 0; ; attempt++) {
     const deadline = createAttemptDeadline(opts.signal, validated.timeoutMs);
+    let effectiveMethod: string = originalMethod;
+    let status: number | undefined;
     try {
-      const url = buildUrl(validated.serverURL, req.path, req.query);
+      const url = buildUrl(validated.serverURL, req.path, req.query, req.queryArrayFormat);
       const headers = await withAttemptDeadline(deadline, Promise.resolve().then(() => buildHeaders(req, opts)));
-      const body = serializeBody(req.body, headers);
-      const init: RequestInit = { method: req.method, headers, signal: deadline.signal };
+      const body = serializeBody(req.body, headers, req.operationId);
+      const init: RequestInit = { method: originalMethod, headers, signal: deadline.signal };
 
       if (body !== undefined) init.body = body;
 
@@ -106,16 +73,22 @@ export async function requestWithResponse<T>(req: RawRequest, opts: PlakyRequest
           ? opts.interceptors.request({ url, init, operationId })
           : { url, init }),
       );
-      assertTrustedRequestURL(validated.serverURL, intercepted.url);
+      const requestURL = intercepted.url;
+      assertTrustedRequestURL(validated.serverURL, requestURL);
       const finalInit: RequestInit = { ...intercepted.init, signal: deadline.signal, redirect: "manual" };
+      const method = (finalInit.method ?? originalMethod).toUpperCase();
+      finalInit.method = method;
+      effectiveMethod = method;
+      if (readOnly && method !== "GET") throw new PlakyReadOnlyError("Read-only requests require an effective GET method.");
+      if (method !== originalMethod) throw new PlakyError("Request interceptor cannot change HTTP method.");
+      const maxRetries = canRetry({ method: originalMethod }, opts, method) ? validated.maxRetries : 0;
 
-      // Only the transport call (doFetch) is retry-eligible. Anything that throws
-      // *after* a successful response — JSON decode failures, a throwing response
-      // interceptor — is a deterministic error, so it must propagate as itself and
-      // never be re-wrapped as a connection error or retried.
       let response: Response;
+      opts[onDispatchPhase]?.("request");
+      if (deadline.signal.aborted) throw attemptError(deadline, deadline.signal.reason);
+      opts.onBeforeDispatch?.();
       try {
-        response = await doFetch(fetchFn, intercepted.url, finalInit, deadline);
+        response = await doFetch(fetchFn, requestURL, finalInit, deadline);
       } catch (error) {
         if (error instanceof PlakyAbortError) throw error;
 
@@ -140,6 +113,8 @@ export async function requestWithResponse<T>(req: RawRequest, opts: PlakyRequest
         throw connectionError;
       }
 
+      status = response.status;
+      opts[onDispatchPhase]?.("response", response.status);
       opts.rateLimitSink?.observe(response.headers);
 
       if (shouldRetryResponse(req, opts, response, attempt, maxRetries)) {
@@ -148,10 +123,17 @@ export async function requestWithResponse<T>(req: RawRequest, opts: PlakyRequest
         continue;
       }
 
-      const requestId = getRequestId(response.headers);
+      const requestId = req.sensitiveOutput ? undefined : getRequestId(response.headers);
       const responseType = req.responseType ?? opts.responseType ?? "json";
 
       if (!response.ok) {
+        if (req.sensitiveOutput) {
+          void response.body?.cancel().catch(() => undefined);
+          throw classify({
+            status: response.status, method, url: requestURL, headers: new Headers(),
+            problem: { family: "unknown", status: response.status, message: "Item file download failed." },
+          });
+        }
         let errorBody: unknown;
         try {
           errorBody = await withAttemptDeadline(deadline, parseErrorBody(response, validated.maxResponseBytes, deadline.signal));
@@ -166,7 +148,7 @@ export async function requestWithResponse<T>(req: RawRequest, opts: PlakyRequest
         }
         if (opts.interceptors?.response) {
           await withAttemptDeadline(deadline, Promise.resolve().then(() => opts.interceptors?.response?.({
-            url: intercepted.url,
+            url: requestURL,
             response,
             body: errorBody,
             operationId,
@@ -175,8 +157,8 @@ export async function requestWithResponse<T>(req: RawRequest, opts: PlakyRequest
 
         const errorInput = {
           status: response.status,
-          method: req.method,
-          url: intercepted.url,
+          method,
+          url: requestURL,
           headers: response.headers,
           body: errorBody,
         };
@@ -188,12 +170,26 @@ export async function requestWithResponse<T>(req: RawRequest, opts: PlakyRequest
         });
       }
 
+      if (req.expectedStatuses && !req.expectedStatuses.includes(response.status)) {
+        void response.body?.cancel().catch(() => undefined);
+        if (method !== "GET") throw new PlakyUnexpectedStatusError(response.status, method, requestId);
+        throw new PlakyDecodeError(`Unexpected HTTP ${response.status} for GET.`, {
+          status: response.status, ...(!req.sensitiveOutput && requestId !== undefined ? { requestId } : {}),
+        });
+      }
+
+      const handoff = responseType === "stream" && opts.interceptors?.response ? new AbortController() : undefined;
+      const streamSignal = handoff && opts.signal ? AbortSignal.any([handoff.signal, opts.signal]) : handoff?.signal ?? opts.signal;
       let data: T;
       try {
-        data = await withAttemptDeadline(deadline, parseResponse<T>(response, responseType, validated.maxResponseBytes, deadline.signal));
+        data = await withAttemptDeadline(deadline, parseResponse<T>(response, responseType, validated.maxResponseBytes, responseType === "stream" ? streamSignal : deadline.signal));
       } catch (error) {
+        handoff?.abort();
         if (error instanceof PlakyResponseTooLargeError) throw error;
         if (deadline.cause() !== undefined) throw attemptError(deadline, error);
+        if (req.sensitiveOutput) {
+          throw new PlakyDecodeError("Failed to parse the Plaky API response body.", { status: response.status });
+        }
         throw new PlakyDecodeError("Failed to parse the Plaky API response body.", {
           cause: error,
           status: response.status,
@@ -202,20 +198,32 @@ export async function requestWithResponse<T>(req: RawRequest, opts: PlakyRequest
       }
 
       if (opts.interceptors?.response) {
-        await withAttemptDeadline(deadline, Promise.resolve().then(() => opts.interceptors?.response?.({
-          url: intercepted.url,
-          response,
-          body: data,
-          operationId,
-        })));
+        try {
+          await withAttemptDeadline(deadline, Promise.resolve().then(() => opts.interceptors?.response?.({
+            url: requestURL,
+            response,
+            body: data,
+            operationId,
+          })));
+        } catch (error) {
+          handoff?.abort();
+          throw error;
+        }
       }
 
+      if (req.requireCreatedId) assertCreatedId(data, operationId, { method, status: response.status, requestId });
       return {
         data,
         status: response.status,
         headers: response.headers,
         ...(requestId !== undefined ? { requestId } : {}),
       };
+    } catch (cause) {
+      const method = originalMethod === "GET" ? effectiveMethod : originalMethod;
+      const freshError = cause instanceof Object && !requestFailures.has(cause);
+      const error = freshError ? cause : new PlakyError(cause instanceof Error ? cause.message : "Request failed.", { cause });
+      requestFailures.set(error, { method, ...(status === undefined ? {} : { status }) });
+      throw error;
     } finally {
       deadline.dispose();
     }

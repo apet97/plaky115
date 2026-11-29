@@ -31,7 +31,6 @@ export type UploadValidationCode =
   | "upload-too-large"
   | "invalid-limit";
 
-/** A stable, path-addressable local upload validation failure. */
 export class UploadValidationError extends PlakyError {
   readonly code: UploadValidationCode;
   readonly path: string;
@@ -43,7 +42,6 @@ export class UploadValidationError extends PlakyError {
   }
 }
 
-/** Validate the configured per-upload ceiling before reading or decoding data. */
 export function validateUploadLimit(maxBytes: number): number {
   if (!Number.isSafeInteger(maxBytes) || maxBytes <= 0 || maxBytes > MAX_UPLOAD_BYTES_HARD_CEILING) {
     throw new UploadValidationError(
@@ -55,7 +53,6 @@ export function validateUploadLimit(maxBytes: number): number {
   return maxBytes;
 }
 
-/** Validate a filename and return it unchanged. Ordinary `..` is allowed. */
 export function validateUploadFileName(fileName: unknown): string {
   if (typeof fileName !== "string" || fileName.length === 0) {
     throw new UploadValidationError("invalid-filename", "fileName", "fileName must be non-empty.");
@@ -77,7 +74,6 @@ export function validateUploadFileName(fileName: unknown): string {
   return fileName;
 }
 
-/** Parse and normalize an RFC-style media type, including legal parameters. */
 export function normalizeUploadMediaType(contentType: unknown): string {
   if (contentType === undefined) return DEFAULT_CONTENT_TYPE;
   if (typeof contentType !== "string" || contentType.length === 0 || hasControlCharacter(contentType)) {
@@ -93,7 +89,7 @@ export function normalizeUploadMediaType(contentType: unknown): string {
   const parameters: string[] = [];
   for (const segment of segments) {
     const equals = segment.indexOf("=");
-    if (equals <= 0 || equals !== segment.lastIndexOf("=")) throw invalidMediaType();
+    if (equals <= 0) throw invalidMediaType();
     const name = segment.slice(0, equals).trim();
     const value = segment.slice(equals + 1).trim();
     if (!TOKEN.test(name) || !validParameterValue(value)) throw invalidMediaType();
@@ -102,7 +98,6 @@ export function normalizeUploadMediaType(contentType: unknown): string {
   return `${head.slice(0, slash).toLowerCase()}/${head.slice(slash + 1).toLowerCase()}${parameters.length > 0 ? `;${parameters.join(";")}` : ""}`;
 }
 
-/** Return validated upload metadata without allocating decoded bytes. */
 export function normalizeUploadMetadata(input: UploadInput, maxBytes = MAX_UPLOAD_BYTES_HARD_CEILING): UploadMetadata {
   const limit = validateUploadLimit(maxBytes);
   const fileName = validateUploadFileName(input.fileName);
@@ -114,7 +109,6 @@ export function normalizeUploadMetadata(input: UploadInput, maxBytes = MAX_UPLOA
   return Object.freeze({ fileName, mediaType, decodedBytes });
 }
 
-/** Decode one canonical base64 value after its size has been checked. */
 export function decodeBase64Upload(fileBase64: unknown, maxBytes = MAX_UPLOAD_BYTES_HARD_CEILING): Uint8Array {
   const limit = validateUploadLimit(maxBytes);
   const decodedBytes = estimateBase64DecodedBytes(fileBase64);
@@ -133,7 +127,6 @@ export function decodeBase64Upload(fileBase64: unknown, maxBytes = MAX_UPLOAD_BY
   return bytes;
 }
 
-/** Validate, decode, and hash one upload exactly once. */
 export async function normalizeUpload(input: UploadInput, maxBytes = MAX_UPLOAD_BYTES_HARD_CEILING): Promise<NormalizedUpload> {
   const metadata = normalizeUploadMetadata(input, maxBytes);
   const bytes = decodeBase64Upload(input.fileBase64, maxBytes);
@@ -142,12 +135,11 @@ export async function normalizeUpload(input: UploadInput, maxBytes = MAX_UPLOAD_
   return Object.freeze({ ...metadata, bytes, sha256 });
 }
 
-/** Validate an SDK Blob upload before its request is constructed. */
 export function validateBlobUpload(file: Blob, fileName: string | undefined, contentType: string | undefined): UploadMetadata {
   if (!(file instanceof Blob)) {
     throw new UploadValidationError("invalid-filename", "file", "file must be a Blob.");
   }
-  const name = fileName === undefined ? "blob" : validateUploadFileName(fileName);
+  const name = validateUploadFileName(fileName === undefined ? ("name" in file ? file.name : "blob") : fileName);
   const mediaType = normalizeUploadMediaType(contentType ?? (file.type || undefined));
   if (file.size > MAX_UPLOAD_BYTES_HARD_CEILING) {
     throw new UploadValidationError("upload-too-large", "file", `Decoded upload exceeds the configured limit of ${MAX_UPLOAD_BYTES_HARD_CEILING} bytes.`);

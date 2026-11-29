@@ -1,13 +1,17 @@
 package plakydx
 
 import (
+	"bufio"
 	"bytes"
+	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/spf13/cobra"
 )
@@ -204,4 +208,224 @@ func helperCommand() *cobra.Command {
 	cmd.Flags().Bool("confirm", false, "")
 	cmd.Flags().Bool("json", false, "")
 	return cmd
+}
+
+func TestOpenUploadLimitsGrowthOnOriginalDescriptor(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "upload")
+	if err := os.WriteFile(path, []byte("a"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	cmd := helperCommand()
+	if err := cmd.Flags().Set("file", path); err != nil {
+		t.Fatal(err)
+	}
+	upload, err := OpenUpload(cmd)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer upload.Close()
+	if err := os.Truncate(path, MaxUploadBytes+1); err != nil {
+		t.Fatal(err)
+	}
+	n, err := io.Copy(io.Discard, upload.Reader)
+	if n != MaxUploadBytes || err == nil || !strings.Contains(err.Error(), "byte limit") {
+		t.Fatalf("copied %d, err %v", n, err)
+	}
+}
+
+func TestReadBoundedStdinCancellationStopsPipeReader(t *testing.T) {
+	for i := 0; i < 32; i++ {
+		reader, writer := io.Pipe()
+		ctx, cancel := context.WithCancel(t.Context())
+		cmd := helperCommand()
+		cmd.SetContext(ctx)
+		cmd.SetIn(reader)
+		done := make(chan error, 1)
+		go func() {
+			_, err := ReadBoundedStdin(cmd, 64, "stdin")
+			done <- err
+		}()
+		if _, err := writer.Write([]byte("first")); err != nil {
+			reader.Close()
+			writer.Close()
+			cancel()
+			t.Fatal(err)
+		}
+		cancel()
+		select {
+		case err := <-done:
+			if !errors.Is(err, context.Canceled) {
+				reader.Close()
+				writer.Close()
+				t.Fatalf("iteration %d read error = %v", i, err)
+			}
+		case <-time.After(time.Second):
+			reader.Close()
+			writer.Close()
+			t.Fatalf("iteration %d reader did not exit", i)
+		}
+		go func() {
+			_, err := writer.Write([]byte("next"))
+			done <- err
+		}()
+		select {
+		case err := <-done:
+			if !errors.Is(err, context.Canceled) {
+				reader.Close()
+				writer.Close()
+				t.Fatalf("iteration %d write after cancellation = %v", i, err)
+			}
+		case <-time.After(time.Second):
+			reader.Close()
+			writer.Close()
+			t.Fatalf("iteration %d write still blocked after cancellation", i)
+		}
+		reader.Close()
+		writer.Close()
+	}
+}
+
+type observedFileReader struct {
+	*os.File
+	started chan struct{}
+}
+
+func (r *observedFileReader) Read(p []byte) (int, error) {
+	close(r.started)
+	return r.File.Read(p)
+}
+
+func TestReadBoundedStdinClearsFileDeadlineAfterCancel(t *testing.T) {
+	reader, writer, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reader.Close()
+	defer writer.Close()
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	cmd := helperCommand()
+	cmd.SetContext(ctx)
+	started := make(chan struct{})
+	cmd.SetIn(&observedFileReader{reader, started})
+	done := make(chan error, 1)
+	go func() {
+		_, err := ReadBoundedStdin(cmd, 64, "stdin")
+		done <- err
+	}()
+	<-started
+	cancel()
+	select {
+	case err := <-done:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("read error = %v", err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("file read did not exit")
+	}
+	if _, err := writer.Write([]byte("next")); err != nil {
+		t.Fatal(err)
+	}
+	writer.Close()
+	data, err := io.ReadAll(reader)
+	if string(data) != "next" || err != nil {
+		t.Fatalf("read after cancellation = %q, %v", data, err)
+	}
+}
+
+type blockingReader struct {
+	reader  io.Reader
+	started chan struct{}
+}
+
+func (r *blockingReader) Read(p []byte) (int, error) {
+	select {
+	case <-r.started:
+	default:
+		close(r.started)
+	}
+	return r.reader.Read(p)
+}
+
+type failingDeadlineReader struct {
+	reader         io.Reader
+	allowZeroClear bool
+}
+
+func (r *failingDeadlineReader) Read(p []byte) (int, error) {
+	return r.reader.Read(p)
+}
+
+func (r *failingDeadlineReader) SetReadDeadline(t time.Time) error {
+	if r.allowZeroClear && t.IsZero() {
+		return nil
+	}
+	return os.ErrNoDeadline
+}
+
+func TestReadBoundedStdinPreservesExistingFileDeadline(t *testing.T) {
+	reader, writer, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reader.Close()
+	defer writer.Close()
+	if err := reader.SetReadDeadline(time.Now().Add(30 * time.Millisecond)); err != nil {
+		t.Fatal(err)
+	}
+	cmd := helperCommand()
+	cmd.SetContext(t.Context())
+	cmd.SetIn(reader)
+	done := make(chan error, 1)
+	go func() {
+		_, err := ReadBoundedStdin(cmd, 64, "stdin")
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		if !errors.Is(err, os.ErrDeadlineExceeded) {
+			t.Fatalf("read error = %v", err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("existing file read deadline was cleared")
+	}
+}
+
+func TestReadBoundedStdinCancelsNonInterruptibleReaders(t *testing.T) {
+	cases := []struct {
+		name string
+		wrap func(io.Reader) io.Reader
+	}{
+		{name: "buffered wrapper", wrap: func(r io.Reader) io.Reader { return bufio.NewReader(r) }},
+		{name: "unsupported deadline", wrap: func(r io.Reader) io.Reader { return &failingDeadlineReader{reader: r} }},
+		{name: "failing non-zero deadline", wrap: func(r io.Reader) io.Reader { return &failingDeadlineReader{reader: r, allowZeroClear: true} }},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			reader, writer := io.Pipe()
+			defer reader.Close()
+			defer writer.Close()
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			started := make(chan struct{})
+			cmd := helperCommand()
+			cmd.SetContext(ctx)
+			cmd.SetIn(tc.wrap(&blockingReader{reader: reader, started: started}))
+			done := make(chan error, 1)
+			go func() {
+				_, err := ReadBoundedStdin(cmd, 64, "stdin")
+				done <- err
+			}()
+			<-started
+			cancel()
+			select {
+			case err := <-done:
+				if !errors.Is(err, context.Canceled) {
+					t.Fatalf("read error = %v", err)
+				}
+			case <-time.After(time.Second):
+				t.Fatal("non-interruptible read did not exit")
+			}
+		})
+	}
 }

@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
+import { inspect } from "node:util";
 import { test } from "node:test";
 import { request, requestWithResponse } from "../esm/runtime/http.js";
 import {
+  classify,
   PlakyAbortError,
   PlakyApiError,
   PlakyConflictError,
@@ -788,4 +790,109 @@ test("aborting during retry backoff throws PlakyAbortError before the next attem
     (err) => err instanceof PlakyAbortError,
   );
   assert.equal(calls, 1, "abort during backoff must stop before the retry fetch");
+});
+
+test("void responses discard a streaming body and an already returned stream observes caller cancellation", async () => {
+  for (const responseType of ["void", "stream"]) {
+    const controller = new AbortController();
+    let cancelled = false;
+    let fetchSignal;
+    const data = await request({ method: "GET", path: "/x", responseType }, {
+      apiKey: "test-api-key", serverURL: "https://example.test", signal: controller.signal,
+      fetch: async (_url, init) => {
+        fetchSignal = init.signal;
+        return new Response(new ReadableStream({ cancel() { cancelled = true; } }));
+      },
+    });
+    if (responseType === "void") {
+      assert.equal(data, undefined);
+    } else {
+      const read = data.getReader().read();
+      controller.abort();
+      await assert.rejects(read, { name: "AbortError" });
+      assert.equal(fetchSignal.aborted, true);
+    }
+    assert.equal(cancelled, true);
+  }
+});
+
+test("problem presentation redacts API codes, nested metadata and externally supplied problems", () => {
+  const secret = "plk_" + "private_test_value";
+  const input = { method: "GET", url: "https://example.test", headers: new Headers(), status: 400 };
+  const error = classify({ ...input, body: { errorCode: secret, violations: [{ field: secret }] } });
+  assert.equal(error.body.errorCode, secret);
+  assert.ok(!JSON.stringify(error.problem).includes(secret));
+  const problem = { ...error.problem, code: secret, message: secret, label: secret, instance: secret };
+  const external = classify({ ...input, problem });
+  assert.ok(!JSON.stringify(external.problem).includes(secret));
+  assert.ok(!external.message.includes(secret));
+});
+
+test("raw request array formatting can override expand and comma-join another parameter", async () => {
+  const result = await request({
+    method: "GET", path: "/x", query: { expand: ["a", "b"], ids: ["2", "3"] },
+    queryArrayFormat: { expand: "repeat", ids: "comma" },
+  }, {
+    apiKey: "test-api-key", serverURL: "https://example.test",
+    fetch: async url => Response.json([...new URL(url).searchParams.entries()]),
+  });
+  assert.deepEqual(result, [["expand", "a"], ["expand", "b"], ["ids", "2,3"]]);
+});
+
+test("API error diagnostics redact token-shaped values and bound the serialized payload", () => {
+  const token = ["plk", "test", "secret"].join("_");
+  const body = { errorCode: token, detail: token.repeat(2000), nested: { value: token } };
+  const error = classify({
+    method: "POST", url: "https://example.test", status: 422,
+    headers: new Headers({ "request-id": token }), requestId: token, body,
+  });
+  assert.equal(error.body, body);
+  assert.equal(Object.keys(error).includes("body"), false);
+  for (const value of [error.code, error.requestId, JSON.stringify(error), inspect(error)]) {
+    assert.ok(!value.includes(token));
+    assert.match(value, /REDACTED/);
+  }
+  assert.ok(JSON.stringify(error).length < 5000);
+});
+
+test("a failed stream handoff cancels the source even when the interceptor locks the stream", async () => {
+  for (const lock of [false, true]) {
+    let cancelled = false;
+    let reader;
+    const stream = new ReadableStream({ cancel() { cancelled = true; } });
+    await assert.rejects(request({ method: "GET", path: "/", responseType: "stream" }, {
+      apiKey: "fixture", serverURL: "https://example.test",
+      fetch: async () => new Response(stream),
+      interceptors: { response({ body }) {
+        if (lock) reader = body.getReader();
+        throw new Error("handoff failed");
+      } },
+    }), /handoff failed/);
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(cancelled, true);
+    reader?.releaseLock();
+  }
+});
+
+test("dispatch hook runs only after all preflight checks succeed", async () => {
+  const events = [];
+  const controller = new AbortController();
+  const req = { method: "POST", path: "/", body: {} };
+  const opts = {
+    apiKey: "fixture", serverURL: "https://example.test",
+    onBeforeDispatch() { events.push("dispatch"); },
+    fetch: async () => { events.push("fetch"); return Response.json({}); },
+  };
+  const circular = {};
+  circular.self = circular;
+  await assert.rejects(request({ ...req, body: circular }, opts));
+  await assert.rejects(request(req, { ...opts, apiKey: () => { throw new Error("credentials"); } }));
+  await assert.rejects(request(req, { ...opts, readOnly: true }));
+  await assert.rejects(request(req, { ...opts, interceptors: { request: ({ init }) => ({ url: "https://other.test/", init }) } }));
+  await assert.rejects(request(req, { ...opts, signal: controller.signal, interceptors: {
+    request(context) { controller.abort(); return context; },
+  } }), PlakyAbortError);
+  assert.deepEqual(events, []);
+  await request(req, opts);
+  assert.deepEqual(events, ["dispatch", "fetch"]);
 });

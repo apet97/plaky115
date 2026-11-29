@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test, beforeEach } from "node:test";
-import { PlakyClient, PlakyAmbiguousMatchError, PlakyNotFoundError, resolveSpace, resolveBoard, resolveSpaceAndBoard, resolveItem, resolveUser, resolveTeam } from "../esm/index.js";
+import { PlakyClient, PlakyAmbiguousMatchError, PlakyNotFoundError, resolveSpace, resolveBoard, resolveSpaceAndBoard, resolveItem, resolveItemsInBoard, resolveUser, resolveTeam } from "../esm/index.js";
 
 const SPACES = [
   { id: 1, title: "Ops" },
@@ -201,4 +201,44 @@ test("resolver rejects non-canonical and out-of-range decimal IDs", async () => 
   const c = new PlakyClient({ apiKey: "test-api-key", serverURL: "https://x" });
   await assert.rejects(resolveSpace(c, "01"), /canonical/);
   await assert.rejects(resolveSpace(c, "9223372036854775808"), /int64/);
+});
+
+test("batch item resolution deduplicates exact IDs, bounds active GETs and preserves input order", async () => {
+  const calls = [];
+  let active = 0;
+  let peak = 0;
+  const client = new PlakyClient({ apiKey: "test-api-key", fetch: async url => {
+    const id = new URL(url).pathname.split("/").pop();
+    calls.push(id);
+    peak = Math.max(peak, ++active);
+    await new Promise(resolve => setImmediate(resolve));
+    active--;
+    return Response.json({ id });
+  } });
+  const resolve = items => resolveItemsInBoard(client, { spaceId: 1, boardId: 2, items });
+  assert.deepEqual(await resolve([]), []);
+  assert.equal(calls.length, 0);
+  const ids = [3, 2, 1, "3", 4, 5, 6, "9223372036854775807", { id: 4 }];
+  const result = await resolve(ids);
+  assert.deepEqual(result.map(item => item.id), ["3", "2", "1", "3", "4", "5", "6", "9223372036854775807", "4"]);
+  assert.deepEqual(calls, ["3", "2", "1", "4", "5", "6", "9223372036854775807"]);
+  assert.ok(peak > 1 && peak <= 4);
+});
+
+test("user resolution stops paging at an exact ID and direct 404 retains server context", async () => {
+  const pages = [];
+  const client = new PlakyClient({ apiKey: "test-api-key", fetch: async url => {
+    const { pathname, searchParams } = new URL(url);
+    if (pathname.endsWith("/users")) {
+      const page = Number(searchParams.get("page"));
+      pages.push(page);
+      return Response.json({ data: [{ id: page }], hasMore: true });
+    }
+    return Response.json({ message: "missing" }, { status: 404, headers: { "x-request-id": "resolver-request" } });
+  } });
+  assert.equal((await resolveUser(client, "2")).id, 2);
+  assert.deepEqual(pages, [1, 2]);
+  await assert.rejects(resolveSpace(client, 7), error =>
+    error instanceof PlakyNotFoundError && error.requestId === "resolver-request" && error.cause instanceof PlakyNotFoundError &&
+    error.cause.requestId === error.requestId && error.cause.message === "missing");
 });

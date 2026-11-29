@@ -1,6 +1,3 @@
-// Read Item Groups and files, with explicit opt-in lifecycle probes for a
-// sacrificial board/item. Upload content stays in memory and signed URLs are
-// never printed or followed.
 import { PlakyClient } from "plaky115";
 import { clientOptions, requireIds } from "./env.mjs";
 
@@ -15,7 +12,7 @@ console.log("item groups on first page:", groups.data?.length ?? 0);
 
 if (process.env.MUTATE_GROUPS === "1") {
   const title = `plaky115 example group ${Date.now()}`;
-  const created = await client.itemGroups.create({ spaceId, boardId, body: { title, color: "#123456" } });
+  const created = await client.itemGroups.create({ spaceId, boardId, body: { title, color: "#123456", ranking: "0|hzzzzz:" } });
   if (created.id === undefined) throw new Error("created group has no id");
   try {
     const current = await client.itemGroups.get({ spaceId, boardId, itemGroupId: created.id });
@@ -26,7 +23,7 @@ if (process.env.MUTATE_GROUPS === "1") {
       body: {
         title: `${title} updated`,
         ranking: current.ranking ?? "0|hzzzzz:",
-        ...(current.color !== undefined ? { color: current.color } : {}),
+        color: current.color ?? "#123456",
       },
     });
     console.log("group lifecycle id:", created.id);
@@ -37,7 +34,16 @@ if (process.env.MUTATE_GROUPS === "1") {
 
 const itemId = process.env.PLAKY115_ITEM_ID;
 if (itemId) {
-  const files = await client.itemFiles.list({ spaceId, boardId, itemId });
+  const item = { spaceId, boardId, itemId };
+  const { users, teams } = await client.items.getSubscriptions(item);
+  console.log("subscribers:", { users: users?.length, teams: teams?.length });
+  const replacement = await client.items.overrideSubscriptions({ ...item, body: { userIds: [], teamIds: [] }, dryRun: true });
+  console.log("clear subscribers plan:", replacement);
+  if (process.env.PLAKY115_ITEM_GROUP_ID) {
+    const move = await client.items.moveToGroup({ ...item, body: { itemGroupId: process.env.PLAKY115_ITEM_GROUP_ID }, dryRun: true });
+    console.log("move plan:", move);
+  }
+  const files = await client.itemFiles.list(item);
   console.log("item files:", files.length);
 
   if (process.env.MUTATE_FILES === "1") {

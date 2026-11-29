@@ -1,4 +1,3 @@
-// Use the low-level escape hatch to read response metadata (status, requestId).
 import { PlakyClient } from "plaky115";
 import { clientOptions } from "./env.mjs";
 

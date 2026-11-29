@@ -1,3 +1,4 @@
+import { PlakyResponseContractError } from "../runtime/errors.js";
 import { RateLimitSink } from "../runtime/rate-limit.js";
 import type { Interceptors } from "../runtime/interceptors.js";
 import { request as runtimeRequest, requestWithResponse as runtimeRequestWithResponse, resolveHeaders, mergeHeadersInto } from "../runtime/http.js";
@@ -26,23 +27,6 @@ import { TeamsResource } from "./teams.js";
 import { ItemGroupsResource } from "./item-groups.js";
 import { ItemFilesResource } from "./item-files.js";
 
-/**
- * Constructor options for {@link PlakyClient}.
- *
- * @property apiKey - API key string, or a sync/async provider resolved per
- *   request. Sent as the `X-API-Key` header.
- * @property serverURL - Base URL. Defaults to {@link DEFAULT_SERVER_URL}. Plaky
- *   workspaces are account-prefixed (for example `https://acme.api.plaky.com`);
- *   set this to your account host when the generic host does not route. See
- *   `docs/api-behavior.md`.
- * @property timeoutMs - Per-request timeout in milliseconds. Defaults to `30000`.
- * @property maxRetries - Maximum automatic retries. Defaults to `2`. Only
- *   `GET` requests are retried automatically.
- * @property headers - Static or async extra headers merged into every request.
- * @property fetch - Custom `fetch` implementation for tests or edge runtimes.
- * @property interceptors - Request/response interceptors.
- * @property userAgent - Value appended to the default `User-Agent`.
- */
 export type PlakyClientOptions = {
   apiKey: ApiKeyProvider;
   serverURL?: string | undefined;
@@ -55,11 +39,6 @@ export type PlakyClientOptions = {
   userAgent?: string | undefined;
 };
 
-/**
- * Default base URL. Note: real Plaky workspaces are account-prefixed
- * (`https://<account>.api.plaky.com`); pass `serverURL` when the generic host
- * does not route for your workspace. See `docs/api-behavior.md`.
- */
 export const DEFAULT_SERVER_URL = "https://api.plaky.com";
 
 type Resolved = {
@@ -74,20 +53,6 @@ type Resolved = {
   userAgent?: string | undefined;
 };
 
-/**
- * Entry point for the Plaky SDK. Groups the hand-written resource clients
- * (`spaces`, `boards`, `items`, `comments`, `reactions`, `users`, `teams`) and
- * owns shared transport behavior: auth, retries, idempotency, timeouts,
- * cancellation, typed errors, rate-limit accounting, and interceptors.
- *
- * @example
- * ```ts
- * import { PlakyClient } from "plaky115";
- *
- * const client = new PlakyClient({ apiKey: process.env.PLAKY115_API_KEY! });
- * const spaces = await client.spaces.list();
- * ```
- */
 export class PlakyClient {
   readonly options: Resolved;
   readonly rateLimit = new RateLimitSink();
@@ -101,13 +66,6 @@ export class PlakyClient {
   readonly itemGroups: ItemGroupsResource;
   readonly itemFiles: ItemFilesResource;
 
-  /**
-   * @param opts - See {@link PlakyClientOptions}.
-   * @throws {Error} If a literal `apiKey` is blank, `serverURL` is unsafe or
-   *   malformed, `timeoutMs` is not between 0 and 2,147,483,647 milliseconds, or
-   *   `maxRetries` is not a finite non-negative integer. `maxRetries: 0` and
-   *   a timeout above the platform timer limit is rejected.
-   */
   constructor(opts: PlakyClientOptions) {
     if (typeof opts.apiKey === "string") assertApiKey(opts.apiKey);
     const resolved: Resolved = {
@@ -136,13 +94,6 @@ export class PlakyClient {
     this.itemFiles = new ItemFilesResource(this);
   }
 
-  /**
-   * Return a new client with the given options overridden. Header providers are
-   * merged (existing then override); the original client is left unchanged.
-   *
-   * @param overrides - Subset of {@link PlakyClientOptions} to override.
-   * @returns A new {@link PlakyClient}.
-   */
   withOptions(overrides: Partial<PlakyClientOptions>): PlakyClient {
     const headers = mergeHeaderProviders(this.options.headers, overrides.headers);
     return new PlakyClient({
@@ -158,32 +109,10 @@ export class PlakyClient {
     });
   }
 
-  /**
-   * Low-level request escape hatch that returns the parsed response body. Uses
-   * the same transport as resource methods (auth, retries, timeout, abort,
-   * typed errors). Prefer a resource method when one exists.
-   *
-   * @typeParam T - Expected parsed body type.
-   * @param req - Method, path, optional query/body, and operation metadata.
-   * @param options - Per-request overrides (headers, signal, timeout, idempotency).
-   * @returns The parsed response body.
-   * @throws {import("../runtime/errors.js").PlakyApiError} On non-2xx responses.
-   * @throws {import("../runtime/errors.js").PlakyTimeoutError} On timeout.
-   */
   request<T>(req: RawRequest, options?: PlakyRequestOverrides): Promise<T> {
     return runtimeRequest<T>(req, this.requestOptions(options));
   }
 
-  /**
-   * Like {@link PlakyClient.request} but resolves to the full response envelope
-   * (status, headers, request ID, and parsed `data`).
-   *
-   * @typeParam T - Expected parsed body type.
-   * @param req - Method, path, optional query/body, and operation metadata.
-   * @param options - Per-request overrides.
-   * @returns The response envelope including `status`, `requestId`, and `data`.
-   * @throws {import("../runtime/errors.js").PlakyApiError} On non-2xx responses.
-   */
   requestWithResponse<T>(req: RawRequest, options?: PlakyRequestOverrides): Promise<PlakyApiResponse<T>> {
     return runtimeRequestWithResponse<T>(req, this.requestOptions(options));
   }
@@ -202,8 +131,14 @@ export class PlakyClient {
     if (this.options.fetch !== undefined) base.fetch = this.options.fetch;
     if (this.options.interceptors !== undefined) base.interceptors = this.options.interceptors;
     if (this.options.userAgent !== undefined) base.userAgent = this.options.userAgent;
-    if (extra) Object.assign(base, extra);
-    if (headers !== undefined) base.headers = headers;
+    if (extra?.signal !== undefined) base.signal = extra.signal;
+    if (extra?.timeoutMs !== undefined) base.timeoutMs = extra.timeoutMs;
+    if (extra?.maxRetries !== undefined) base.maxRetries = extra.maxRetries;
+    if (extra?.maxResponseBytes !== undefined) base.maxResponseBytes = extra.maxResponseBytes;
+    if (extra?.idempotencyKey !== undefined) base.idempotencyKey = extra.idempotencyKey;
+    if (extra?.responseType !== undefined) base.responseType = extra.responseType;
+    if (extra?.readOnly !== undefined) base.readOnly = extra.readOnly;
+    if (extra?.onBeforeDispatch !== undefined) base.onBeforeDispatch = extra.onBeforeDispatch;
     return base;
   }
 }
@@ -224,4 +159,17 @@ function mergeHeaderProviders(left: HeaderProvider | undefined, right: HeaderPro
     mergeHeadersInto(headers, await resolveHeaders(right));
     return headers;
   };
+}
+
+export async function requestObject<T>(
+  client: PlakyClient,
+  req: RawRequest & { operationId: string },
+  options?: PlakyRequestOverrides,
+): Promise<T> {
+  const { data: value, status, requestId } = await client.requestWithResponse<unknown>(req, options);
+  const context = { method: req.method, status, ...(requestId !== undefined ? { requestId } : {}) };
+  if (value === null || typeof value !== "object" || Array.isArray(value)) {
+    throw new PlakyResponseContractError(req.operationId, "/", context);
+  }
+  return value as T;
 }

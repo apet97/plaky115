@@ -1,13 +1,18 @@
 import type { ResponseType } from "../types.js";
-import { PlakyResponseTooLargeError } from "../errors.js";
+import { idPathSegment } from "../../client/path.js";
+import { PlakyResponseContractError, PlakyResponseTooLargeError } from "../errors.js";
 import { DEFAULT_MAX_RESPONSE_BYTES } from "./validation.js";
 
 export async function parseResponse<T>(response: Response, responseType: ResponseType, limit = DEFAULT_MAX_RESPONSE_BYTES, signal?: AbortSignal): Promise<T> {
   if (responseType === "void" || response.status === 204 || response.status === 205) {
+    await response.body?.cancel();
     return undefined as T;
   }
 
-  if (responseType === "stream") return response.body as T;
+  if (responseType === "stream") {
+    const stream = response.body;
+    return (stream && signal ? stream.pipeThrough(new TransformStream(), { signal }) : stream) as T;
+  }
   const bytes = await readBounded(response, limit, signal);
   if (responseType === "bytes") return bytes as T;
   const text = new TextDecoder().decode(bytes);
@@ -27,40 +32,68 @@ export async function parseErrorBody(response: Response, limit = DEFAULT_MAX_RES
   }
 }
 
-export function parseJSONPreservingInt64(text: string): unknown {
-  let rewritten = "";
-  let index = 0;
-  while (index < text.length) {
-    if (text[index] === '"') {
-      const start = index++;
-      while (index < text.length) {
-        if (text[index] === "\\") {
-          index += 2;
-        } else if (text[index++] === '"') {
-          break;
-        }
-      }
-      rewritten += text.slice(start, index);
-      continue;
-    }
-    const token = text.slice(index).match(/^-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?/)?.[0];
-    if (token) {
-      const exactInteger = !/[.eE]/.test(token);
-      const unsafe = exactInteger && (BigInt(token) > BigInt(Number.MAX_SAFE_INTEGER) || BigInt(token) < BigInt(Number.MIN_SAFE_INTEGER));
-      rewritten += unsafe ? JSON.stringify(token) : token;
-      index += token.length;
-      continue;
-    }
-    rewritten += text[index++];
+const numberSources = new WeakMap<object, Map<string, { source: string; decoded: number | string }>>();
+
+export function sourceNumber(parent: object, key: string, value: unknown): string | undefined {
+  const token = numberSources.get(parent)?.get(key);
+  return token && Object.is(token.decoded, value) ? token.source : undefined;
+}
+
+export function assertCreatedId(value: unknown, operationId: string, context: { method: string; status: number; requestId: string | undefined }): void {
+  const details = { method: context.method, status: context.status, ...(context.requestId === undefined ? {} : { requestId: context.requestId }) };
+  if (value === null || typeof value !== "object" || Array.isArray(value)) {
+    throw new PlakyResponseContractError(operationId, "/", details);
   }
-  return JSON.parse(rewritten);
+  const id = (value as Record<string, unknown>)["id"];
+  try {
+    if (!Object.hasOwn(value, "id") || (typeof id !== "number" && typeof id !== "string")) throw new RangeError();
+    idPathSegment(sourceNumber(value, "id", id) ?? id);
+  } catch {
+    throw new PlakyResponseContractError(operationId, "/id", details);
+  }
+}
+
+function decodeNumber(parent: object, key: string, source: string): number | string {
+  const value = Number(source);
+  const unsafeInteger = !Number.isSafeInteger(value) && /^-?\d+$/.test(source);
+  const decoded = unsafeInteger ? source : value;
+  if (unsafeInteger || JSON.stringify(value) !== source) {
+    let sources = numberSources.get(parent);
+    if (!sources) {
+      sources = new Map();
+      numberSources.set(parent, sources);
+    }
+    sources.set(key, { source, decoded });
+  }
+  return decoded;
+}
+
+const supportsNumberSource = JSON.parse("1", (_key, _value, context?: { source?: string }) => context?.source) === "1";
+
+export function parseJSONPreservingInt64(text: string): unknown {
+  if (supportsNumberSource) {
+    return JSON.parse(text, function (this: object, key: string, value: unknown, context?: { source?: string }) {
+      return typeof value === "number" ? decodeNumber(this, key, context!.source!) : value;
+    });
+  }
+
+  JSON.parse(text);
+  const tokens = /"(?:[^"\\]|\\[\s\S])*"(\s*:)?|-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?/g;
+  const tagged = text.replace(tokens, (token: string, keySuffix?: string) => {
+    if (keySuffix) return token;
+    return token.startsWith('"') ? '"s' + token.slice(1) : '"n' + token + '"';
+  });
+  return JSON.parse(tagged, function (this: object, key: string, value: unknown) {
+    if (typeof value !== "string") return value;
+    return value.startsWith("s") ? value.slice(1) : decodeNumber(this, key, value.slice(1));
+  });
 }
 
 async function readBounded(response: Response, limit: number, signal?: AbortSignal): Promise<Uint8Array> {
   const contentLength = response.headers.get("content-length");
   if (contentLength && /^\d+$/.test(contentLength) && Number(contentLength) > limit) {
     await response.body?.cancel();
-    throw new PlakyResponseTooLargeError(limit);
+    throw new PlakyResponseTooLargeError(limit, response.status);
   }
   if (!response.body) return new Uint8Array();
 
@@ -74,7 +107,7 @@ async function readBounded(response: Response, limit: number, signal?: AbortSign
       total += value.byteLength;
       if (total > limit) {
         await reader.cancel();
-        throw new PlakyResponseTooLargeError(limit);
+        throw new PlakyResponseTooLargeError(limit, response.status);
       }
       chunks.push(value);
     }

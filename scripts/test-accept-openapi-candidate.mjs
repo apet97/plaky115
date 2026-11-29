@@ -30,13 +30,13 @@ test("candidate acceptance writes a verifiable upstream file and manifest", asyn
     yes: true,
     now: () => new Date("2026-07-26T20:30:00.000Z"),
   });
-  assert.equal(accepted.operationCount, 32);
+  assert.equal(accepted.operationCount, 35);
   const checked = await checkUpstreamManifest({
     upstreamPath: fixture.paths.upstreamPath,
     manifestPath: fixture.paths.manifestPath,
     expectedPath: filePath(new URL("openapi/plaky115-expected-operations.json", root)),
   });
-  assert.equal(checked.operationCount, 32);
+  assert.equal(checked.operationCount, 35);
   assert.equal(JSON.parse(await readFile(fixture.paths.manifestPath, "utf8")).acceptedAt, "2026-07-26T20:30:00.000Z");
   await rm(fixture.root, { recursive: true, force: true });
 });
@@ -55,11 +55,12 @@ test("acceptance rejects candidate provenance hash mismatch", async () => {
 
 test("acceptance rejects a candidate missing expected operations", async () => {
   const spec = completeSpec();
-  delete spec.paths[expected.operations.at(-1).path].delete;
+  const { method, path } = expected.operations.at(-1);
+  delete spec.paths[path][method.toLowerCase()];
   const fixture = await candidateFixture(spec);
   await assert.rejects(
     acceptOpenApiCandidate({ ...fixture.paths, yes: true }),
-    /missing expected operation: DELETE/,
+    /missing expected operation: PUT/,
   );
   await rm(fixture.root, { recursive: true, force: true });
 });

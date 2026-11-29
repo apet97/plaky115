@@ -1,17 +1,17 @@
 // AUTO-GENERATED. Source: openapi/plaky115-operation-metadata.json operationId=getWidget
-import { z } from "zod/v3";
+import { z } from "zod";
 import { request } from "plaky115/runtime/http.js";
 import { int64Id } from "../../runtime/ids.js";
 import type { McpToolDefinition } from "../../runtime/types.js";
 
-const args = z.object({
+const args = z.strictObject({
   widgetId: int64Id.describe("Widget identifier."),
   status: z.enum(["OPEN","DONE"]).describe("Status filter.").optional(),
   limit: z.number().int().describe("Result limit.").optional(),
   labels: z.array(z.string()).describe("Labels to match.").optional(),
-}).strict();
-const output = z.object({}).passthrough();
-const rawOutput = z.object({}).passthrough();
+});
+const rawOutput = z.looseObject({});
+const output = rawOutput;
 
 export const getWidgetTool: McpToolDefinition = {
   name: "plaky_get_widget",
@@ -37,7 +37,9 @@ export const getWidgetTool: McpToolDefinition = {
     const result = await request<Record<string, unknown>>({
       method: "GET",
       path: `/v1/widgets/${encodeURIComponent(String(parsed.widgetId))}`,
+      expectedStatuses: [200],
       query,
+      queryArrayFormat: {"labels":"repeat"},
       operationId: "getWidget",
     }, ctx.requestOptions);
     rawOutput.parse(result);

@@ -1,25 +1,28 @@
-# Public Compatibility Inventory
+# Public compatibility inventory
 
-This is the release review index for user-visible names and bridges. Generated
-operation/type inventories remain owned by `api-1.yaml`, the overlay, metadata,
-and the generation scripts; they are checked by the contract and parity gates.
+| Surface | Public contract | Behavior |
+| --- | --- | --- |
+| SDK | `import { PlakyClient } from "plaky115"` and `client.requestWithResponse()` | Resource methods and low-level requests with response metadata remain available. |
+| SDK | `plaky115/runtime/http.js` | Public transport subpath. Generated SDK output exposes schema types only. Interceptors cannot change origin or HTTP method, and undocumented 2xx write statuses throw `PlakyUnexpectedStatusError`. |
+| SDK | `searchItems()` | Deprecated bridge that returns the matched array. Use `searchItemsDetailed()` for scan counts, completeness and continuation. |
+| SDK | `exportItems()` and `workspaceMap()` | Materializing helpers fail explicitly at their limits. Chunk readers resume with a page/index cursor (and `csvSchema` for CSV). |
+| CLI | Existing curated names, including `items-export`, and one raw command per operation | Raw JSON writes require `--body`. Raw deletes and other destructive raw operations require `--confirm`. Windows `install.ps1` requires PowerShell `7.2+`. |
+| CLI | `--api-key` | Deprecated argv flag retained through 1.x. Prefer `PLAKY115_API_KEY` or `--api-key-stdin`. |
+| MCP | Six curated tools and 35 raw tools | All 41 tools are available in `--mode all` with read, write and destructive scopes. The default is curated with read scope. |
 
-| Surface | Contract | Classification | Compatibility note |
-| --- | --- | --- | --- |
-| SDK | `PlakyClient`, resource classes, `requestWithResponse()` | unchanged | Existing imports and transport metadata remain public. |
-| SDK | `plaky115/runtime/http.js` | unchanged | The documented runtime transport subpath remains exported. |
-| SDK | `searchItems()` | deprecated bridge | Returns the historical matched array; use `searchItemsDetailed()` for completeness and continuation. |
-| SDK | `exportItems()` and `workspaceMap()` | unchanged with bounded failure | Existing materializing helpers remain available and now fail explicitly at their hard caps. |
-| SDK | chunk iterators/readers and `PageCursor` | additive | Bounded search/export consumers can resume with an exact page/index cursor. |
-| SDK | generated schema types | unchanged | Generated types remain type-only; generated operation modules are not a public SDK surface. |
-| CLI | existing command names and raw command names | unchanged | Raw writes still require `--body`; raw deletes still require `--confirm`. |
-| CLI | `items-export` bounded page/byte flags | additive | Streaming JSONL/CSV is opt-in through the command; existing output modes remain. |
-| CLI | `--api-key` | deprecated bridge | Retained through 1.x; environment or `--api-key-stdin` is preferred. |
-| MCP | existing raw tool names | unchanged | Generated operation names continue to follow the accepted contract. |
-| MCP | curated tool names and workflow IDs | unchanged | Workflow metadata is registry-owned; `plaky_execute_workflow` remains a deprecated compatibility tool. |
-| MCP | workspace/export envelopes | additive bridge | Bounded envelopes expose `complete`/`truncated` and preserve the deprecated `value` alias where applicable. |
-| Packages | SDK/MCP package names and documented subpaths | unchanged | Published package contents are snapshot-checked and consumer-installed before release. |
+## Migrating MCP clients to v2
 
-Future 2.0 removals require a separate breaking-change review. The 1.x bridges
-listed here are covered by SDK type/consumer fixtures, CLI help/command tests,
-MCP tool registration tests, and the release surface gates.
+The server uses `@modelcontextprotocol/server@2.4.0`, protocol revision
+`2026-07-28` and native Zod 4 schemas. The v2 library version is independent
+of the npm version of `plaky115-mcp`.
+
+- Replace the removed `plaky_execute_workflow` with `plaky_execute_read_workflow`
+  for reads or `plaky_execute_mutation_workflow` for writes. Keep the
+  `workflowId` and `input`. Mutation execution defaults to a preview and
+  requires explicit `dryRun: false` to write.
+- Read `plaky_workspace_context` results from `structuredContent.data`.
+  The duplicate `plaky_workspace_context.value` alias was removed.
+  Check `complete` and `truncated` for completeness.
+- `plaky_search_docs`, `plaky_find`, and `plaky_plan_mutation` retain their names.
+  Read-only `plaky://docs/*` resources expose bundled documentation. Start at
+  `plaky://docs/index`.

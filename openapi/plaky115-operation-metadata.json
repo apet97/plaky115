@@ -140,7 +140,10 @@
         "mediaType": "application/json",
         "schemaRef": "#/components/schemas/SpaceResponse",
         "rootKind": "object",
-        "requiredProperties": []
+        "requiredProperties": [],
+        "optionalArrayProperties": [
+          "boards"
+        ]
       },
       "confirmation": "none",
       "compactKind": "space",
@@ -309,7 +312,11 @@
         "mediaType": "application/json",
         "schemaRef": "#/components/schemas/BoardResponse",
         "rootKind": "object",
-        "requiredProperties": []
+        "requiredProperties": [],
+        "optionalArrayProperties": [
+          "fields",
+          "groups"
+        ]
       },
       "confirmation": "none",
       "compactKind": "board",
@@ -466,6 +473,16 @@
           "title",
           "color"
         ],
+        "requiredScalarSchemas": {
+          "title": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 255
+          },
+          "color": {
+            "type": "string"
+          }
+        },
         "allowEmptyObject": false
       },
       "success": {
@@ -671,6 +688,20 @@
           "ranking",
           "color"
         ],
+        "requiredScalarSchemas": {
+          "title": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 255
+          },
+          "ranking": {
+            "type": "string",
+            "minLength": 1
+          },
+          "color": {
+            "type": "string"
+          }
+        },
         "allowEmptyObject": false
       },
       "success": {
@@ -1039,6 +1070,10 @@
         "schemaRef": "#/components/schemas/ItemCreateRequest",
         "rootKind": "object",
         "requiredProperties": [],
+        "targetIdProperties": [
+          "groupId",
+          "parentId"
+        ],
         "allowEmptyObject": true
       },
       "success": {
@@ -1048,6 +1083,9 @@
         "schemaRef": "#/components/schemas/ItemResponse",
         "rootKind": "object",
         "requiredProperties": [],
+        "optionalArrayProperties": [
+          "fields"
+        ],
         "createdIdPointer": "$.id"
       },
       "confirmation": "none",
@@ -1173,7 +1211,10 @@
         "mediaType": "application/json",
         "schemaRef": "#/components/schemas/ItemResponse",
         "rootKind": "object",
-        "requiredProperties": []
+        "requiredProperties": [],
+        "optionalArrayProperties": [
+          "fields"
+        ]
       },
       "confirmation": "none",
       "compactKind": "item",
@@ -1358,6 +1399,15 @@
         "requiredProperties": [
           "text"
         ],
+        "requiredScalarSchemas": {
+          "text": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "targetIdProperties": [
+          "repliesToId"
+        ],
         "allowEmptyObject": false
       },
       "success": {
@@ -1367,6 +1417,10 @@
         "schemaRef": "#/components/schemas/CommentResponse",
         "rootKind": "object",
         "requiredProperties": [],
+        "optionalArrayProperties": [
+          "reactions",
+          "replies"
+        ],
         "createdIdPointer": "$.id"
       },
       "confirmation": "none",
@@ -1515,6 +1569,15 @@
         "requiredProperties": [
           "text"
         ],
+        "requiredScalarSchemas": {
+          "text": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "targetIdProperties": [
+          "repliesToId"
+        ],
         "allowEmptyObject": false
       },
       "success": {
@@ -1523,7 +1586,11 @@
         "mediaType": "application/json",
         "schemaRef": "#/components/schemas/CommentResponse",
         "rootKind": "object",
-        "requiredProperties": []
+        "requiredProperties": [],
+        "optionalArrayProperties": [
+          "reactions",
+          "replies"
+        ]
       },
       "confirmation": "none",
       "compactKind": "comment",
@@ -1698,7 +1765,10 @@
         "mediaType": "application/json",
         "schemaRef": "#/components/schemas/ItemResponse",
         "rootKind": "object",
-        "requiredProperties": []
+        "requiredProperties": [],
+        "optionalArrayProperties": [
+          "fields"
+        ]
       },
       "confirmation": "none",
       "compactKind": "item",
@@ -1773,7 +1843,10 @@
         "mediaType": "application/json",
         "schemaRef": "#/components/schemas/ItemResponse",
         "rootKind": "object",
-        "requiredProperties": []
+        "requiredProperties": [],
+        "optionalArrayProperties": [
+          "fields"
+        ]
       },
       "confirmation": "none",
       "compactKind": "item",
@@ -2172,6 +2245,13 @@
         "requiredProperties": [
           "name"
         ],
+        "requiredScalarSchemas": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 255
+          }
+        },
         "allowEmptyObject": false
       },
       "success": {
@@ -2310,6 +2390,95 @@
           "in": "path",
           "required": true,
           "description": "Represents unique item file identifier across the system.",
+          "schema": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "style": "simple",
+          "explode": false
+        }
+      ]
+    },
+    {
+      "operationId": "moveItemToGroup",
+      "method": "PATCH",
+      "path": "/v1/public/spaces/{spaceId}/boards/{boardId}/items/{itemId}/group",
+      "summary": "Move item to group",
+      "mcpName": "plaky_move_item_to_group",
+      "mcpTitle": "Move item to group",
+      "scopes": [
+        "write"
+      ],
+      "readOnly": false,
+      "destructive": false,
+      "idempotent": false,
+      "openWorld": true,
+      "list": false,
+      "mutation": true,
+      "request": {
+        "kind": "json",
+        "required": true,
+        "mediaType": "application/json",
+        "schemaRef": "#/components/schemas/ItemMoveToGroupRequest",
+        "rootKind": "object",
+        "requiredProperties": [
+          "itemGroupId"
+        ],
+        "requiredScalarSchemas": {
+          "itemGroupId": {
+            "type": "integer",
+            "format": "int64"
+          }
+        },
+        "targetIdProperties": [
+          "itemGroupId"
+        ],
+        "allowEmptyObject": false
+      },
+      "success": {
+        "status": 200,
+        "kind": "json-object",
+        "mediaType": "application/json",
+        "schemaRef": "#/components/schemas/ItemResponse",
+        "rootKind": "object",
+        "requiredProperties": [],
+        "optionalArrayProperties": [
+          "fields"
+        ]
+      },
+      "confirmation": "none",
+      "compactKind": "item",
+      "sensitiveOutput": false,
+      "parameters": [
+        {
+          "name": "spaceId",
+          "in": "path",
+          "required": true,
+          "description": "Represents unique space identifier across the system.",
+          "schema": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "style": "simple",
+          "explode": false
+        },
+        {
+          "name": "boardId",
+          "in": "path",
+          "required": true,
+          "description": "Represents unique board identifier across the system.",
+          "schema": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "style": "simple",
+          "explode": false
+        },
+        {
+          "name": "itemId",
+          "in": "path",
+          "required": true,
+          "description": "Represents unique item identifier across the system.",
           "schema": {
             "type": "integer",
             "format": "int64"
@@ -2479,6 +2648,152 @@
       ]
     },
     {
+      "operationId": "getSubscriptions",
+      "method": "GET",
+      "path": "/v1/public/spaces/{spaceId}/boards/{boardId}/items/{itemId}/subscriptions",
+      "summary": "List item subscribers",
+      "mcpName": "plaky_get_subscriptions",
+      "mcpTitle": "List item subscribers",
+      "scopes": [
+        "read"
+      ],
+      "readOnly": true,
+      "destructive": false,
+      "idempotent": true,
+      "openWorld": true,
+      "list": false,
+      "mutation": false,
+      "request": {
+        "kind": "none",
+        "required": false
+      },
+      "success": {
+        "status": 200,
+        "kind": "json-object",
+        "mediaType": "application/json",
+        "schemaRef": "#/components/schemas/ItemSubscriptionResponse",
+        "rootKind": "object",
+        "requiredProperties": [],
+        "optionalArrayProperties": [
+          "teams",
+          "users"
+        ]
+      },
+      "confirmation": "none",
+      "compactKind": "raw",
+      "sensitiveOutput": false,
+      "parameters": [
+        {
+          "name": "spaceId",
+          "in": "path",
+          "required": true,
+          "description": "Represents unique space identifier across the system.",
+          "schema": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "style": "simple",
+          "explode": false
+        },
+        {
+          "name": "boardId",
+          "in": "path",
+          "required": true,
+          "description": "Represents unique board identifier across the system.",
+          "schema": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "style": "simple",
+          "explode": false
+        },
+        {
+          "name": "itemId",
+          "in": "path",
+          "required": true,
+          "description": "Represents unique item identifier across the system.",
+          "schema": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "style": "simple",
+          "explode": false
+        }
+      ]
+    },
+    {
+      "operationId": "overrideSubscriptions",
+      "method": "PUT",
+      "path": "/v1/public/spaces/{spaceId}/boards/{boardId}/items/{itemId}/subscriptions",
+      "summary": "Override item subscriptions",
+      "mcpName": "plaky_override_subscriptions",
+      "mcpTitle": "Override item subscriptions",
+      "scopes": [
+        "write",
+        "destructive"
+      ],
+      "readOnly": false,
+      "destructive": true,
+      "idempotent": true,
+      "openWorld": true,
+      "list": false,
+      "mutation": true,
+      "request": {
+        "kind": "json",
+        "required": true,
+        "mediaType": "application/json",
+        "schemaRef": "#/components/schemas/ItemSubscriptionRequest",
+        "rootKind": "object",
+        "requiredProperties": [],
+        "allowEmptyObject": true
+      },
+      "success": {
+        "status": 200,
+        "kind": "void"
+      },
+      "confirmation": "destructive",
+      "compactKind": "raw",
+      "sensitiveOutput": false,
+      "parameters": [
+        {
+          "name": "spaceId",
+          "in": "path",
+          "required": true,
+          "description": "Represents unique space identifier across the system.",
+          "schema": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "style": "simple",
+          "explode": false
+        },
+        {
+          "name": "boardId",
+          "in": "path",
+          "required": true,
+          "description": "Represents unique board identifier across the system.",
+          "schema": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "style": "simple",
+          "explode": false
+        },
+        {
+          "name": "itemId",
+          "in": "path",
+          "required": true,
+          "description": "Represents unique item identifier across the system.",
+          "schema": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "style": "simple",
+          "explode": false
+        }
+      ]
+    },
+    {
       "operationId": "listTeams",
       "method": "GET",
       "path": "/v1/public/teams",
@@ -2577,7 +2892,10 @@
         "mediaType": "application/json",
         "schemaRef": "#/components/schemas/TeamResponse",
         "rootKind": "object",
-        "requiredProperties": []
+        "requiredProperties": [],
+        "optionalArrayProperties": [
+          "members"
+        ]
       },
       "confirmation": "none",
       "compactKind": "raw",
@@ -2938,9 +3256,24 @@
       "operationId": "getItemFileDownload"
     },
     {
+      "method": "PATCH",
+      "path": "/v1/public/spaces/{spaceId}/boards/{boardId}/items/{itemId}/group",
+      "operationId": "moveItemToGroup"
+    },
+    {
       "method": "GET",
       "path": "/v1/public/spaces/{spaceId}/boards/{boardId}/items/{itemId}/sub-items",
       "operationId": "listSubitems"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/public/spaces/{spaceId}/boards/{boardId}/items/{itemId}/subscriptions",
+      "operationId": "getSubscriptions"
+    },
+    {
+      "method": "PUT",
+      "path": "/v1/public/spaces/{spaceId}/boards/{boardId}/items/{itemId}/subscriptions",
+      "operationId": "overrideSubscriptions"
     },
     {
       "method": "GET",
@@ -3050,8 +3383,18 @@
     "getItemFileDownload": [
       "read"
     ],
+    "moveItemToGroup": [
+      "write"
+    ],
     "listSubitems": [
       "read"
+    ],
+    "getSubscriptions": [
+      "read"
+    ],
+    "overrideSubscriptions": [
+      "write",
+      "destructive"
     ],
     "listTeams": [
       "read"
@@ -3092,14 +3435,17 @@
     "updateItemField",
     "uploadItemFile",
     "deleteItemFile",
-    "updateItemFile"
+    "updateItemFile",
+    "moveItemToGroup",
+    "overrideSubscriptions"
   ],
   "destructive": [
     "deleteItemGroup",
     "archiveItemGroup",
     "deleteItem",
     "deleteItemComment",
-    "deleteItemFile"
+    "deleteItemFile",
+    "overrideSubscriptions"
   ],
   "examples": {
     "listSpaces": {
@@ -3437,10 +3783,25 @@
         "expiresInSeconds": 900
       }
     },
+    "moveItemToGroup": {
+      "title": "Move item to group",
+      "description": "Move an item to the specified destination group.",
+      "position": 33
+    },
     "listSubitems": {
       "title": "List subitems",
       "description": "Read child items under a parent item.",
       "position": 9
+    },
+    "getSubscriptions": {
+      "title": "List item subscribers",
+      "description": "Retrieve the users and teams subscribed to an item.",
+      "position": 34
+    },
+    "overrideSubscriptions": {
+      "title": "Override item subscriptions",
+      "description": "Replace all subscribers with the specified users and teams.",
+      "position": 35
     },
     "listTeams": {
       "title": "List teams",

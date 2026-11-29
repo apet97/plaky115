@@ -28,20 +28,6 @@ const MAX_REDIRECTS = 5;
 const REQUEST_TIMEOUT_MS = 10_000;
 const TOTAL_TIMEOUT_MS = 30_000;
 const REVIEWED_SOURCE_HOSTS = new Set(["docs.plaky.com", "cdn.plaky.com"]);
-const REQUIRED_NEW_OPERATION_IDS = new Set([
-  "listItemGroups",
-  "getItemGroup",
-  "createItemGroup",
-  "updateItemGroup",
-  "deleteItemGroup",
-  "archiveItemGroup",
-  "uploadItemFile",
-  "listItemFiles",
-  "getItemFile",
-  "getItemFileDownload",
-  "updateItemFile",
-  "deleteItemFile",
-]);
 
 export async function acquireOpenApiCandidate(options = {}) {
   const candidateParent = options.candidateParent
@@ -60,9 +46,12 @@ export async function acquireOpenApiCandidate(options = {}) {
   const yaml = await writeOpenApiYaml(document);
   const operations = operationInventory(document);
   const methodPathKeys = operations.map(({ method, path }) => `${method} ${path}`).sort();
-  const required = await requiredNewOperations();
+  const required = await expectedOperations();
   const actualKeys = new Set(methodPathKeys);
   const missing = required.filter(({ method, path }) => !actualKeys.has(`${method} ${path}`));
+
+  const expectedKeys = new Set(required.map(({ method, path }) => `${method} ${path}`));
+  const unexpected = operations.filter(({ method, path }) => !expectedKeys.has(`${method} ${path}`));
 
   const provenance = {
     sourceUrl: source.sourceUrl,
@@ -90,9 +79,9 @@ export async function acquireOpenApiCandidate(options = {}) {
   });
 
   return {
-    exitCode: missing.length > 0 ? 3 : 0,
+    exitCode: missing.length || unexpected.length ? 3 : 0,
     missing,
-    unexpected: [],
+    unexpected,
     provenance,
   };
 }
@@ -275,13 +264,11 @@ function contentTypeForFile(path) {
   }
 }
 
-async function requiredNewOperations() {
+async function expectedOperations() {
   const manifest = JSON.parse(
     await readFile(new URL("openapi/plaky115-expected-operations.json", repositoryRoot), "utf8"),
   );
-  return manifest.operations
-    .filter(({ operationId }) => REQUIRED_NEW_OPERATION_IDS.has(operationId))
-    .map(({ operationId, method, path }) => ({ operationId, method, path }));
+  return manifest.operations;
 }
 
 async function replaceCandidateDirectory(parent, files) {
@@ -344,7 +331,7 @@ async function main() {
   try {
     const result = await acquireOpenApiCandidate({ file: values.file, sourceUrl: values["source-url"] });
     process.stdout.write(
-      `candidate operations=${result.provenance.operationCount} missingRequired=${result.missing.length}\n`,
+      `candidate operations=${result.provenance.operationCount} missing=${result.missing.length} unexpected=${result.unexpected.length}\n`,
     );
     process.exitCode = result.exitCode;
   } catch (error) {

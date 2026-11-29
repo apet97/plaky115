@@ -82,6 +82,10 @@ def success_shape(status, response, spec, operation)
   }.compact
   if root_kind == "object"
     output["requiredProperties"] = required_properties(schema, "successful response #{status}")
+    optional_arrays = schema.fetch("properties", {}).select do |key, property|
+      fetch_ref(property, spec)["type"] == "array" && !output["requiredProperties"].include?(key)
+    end.keys
+    output["optionalArrayProperties"] = optional_arrays unless optional_arrays.empty?
   end
   if operation["method"].to_s.casecmp("post").zero? && root_kind == "object" && schema.dig("properties", "id")
     output["createdIdPointer"] = "$.id"
@@ -104,7 +108,12 @@ def success_metadata(operation, spec)
     kinds = shapes.map { |shape| "#{shape['status']}=#{shape['kind']}" }.join(", ")
     raise ArgumentError, "incompatible successful response kinds: #{kinds}"
   end
-  shapes.find { |shape| shape["status"] == selected_status }
+  shape = shapes.find { |candidate| candidate["status"] == selected_status }
+  signature = ->(candidate) { candidate.reject { |key| key == "status" } }
+  compatible = shapes.select { |candidate| signature.call(candidate) == signature.call(shape) }
+  statuses = compatible.map { |candidate| candidate.fetch("status") }
+  shape["statuses"] = statuses if statuses.length > 1
+  shape
 end
 
 def response_schema(operation, success, spec)
@@ -221,6 +230,19 @@ def request_metadata(operation, spec)
       raise ArgumentError, "#{selected} request minProperties must be a non-negative integer"
     end
     output["requiredProperties"] = required
+    if selected == "application/json"
+      scalar_schemas = required.each_with_object({}) do |name, schemas|
+        property = fetch_ref(schema.fetch("properties", {})[name], spec)
+        if property && %w[string integer number boolean].include?(property["type"])
+          schemas[name] = parameter_schema(property, spec, name)
+        end
+      end
+      output["requiredScalarSchemas"] = scalar_schemas unless scalar_schemas.empty?
+    end
+    target_ids = schema.fetch("properties", {}).select do |name, property|
+      name.end_with?("Id") && property["type"] == "integer" && property["format"] == "int64"
+    end.keys
+    output["targetIdProperties"] = target_ids unless target_ids.empty?
     output["allowEmptyObject"] = required.empty? && min_properties.zero?
   end
   output["parts"] = multipart_parts(schema, spec) if selected == "multipart/form-data"

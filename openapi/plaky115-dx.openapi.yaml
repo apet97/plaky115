@@ -118,8 +118,8 @@
         "text":
           "description": "Represents text of the comment."
           "example": "My comment."
-          "minLength": 1
           "type": "string"
+          "minLength": 1
       "required":
         - "text"
       "type": "object"
@@ -182,6 +182,24 @@
               "type": "boolean"
           "type": "object"
       "description": "Represents configuration for date-time attribute."
+    "DependencyConfiguration":
+      "allOf":
+        -
+          "$ref": "#/components/schemas/ItemAttributeConfiguration"
+        -
+          "properties":
+            "linkedAttributeKey":
+              "description": "Key of the date/timeline attribute the dependency scheduling is linked to."
+              "type": "string"
+            "mode":
+              "description": "Represents how strictly dependency rules are enforced on the board."
+              "enum":
+                - "NONE"
+                - "FLEXIBLE"
+                - "STRICT"
+              "type": "string"
+          "type": "object"
+      "description": "Configuration for the task dependency attribute."
     "FieldValueChangeRequest":
       "description": "Represents request for item field value change."
       "properties":
@@ -208,26 +226,11 @@
       {}
     "ItemAttributeDefinition":
       "properties":
-        "configuration":
-          "description": "Represents configuration of the item attribute."
-          "oneOf":
-            -
-              "$ref": "#/components/schemas/DateTimeConfiguration"
-            -
-              "$ref": "#/components/schemas/NoConfiguration"
-            -
-              "$ref": "#/components/schemas/NumberConfiguration"
-            -
-              "$ref": "#/components/schemas/PersonConfiguration"
-            -
-              "$ref": "#/components/schemas/StatusConfiguration"
-            -
-              "$ref": "#/components/schemas/TagConfiguration"
-            -
-              "$ref": "#/components/schemas/TimelineConfiguration"
         "description":
           "description": "Represents description of the item attribute."
-          "type": "string"
+          "type":
+            - "string"
+            - "null"
         "id":
           "description": "Represents unique identifier of the item attribute."
           "format": "int64"
@@ -238,96 +241,112 @@
         "name":
           "description": "Represents name of the item attribute."
           "type": "string"
-        "type":
-          "description": "Represents type of the item attribute."
-          "enum":
-            - "STRING"
-            - "NUMBER"
-            - "DATE_TIME"
-            - "STATUS"
-            - "TAG"
-            - "PERSON"
-            - "RICH_TEXT"
-            - "LINK"
-            - "TIMELINE"
-          "type": "string"
       "type": "object"
-      "anyOf":
+      "allOf":
         -
-          "properties":
-            "type":
-              "const": "STRING"
-            "configuration":
-              "$ref": "#/components/schemas/NoConfiguration"
-          "required":
-            - "type"
-        -
-          "properties":
-            "type":
-              "const": "NUMBER"
-            "configuration":
-              "$ref": "#/components/schemas/NumberConfiguration"
-          "required":
-            - "type"
-        -
-          "properties":
-            "type":
-              "const": "DATE_TIME"
-            "configuration":
-              "$ref": "#/components/schemas/DateTimeConfiguration"
-          "required":
-            - "type"
-        -
-          "properties":
-            "type":
-              "const": "STATUS"
-            "configuration":
-              "$ref": "#/components/schemas/StatusConfiguration"
-          "required":
-            - "type"
-        -
-          "properties":
-            "type":
-              "const": "TAG"
-            "configuration":
-              "$ref": "#/components/schemas/TagConfiguration"
-          "required":
-            - "type"
-        -
-          "properties":
-            "type":
-              "const": "PERSON"
-            "configuration":
-              "$ref": "#/components/schemas/PersonConfiguration"
-          "required":
-            - "type"
-        -
-          "properties":
-            "type":
-              "const": "TIMELINE"
-            "configuration":
-              "$ref": "#/components/schemas/TimelineConfiguration"
-          "required":
-            - "type"
-        -
-          "properties":
-            "type":
-              "enum":
-                - "RICH_TEXT"
-                - "LINK"
-            "configuration":
-              "$ref": "#/components/schemas/NoConfiguration"
-          "required":
-            - "type"
-        -
-          "type": "object"
-          "properties":
-            "type":
-              "type": "string"
-            "configuration":
-              {}
-          "required":
-            - "type"
+          "oneOf":
+            -
+              "properties":
+                "type":
+                  "const": "STRING"
+                "configuration":
+                  "$ref": "#/components/schemas/NoConfiguration"
+              "required":
+                - "type"
+            -
+              "properties":
+                "type":
+                  "const": "NUMBER"
+                "configuration":
+                  "$ref": "#/components/schemas/NumberConfiguration"
+              "required":
+                - "type"
+            -
+              "properties":
+                "type":
+                  "const": "DATE_TIME"
+                "configuration":
+                  "$ref": "#/components/schemas/DateTimeConfiguration"
+              "required":
+                - "type"
+            -
+              "properties":
+                "type":
+                  "const": "STATUS"
+                "configuration":
+                  "$ref": "#/components/schemas/StatusConfiguration"
+              "required":
+                - "type"
+            -
+              "properties":
+                "type":
+                  "const": "TAG"
+                "configuration":
+                  "$ref": "#/components/schemas/TagConfiguration"
+              "required":
+                - "type"
+            -
+              "properties":
+                "type":
+                  "const": "PERSON"
+                "configuration":
+                  "$ref": "#/components/schemas/PersonConfiguration"
+              "required":
+                - "type"
+            -
+              "properties":
+                "type":
+                  "const": "TIMELINE"
+                "configuration":
+                  "$ref": "#/components/schemas/TimelineConfiguration"
+              "required":
+                - "type"
+            -
+              "properties":
+                "type":
+                  "const": "RICH_TEXT"
+                "configuration":
+                  "$ref": "#/components/schemas/NoConfiguration"
+              "required":
+                - "type"
+            -
+              "properties":
+                "type":
+                  "const": "LINK"
+                "configuration":
+                  "$ref": "#/components/schemas/NoConfiguration"
+              "required":
+                - "type"
+            -
+              "properties":
+                "type":
+                  "const": "DEPENDENCY"
+                "configuration":
+                  "$ref": "#/components/schemas/DependencyConfiguration"
+              "required":
+                - "type"
+            -
+              "type": "object"
+              "properties":
+                "type":
+                  "type": "string"
+                  "x-plaky115-unknown-attribute-type": true
+                  "not":
+                    "enum":
+                      - "STRING"
+                      - "NUMBER"
+                      - "DATE_TIME"
+                      - "STATUS"
+                      - "TAG"
+                      - "PERSON"
+                      - "TIMELINE"
+                      - "RICH_TEXT"
+                      - "LINK"
+                      - "DEPENDENCY"
+                "configuration":
+                  {}
+              "required":
+                - "type"
     "ItemCreateRequest":
       "description": "Represents item create request."
       "properties":
@@ -354,6 +373,23 @@
           "example": 1
           "format": "int64"
           "type": "integer"
+        "subscribedTeamIds":
+          "description": "Represents list of configured team ids which should be added as subscribers to the new item."
+          "example":
+            - 1
+          "items":
+            "format": "int64"
+            "type": "integer"
+          "type": "array"
+        "subscribedUserIds":
+          "description": "Represents list of configured user ids which should be added as subscribers to the new item. If omitted, default subscription logic applies (creator + template defaults)."
+          "example":
+            - 1
+            - 2
+          "items":
+            "format": "int64"
+            "type": "integer"
+          "type": "array"
         "title":
           "description": "Represents title of the item. If it is not provided then default title be set. Default title for item is New Item and\nfor subitem it is New Subitem."
           "example": "My New Item"
@@ -503,6 +539,16 @@
         - "ranking"
         - "color"
       "type": "object"
+    "ItemMoveToGroupRequest":
+      "properties":
+        "itemGroupId":
+          "description": "Represents unique identifier of the destination item group the item is moved to. The item is appended to the end of the destination group."
+          "example": 1
+          "format": "int64"
+          "type": "integer"
+      "required":
+        - "itemGroupId"
+      "type": "object"
     "ItemResponse":
       "description": "Represents extendable item response."
       "properties":
@@ -621,6 +667,43 @@
             -
               "type": "null"
       "type": "object"
+    "ItemSubscriptionRequest":
+      "description": "Represents a request to manage item subscriptions."
+      "properties":
+        "teamIds":
+          "description": "List of team IDs to process."
+          "example":
+            - 10
+            - 11
+          "items":
+            "format": "int64"
+            "type": "integer"
+          "type": "array"
+        "userIds":
+          "description": "List of user IDs to process."
+          "example":
+            - 1
+            - 2
+            - 3
+          "items":
+            "format": "int64"
+            "type": "integer"
+          "type": "array"
+      "type": "object"
+    "ItemSubscriptionResponse":
+      "description": "Represents the list of active subscribers for an item."
+      "properties":
+        "teams":
+          "description": "List of subscribed teams."
+          "items":
+            "$ref": "#/components/schemas/TeamShortResponse"
+          "type": "array"
+        "users":
+          "description": "List of subscribed users."
+          "items":
+            "$ref": "#/components/schemas/ShortUserResponse"
+          "type": "array"
+      "type": "object"
     "NoConfiguration":
       "allOf":
         -
@@ -631,6 +714,7 @@
         -
           "$ref": "#/components/schemas/ItemAttributeConfiguration"
         -
+          "type": "object"
           "properties":
             "alignment":
               "description": "Represents text alignment of the number within the cell."
@@ -642,7 +726,9 @@
               "type": "string"
             "customUnitValue":
               "description": "Represents a custom string value for the unit if unit type is custom."
-              "type": "string"
+              "type":
+                - "string"
+                - "null"
             "unit":
               "description": "Represents the type of unit to display."
               "enum":
@@ -659,7 +745,6 @@
                 - "LEFT"
                 - "RIGHT"
               "type": "string"
-          "type": "object"
       "description": "Represents configuration for number attribute."
     "PersonConfiguration":
       "allOf":
@@ -1000,7 +1085,9 @@
         "birthDay":
           "description": "Represents status of the user"
           "format": "date"
-          "type": "string"
+          "type":
+            - "string"
+            - "null"
         "customFields":
           "description": "Represents list of custom fields of the user"
           "type": "array"
@@ -1009,20 +1096,30 @@
           "x-plaky115-evidence": "unverified"
         "location":
           "description": "Represents location of the user"
-          "type": "string"
+          "type":
+            - "string"
+            - "null"
         "mobilePhone":
           "description": "Represents mobile phone number of the user"
-          "type": "string"
+          "type":
+            - "string"
+            - "null"
         "phone":
           "description": "Represents phone number of the user"
-          "type": "string"
+          "type":
+            - "string"
+            - "null"
         "title":
           "description": "Represents title of the user"
-          "type": "string"
+          "type":
+            - "string"
+            - "null"
         "workAnniversary":
           "description": "Represents status of the user"
           "format": "date"
-          "type": "string"
+          "type":
+            - "string"
+            - "null"
       "type": "object"
     "UserResponse":
       "description": "Represents short user response."
@@ -1136,7 +1233,7 @@
   "contact":
     "email": "support@plaky.com"
     "name": "Plaky"
-  "description": "Unofficial Plaky115 toolkit metadata for generated SDK, CLI, and MCP\nartifacts. This overlay keeps the upstream API contract intact while\nadding operation names, summaries, examples, pagination hints, and MCP\nannotations for agent-safe clients.\n"
+  "description": "## Introduction\n\nWelcome to the Plaky API. Built on REST principles, this API allows you to integrate Plaky into your own app, by using\nthe endpoints below. If you're looking to integrate operations over board items (list/preview, create new, update an\nexisting one,\nleave a comment and reaction, reply etc.) or get board details, you are in the right place.\n\nA prerequisite for using the public API is to set an API key – in order to authenticate. You can follow [this](https://plaky.com/help/integrations/api/manage-api-keys-in-plaky/) page to find out how to set it up.\n\n## API endpoints usage\n\nAll the endpoints are prefixed with the public API URL:\nhttps://api.plaky.com/v1/public.\n\nFor example, the endpoint to retrieve item details looks as follows:\nhttps://api.plaky.com/v1/public/spaces/{spaceId}/boards/{boardId}/items/{itemId}, where you'll replace IDs in curly braces with your actual space/board/item IDs.\n\n## Authentication\n\nTo ensure the security of your data, all API requests must be authenticated. We use API keys to identify the caller.\n\n* It's mandatory to include the X-API-Key header with the value of your API key in every request.\n* The API key is only visible to you and should NOT be shared publicly.\n* By using this API, only operations within the scope of your workspace, user role and permissions are allowed.\n\nFor more details on how to manage API keys, you can go to [this](https://plaky.com/help/integrations/api/manage-api-keys-in-plaky/) page.\n\n## Rate limiter\n\nWe enforce a rate limit on all API requests in order to maintain high availability and fair usage for all users.\nThe limitation is 200 requests per user per minute. Exceeding this limit will result in error 429 -\nTOO_MANY_REQUESTS.\n\n## Pagination\n\nOur REST API supports pagination for all synchronous GET endpoints that retrieve lists of entities. When an endpoint accepts the **page** and **pageSize** query parameters, it will return a paginated response.\n\nTo control the data returned in a paginated request, you can use the following optional query parameters:\n\n* **page** (integer): The page number you wish to retrieve. This is **1-indexed**. If this parameter is omitted, the API will default to the first page (**page=1**).\n* **pageSize** (integer): The number of items to include on each page. If this parameter is omitted, a default page size will be used.\n\n### Determining if More Data Exists\n\nEvery response from an endpoint that supports these parameters will include a **hasMore** field. This boolean flag provides a simple way to determine if you have reached the end of the data set.\n\n* **true**: Additional pages can be fetched.\n* **false**: The current page is the final page; no more data is available.\n\n## Field permissions\n\nBoards on eligible plans can restrict individual fields so they are not readable and/or not writable by users other\nthan the board owner and any whitelisted users or teams. The API enforces these restrictions on top of your workspace,\nrole and board permissions.\n\nHow restricted fields behave for a caller who is not permitted to see or edit them:\n\n* **Reads (GET):** fields you are not allowed to see are omitted from responses, exactly as if they did not exist on\n  the board. Their definitions are also omitted from the board details.\n* **A field you cannot see behaves like a field that does not exist when creating or updating an item.** Referencing it\n  by key or name returns exactly the error an unknown field returns: `400` (`No field with key or name: <key>`) when it\n  is sent in the request body, `404` when its key is in the URL. Its value is not validated. This is deliberate — the\n  API does not reveal whether a hidden field exists.\n* **Searching by a field you cannot see is rejected.** Filtering or sorting a search by it returns `400`\n  (`No field with key or name: <key>`), so its values can't be inferred from the results.\n* **A field you can see but are not allowed to edit:**\n  * On **create**, any value you send for such a field is ignored — the item is created and the board's default (if\n    any) is applied, exactly as if you had not sent the field.\n  * On **update**, writing to it returns a generic `400` indicating that editing is not allowed; the response does not\n    name the affected field(s).\n* **Defaults on create:** if the board defines a default value for a field you cannot edit, that default is applied\n  automatically — you do not need to send it, and any value you do send for such a field is ignored.\n\nUnofficial Plaky115 toolkit metadata for generated SDK, CLI, and MCP\nartifacts. This overlay keeps the upstream API contract intact while\nadding operation names, summaries, examples, pagination hints, and MCP\nannotations for agent-safe clients.\n"
   "termsOfService": "https://plaky.com/terms"
   "title": "Plaky115 Public API"
   "version": "v1"
@@ -3141,6 +3238,72 @@
         "destructiveHint": false
         "idempotentHint": true
         "openWorldHint": true
+  "/v1/public/spaces/{spaceId}/boards/{boardId}/items/{itemId}/group":
+    "patch":
+      "operationId": "moveItemToGroup"
+      "parameters":
+        -
+          "description": "Represents unique space identifier across the system."
+          "example": 1
+          "in": "path"
+          "name": "spaceId"
+          "required": true
+          "schema":
+            "format": "int64"
+            "type": "integer"
+        -
+          "description": "Represents unique board identifier across the system."
+          "example": 1
+          "in": "path"
+          "name": "boardId"
+          "required": true
+          "schema":
+            "format": "int64"
+            "type": "integer"
+        -
+          "description": "Represents unique item identifier across the system."
+          "example": 1
+          "in": "path"
+          "name": "itemId"
+          "required": true
+          "schema":
+            "format": "int64"
+            "type": "integer"
+      "requestBody":
+        "content":
+          "application/json":
+            "schema":
+              "$ref": "#/components/schemas/ItemMoveToGroupRequest"
+        "required": true
+      "responses":
+        "200":
+          "content":
+            "application/json":
+              "schema":
+                "$ref": "#/components/schemas/ItemResponse"
+          "description": "OK"
+      "summary": "Move item to group"
+      "tags":
+        - "Items"
+      "x-order": 8
+      "x-plaky115-confirmation": "none"
+      "x-plaky115-compact-kind": "item"
+      "x-plaky115-sensitive-output": false
+      "description": "Move an item to the specified destination group."
+      "x-plaky115-usage-example":
+        "title": "Move item to group"
+        "description": "Move an item to the specified destination group."
+        "position": 33
+      "x-plaky115-mcp":
+        "name": "plaky_move_item_to_group"
+        "title": "Move item to group"
+        "description": "Move an item to the specified destination group."
+        "scopes":
+          - "write"
+        "readOnlyHint": false
+        "destructiveHint": false
+        "idempotentHint": false
+        "openWorldHint": true
   "/v1/public/spaces/{spaceId}/boards/{boardId}/items/{itemId}/sub-items":
     "get":
       "operationId": "listSubitems"
@@ -3222,7 +3385,7 @@
       "summary": "List subitems"
       "tags":
         - "Items"
-      "x-order": 3
+      "x-order": 4
       "x-plaky115-confirmation": "none"
       "x-plaky115-compact-kind": "item"
       "x-plaky115-sensitive-output": false
@@ -3245,6 +3408,122 @@
           - "read"
         "readOnlyHint": true
         "destructiveHint": false
+        "idempotentHint": true
+        "openWorldHint": true
+  "/v1/public/spaces/{spaceId}/boards/{boardId}/items/{itemId}/subscriptions":
+    "get":
+      "description": "Retrieve the users and teams subscribed to an item."
+      "operationId": "getSubscriptions"
+      "parameters":
+        -
+          "description": "Represents unique space identifier across the system."
+          "in": "path"
+          "name": "spaceId"
+          "required": true
+          "schema":
+            "format": "int64"
+            "type": "integer"
+        -
+          "description": "Represents unique board identifier across the system."
+          "in": "path"
+          "name": "boardId"
+          "required": true
+          "schema":
+            "format": "int64"
+            "type": "integer"
+        -
+          "description": "Represents unique item identifier across the system."
+          "in": "path"
+          "name": "itemId"
+          "required": true
+          "schema":
+            "format": "int64"
+            "type": "integer"
+      "responses":
+        "200":
+          "content":
+            "application/json":
+              "schema":
+                "$ref": "#/components/schemas/ItemSubscriptionResponse"
+          "description": "OK"
+      "summary": "List item subscribers"
+      "tags":
+        - "Item Subscriptions"
+      "x-order": 1
+      "x-plaky115-confirmation": "none"
+      "x-plaky115-compact-kind": "raw"
+      "x-plaky115-sensitive-output": false
+      "x-plaky115-usage-example":
+        "title": "List item subscribers"
+        "description": "Retrieve the users and teams subscribed to an item."
+        "position": 34
+      "x-plaky115-mcp":
+        "name": "plaky_get_subscriptions"
+        "title": "List item subscribers"
+        "description": "Retrieve the users and teams subscribed to an item."
+        "scopes":
+          - "read"
+        "readOnlyHint": true
+        "destructiveHint": false
+        "idempotentHint": true
+        "openWorldHint": true
+    "put":
+      "description": "Replace all subscribers with the specified users and teams."
+      "operationId": "overrideSubscriptions"
+      "parameters":
+        -
+          "description": "Represents unique space identifier across the system."
+          "in": "path"
+          "name": "spaceId"
+          "required": true
+          "schema":
+            "format": "int64"
+            "type": "integer"
+        -
+          "description": "Represents unique board identifier across the system."
+          "in": "path"
+          "name": "boardId"
+          "required": true
+          "schema":
+            "format": "int64"
+            "type": "integer"
+        -
+          "description": "Represents unique item identifier across the system."
+          "in": "path"
+          "name": "itemId"
+          "required": true
+          "schema":
+            "format": "int64"
+            "type": "integer"
+      "requestBody":
+        "content":
+          "application/json":
+            "schema":
+              "$ref": "#/components/schemas/ItemSubscriptionRequest"
+        "required": true
+      "responses":
+        "200":
+          "description": "OK"
+      "summary": "Override item subscriptions"
+      "tags":
+        - "Item Subscriptions"
+      "x-order": 2
+      "x-plaky115-confirmation": "destructive"
+      "x-plaky115-compact-kind": "raw"
+      "x-plaky115-sensitive-output": false
+      "x-plaky115-usage-example":
+        "title": "Override item subscriptions"
+        "description": "Replace all subscribers with the specified users and teams."
+        "position": 35
+      "x-plaky115-mcp":
+        "name": "plaky_override_subscriptions"
+        "title": "Override item subscriptions"
+        "description": "Replace all subscribers with the specified users and teams."
+        "scopes":
+          - "write"
+          - "destructive"
+        "readOnlyHint": false
+        "destructiveHint": true
         "idempotentHint": true
         "openWorldHint": true
   "/v1/public/teams":

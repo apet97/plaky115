@@ -47,9 +47,7 @@ test("rolling window prunes entries past 60 seconds", () => {
   for (let i = 0; i < 5; i++) sink.record(t0 + i);
   assert.equal(sink.estimatedRemaining(t0 + 10), 0);
   assert.equal(sink.wouldThrottle(t0 + 10), true);
-  // Half a second later, entries are still within the window.
   assert.equal(sink.estimatedRemaining(t0 + 500), 0);
-  // After window expires, slots come back.
   assert.equal(sink.estimatedRemaining(t0 + 1500), 5);
 });
 
@@ -79,4 +77,36 @@ test("RateLimitSink.reset clears both views", () => {
   sink.reset();
   assert.equal(sink.estimatedRemaining(3000), 200);
   assert.deepEqual(sink.last, {});
+});
+
+test("server throttling expires at reset or the local window and agrees with the wait estimate", (t) => {
+  const now = 1_800_000_000_000;
+  t.mock.method(Date, "now", () => now);
+  for (const reset of [true, false]) {
+    const sink = new RateLimitSink({ maxPerWindow: 3, windowMs: 1000 });
+    const until = now + (reset ? 2000 : 1000);
+    const headers = new Headers({ "x-ratelimit-remaining": "0" });
+    if (reset) headers.set("x-ratelimit-reset", String(until / 1000));
+    sink.observe(headers);
+    assert.equal(sink.wouldThrottle(until - 1), true);
+    assert.equal(sink.msUntilNextSlot(until - 1), 1);
+    assert.equal(sink.estimatedRemaining(until), 3);
+    assert.equal(sink.wouldThrottle(until), false);
+    assert.equal(sink.msUntilNextSlot(until), 0);
+  }
+  const sink = new RateLimitSink({ maxPerWindow: 1, windowMs: 1000 });
+  sink.observe(new Headers({ "x-ratelimit-remaining": "1" }));
+  assert.equal(sink.wouldThrottle(now), false);
+  assert.equal(sink.msUntilNextSlot(now), 0);
+  sink.record(now + 10);
+  assert.equal(sink.msUntilNextSlot(now + 1000), 10);
+});
+
+test("a short server reset still waits for a saturated rolling window to release a slot", () => {
+  const sink = new RateLimitSink({ maxPerWindow: 1, windowMs: 5000 });
+  const now = 1_800_000_000_000;
+  sink.observe(new Headers({ "x-ratelimit-remaining": "0", "x-ratelimit-reset": "1" }), now);
+  assert.equal(sink.msUntilNextSlot(now), 5000);
+  assert.equal(sink.msUntilNextSlot(now + 1000), 4000);
+  assert.equal(sink.wouldThrottle(now + 5000), false);
 });

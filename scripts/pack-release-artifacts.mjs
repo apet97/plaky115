@@ -135,7 +135,7 @@ async function main() {
   }
   if (!values.verify && !values.install) throw new Error("one of --pack, --verify, or --install is required");
   if (!values.manifest) throw new Error("--verify and --install require --manifest");
-  const result = values.install ? await installReleaseArtifacts(values.manifest) : await verifyReleaseArtifacts(values.manifest);
+  const result = values.install ? await installReleaseArtifacts(values.manifest) : await verifyReleaseArtifacts(values.manifest, { tag: values.tag, commit: values.commit });
   process.stdout.write(`${JSON.stringify({ status: "ok", tag: result.manifest.tag, packages: result.records.map((record) => ({ package: record.package, version: record.version, integrity: record.integrity })) })}\n`);
 }
 

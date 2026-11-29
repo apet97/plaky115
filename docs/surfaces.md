@@ -1,7 +1,7 @@
 # Plaky115 Surfaces
 
 The toolkit ships three independent surfaces with a shared OpenAPI-backed
-contract and separate user-facing runtimes.
+contract of 18 GETs and 17 writes.
 
 ## Architecture
 
@@ -57,6 +57,12 @@ const response = await client.requestWithResponse({
 });
 ```
 
+| Operation | SDK item method | Curated CLI command | MCP workflow |
+| --- | --- | --- | --- |
+| `moveItemToGroup` | `items.moveToGroup` | `items-move-to-group` | `items.moveToGroup` |
+| `getSubscriptions` | `items.getSubscriptions` | `items-get-subscriptions` | `items.getSubscriptions` |
+| `overrideSubscriptions` | `items.overrideSubscriptions` | `items-override-subscriptions` | `items.overrideSubscriptions` |
+
 ## Surface Status
 
 Run `npm run status:surfaces` to print the current state of each surface. Pass
@@ -65,8 +71,9 @@ Run `npm run status:surfaces` to print the current state of each surface. Pass
 
 ## MCP Result Shape
 
-MCP tools return redacted JSON text for LLM readability and the same compacted
-object in `structuredContent` for clients that prefer machine-readable output.
+MCP has 6 curated tools, 35 raw tools and read-only `plaky://docs/*` resources.
+Ordinary results return redacted JSON text and a compact object in
+`structuredContent`. Exports return a text summary and the chunk in `structuredContent`.
 Known Plaky API failures are tool errors (`isError: true`) with structured
 details such as status, request ID, code, and retry-after values. Raw delete
 tools return `{ "ok": true }` receipts.

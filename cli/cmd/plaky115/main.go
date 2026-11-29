@@ -1,12 +1,14 @@
 package main
 
 import (
+	"context"
 	"os"
+	"os/signal"
+	"syscall"
 
 	"github.com/apet97/plaky115-cli/internal/cli"
 )
 
-// Injected at build time via GoReleaser ldflags (-X main.version / -X main.buildTime).
 var (
 	version   = "dev"
 	buildTime = "unknown"
@@ -15,5 +17,9 @@ var (
 func main() {
 	cli.Version = version
 	cli.BuildTime = buildTime
-	os.Exit(cli.Run(os.Args[1:], os.Stdout, os.Stderr))
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	context.AfterFunc(ctx, stop)
+	code := cli.RunContext(ctx, os.Args[1:], os.Stdout, os.Stderr)
+	stop()
+	os.Exit(code)
 }

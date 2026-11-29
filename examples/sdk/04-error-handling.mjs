@@ -1,4 +1,3 @@
-// Demonstrate typed error handling. Forces a 404 by requesting a missing space.
 import {
   PlakyClient,
   PlakyApiError,

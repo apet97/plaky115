@@ -45,7 +45,7 @@ export function buildCobraCommand(op) {
     lines.push(`\tcmd.Flags().String("content-type", "", "Optional file media type, such as application/pdf")`);
   }
   if (descriptor.acceptsIdempotencyKey) {
-    lines.push(`\tcmd.Flags().String("idempotency-key", "", "Idempotency-Key header for safe write retries")`);
+    lines.push(`\tcmd.Flags().String("idempotency-key", "", "Optional Idempotency-Key header. This write is sent once.")`);
   }
   if (op.confirmation === "destructive") {
     lines.push(`\tcmd.Flags().Bool("confirm", false, "Confirm execution of this destructive raw operation")`);
@@ -80,27 +80,26 @@ export function buildRawRoot(ops) {
 export function buildGoOperations(ops) {
   const lines = [];
   lines.push(`// AUTO-GENERATED. Source: openapi/plaky115-operation-metadata.json`);
-  lines.push(`// Regenerate: npm run generate:cli`);
   lines.push(`package plakysdk`);
   lines.push(``);
+  const descriptors = ops.map(describeOperation);
+  const queries = descriptors.flatMap(({ queryParameters }) => queryParameters);
+  const hasPath = descriptors.some(({ pathParameters }) => pathParameters.length > 0);
   lines.push(`import (`);
-  lines.push(`\t"context"`);
-  lines.push(`\t"fmt"`);
-  lines.push(`\t"net/url"`);
-  lines.push(`\t"strings"`);
+  if (ops.length) lines.push(`\t"context"`);
+  const validatesPathOrResponse = descriptors.some(({ pathParameters, optionalArrayProperties }) =>
+    pathParameters.some(parameter => !isInt64(parameter)) || optionalArrayProperties.length > 0);
+  const formatsQuery = queries.some(({ schema }) => schema.enum || schema.uniqueItems || ["integer", "boolean", "number"].includes(schema.type));
+  if (validatesPathOrResponse || formatsQuery) lines.push(`\t"fmt"`);
+  if (hasPath || queries.length) lines.push(`\t"net/url"`);
+  if (hasPath || queries.some((p) => p.schema.type === "array" && p.explode === false)) lines.push(`\t"strings"`);
   lines.push(`)`);
-  lines.push(``);
-  lines.push(`var _ = context.Background`);
-  lines.push(`var _ = fmt.Sprintf`);
-  lines.push(`var _ = url.Values{}`);
-  lines.push(`var _ = strings.NewReader`);
   lines.push(``);
   for (const op of ops) {
     const descriptor = describeOperation(op);
     const { pathParameters, queryParameters } = descriptor;
     const hasQuery = queryParameters.length > 0;
     const fn = cap(op.operationId);
-    lines.push(`// ${fn} executes the ${op.operationId} operation: ${op.method} ${op.path}`);
     const returnType = descriptor.isVoid ? "error" : "(any, error)";
     lines.push(`func (c *Client) ${fn}(ctx context.Context, opts ${fn}Options) ${returnType} {`);
     for (const parameter of pathParameters.filter(isInt64)) {
@@ -108,7 +107,12 @@ export function buildGoOperations(ops) {
       lines.push(descriptor.isVoid ? `\t\treturn err` : `\t\treturn nil, err`);
       lines.push(`\t}`);
     }
+    for (const parameter of pathParameters.filter(p => !isInt64(p))) {
+      const field = `opts.${cap(parameter.name)}`;
+      lines.push(`  switch ${field} { case "", ".", "..": ${goErrorReturn(descriptor, `fmt.Errorf("invalid ${parameter.name} path segment")`)} }`);
+    }
     for (const parameter of queryParameters) {
+      lines.push(...queryValidation(parameter, `opts.${cap(parameter.name)}`, descriptor));
       lines.push(...goIntegerBoundsLines(op, descriptor, parameter));
     }
     lines.push(`\tpath := ${formatGoPath(op.path, pathParameters.map(({ name }) => name))}`);
@@ -116,13 +120,10 @@ export function buildGoOperations(ops) {
       lines.push(`\tquery := url.Values{}`);
       for (const parameter of queryParameters) lines.push(...goQueryLines(parameter));
     }
-    lines.push(`\treq := Request{Method: ${JSON.stringify(op.method)}, Path: path}`);
+    lines.push(`\treq := Request{Method: ${JSON.stringify(op.method)}, Path: path, ExpectedStatuses: []int{${descriptor.expectedStatuses.join(", ")}}${op.sensitiveOutput ? ", SensitiveOutput: true" : ""}}`);
     if (hasQuery) lines.push(`\treq.Query = query`);
     if (descriptor.requestKind === "json") {
       lines.push(`\tjsonBody := opts.JSONBody`);
-      lines.push(`\tif jsonBody == nil {`);
-      lines.push(`\t\tjsonBody = opts.Body`);
-      lines.push(`\t}`);
       lines.push(`\tif err := ValidateJSONBody(jsonBody, ${op.request.required === true}${goStringArguments(descriptor.requestRequiredProperties)}); err != nil {`);
       lines.push(`\t\t${goErrorReturn(descriptor, "err")}`);
       lines.push(`\t}`);
@@ -140,6 +141,12 @@ export function buildGoOperations(ops) {
       lines.push(`\tif err := ValidateResponseShape(${JSON.stringify(op.operationId)}, ${JSON.stringify(responseKind(descriptor))}, out, ${goStringSlice(descriptor.successRequiredProperties)}, ${descriptor.createdIdPointer === "$.id"}, ${descriptor.sensitiveLink}); err != nil {`);
       lines.push(`\t\treturn nil, err`);
       lines.push(`\t}`);
+      if (descriptor.optionalArrayProperties.length) {
+        lines.push(`  for _, key := range ${goStringSlice(descriptor.optionalArrayProperties)} {`,
+          "    if value, present := out.(map[string]any)[key]; present {",
+          `      if _, ok := value.([]any); !ok { return nil, fmt.Errorf("${op.operationId}: %s must be an array", key) }`,
+          "    }", "  }");
+      }
       lines.push(`\treturn out, nil`);
     }
     lines.push(`}`);
@@ -149,9 +156,6 @@ export function buildGoOperations(ops) {
     for (const parameter of queryParameters) lines.push(`\t${cap(parameter.name)} ${goOptionType(parameter)}`);
     if (descriptor.requestKind === "json") {
       lines.push(`\tJSONBody any`);
-      lines.push(`\t// Body is retained for compatibility with curated CLI workflows.`);
-      lines.push(`\t// Deprecated: use JSONBody.`);
-      lines.push(`\tBody any`);
     }
     if (descriptor.requestKind === "multipart") lines.push(`\tMultipart *MultipartFileBody`);
     if (descriptor.acceptsIdempotencyKey) lines.push(`\tIdempotencyKey string`);
@@ -164,11 +168,11 @@ export function buildGoOperations(ops) {
 export function buildGoRunners(ops) {
   const lines = [];
   lines.push(`// AUTO-GENERATED. Source: openapi/plaky115-operation-metadata.json`);
-  lines.push(`// Regenerate: npm run generate:cli`);
   lines.push(`package plakydx`);
   lines.push(``);
   lines.push(`import (`);
   lines.push(`\t"context"`);
+  if (ops.some(op => describeOperation(op).queryParameters.some(needsQueryValidation))) lines.push(`\t"fmt"`);
   lines.push(``);
   lines.push(`\t"github.com/apet97/plaky115-cli/internal/plakysdk"`);
   lines.push(`\t"github.com/spf13/cobra"`);
@@ -182,7 +186,6 @@ function goRunnerLines(op) {
   const descriptor = describeOperation(op);
   const fn = cap(op.operationId);
   const lines = [];
-  lines.push(`// Run${fn} reads raw flags and executes ${op.operationId}.`);
   lines.push(`func Run${fn}(ctx context.Context, cmd *cobra.Command, getClient func(*cobra.Command) (*plakysdk.Client, error)) error {`);
   if (op.confirmation === "destructive") {
     lines.push(`\tif err := confirmationFlag(cmd); err != nil {`);
@@ -194,6 +197,11 @@ function goRunnerLines(op) {
   }
   for (const parameter of descriptor.queryParameters) {
     lines.push(...runnerFlagRead(parameter, false));
+    if (needsQueryValidation(parameter)) {
+      lines.push(`  if cmd.Flags().Changed(${JSON.stringify(flagFor(parameter.name))}) {`);
+      lines.push(...queryValidation(parameter, localName(parameter.name)));
+      lines.push("  }");
+    }
   }
   if (descriptor.requestKind === "json") {
     lines.push(`\tjsonBody, err := jsonBodyFlag(cmd, ${op.request.required === true}${goStringArguments(descriptor.requestRequiredProperties)})`);
@@ -268,6 +276,7 @@ function goQueryLines(parameter) {
     case "string":
       return [`\tif ${field} != "" {`, `\t\tquery.Set(${name}, ${field})`, `\t}`];
     case "integer":
+      if (isInt64(parameter)) return [`\tif ${field} != nil {`, `\t\tquery.Set(${name}, fmt.Sprintf("%d", *${field}))`, `\t}`];
       return [`\tif ${field} != 0 {`, `\t\tquery.Set(${name}, fmt.Sprintf("%d", ${field}))`, `\t}`];
     case "number":
       return [`\tif ${field} != nil {`, `\t\tquery.Set(${name}, fmt.Sprintf("%g", *${field}))`, `\t}`];
@@ -283,6 +292,32 @@ function goQueryLines(parameter) {
       return [`\tfor _, value := range ${field} {`, `\t\tquery.Add(${name}, value)`, `\t}`];
     default: throw new Error(`${parameter.name}: unsupported Go query type ${parameter.schema.type}`);
   }
+}
+
+function needsQueryValidation({ schema }) {
+  return schema.type === "string" && schema.enum || schema.type === "array" && schema.uniqueItems;
+}
+
+function queryValidation(parameter, field, descriptor) {
+  if (!needsQueryValidation(parameter)) return [];
+  const errorReturn = message => {
+    const error = `fmt.Errorf(${JSON.stringify(message)})`;
+    return descriptor ? goErrorReturn(descriptor, error) : `return ${error}`;
+  };
+  if (parameter.schema.type === "string") {
+    const allowed = new Set(parameter.schema.enum);
+    if (descriptor) allowed.add("");
+    return [
+      `switch ${field} {`, `case ${[...allowed].map(value => JSON.stringify(value)).join(", ")}:`, "default:",
+      errorReturn(`invalid ${parameter.name}`), "}",
+    ];
+  }
+  const seen = `seen${cap(parameter.name)}`;
+  return [
+    `${seen} := map[string]bool{}`, `for _, value := range ${field} {`,
+    `if ${seen}[value] {`, errorReturn(`${parameter.name} must contain unique values`), "}",
+    `${seen}[value] = true`, "}",
+  ];
 }
 
 function goIntegerBoundsLines(op, descriptor, parameter) {
@@ -307,7 +342,7 @@ function goIntegerBoundsLines(op, descriptor, parameter) {
 function goOptionType(parameter) {
   switch (parameter.schema.type) {
     case "string": return "string";
-    case "integer": return parameter.schema.format === "int64" ? "int64" : "int";
+    case "integer": return parameter.schema.format === "int64" ? "*int64" : "int";
     case "number": return "*float64";
     case "boolean": return "*bool";
     case "array":
@@ -394,9 +429,6 @@ function localName(name) {
   return keywords.has(value) ? `${value}Value` : value;
 }
 
-// A query param serialized as repeated keys (explode=true array, e.g. `emails`).
-// `expand` is an array but explode=false (comma-joined), so it stays a string.
-function repeatedArray(q) { return q.array === true && q.explode !== false; }
 function cap(s) { return s[0].toUpperCase() + s.slice(1); }
 function flagFor(p) { return p.replace(/([a-z0-9])([A-Z])/g, "$1-$2").toLowerCase(); }
 function goSlug(operationId) { return operationId.replace(/([A-Z])/g, "-$1").toLowerCase().replace(/^-/, ""); }

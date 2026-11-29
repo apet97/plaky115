@@ -26,8 +26,11 @@ import {
   type MutationReceiptStatus,
 } from "../runtime/mutations.js";
 import type { ResourceRequestOverrides } from "../runtime/types.js";
-import type { ItemShape } from "../client/shapes.js";
-import { createItemsCsvSchema, renderItemsCsv, renderItemsCsvChunk, type CsvSafety, type CsvSchema } from "./internal/csv.js";
+import { requestFailures } from "../runtime/internal/fetcher.js";
+import { PlakyApiError } from "../runtime/errors.js";
+import { snapshotBody } from "./mutation-plans.js";
+import type { BoardShape, ItemShape } from "../client/shapes.js";
+import { createItemsCsvSchema, MaterializedCsv, PlakyCsvSchemaChangeError, renderItemsCsvChunk, type CsvSafety, type CsvSchema, type ItemExportCsvSchema } from "./internal/csv.js";
 
 type WithIdTitle = {
   id?: number | string | undefined;
@@ -42,21 +45,24 @@ export async function workspaceMap(client: PlakyClient, options?: WorkspaceMapOp
   const maxBytes = requestedMaxBytes ?? MAX_MATERIALIZED_BYTES;
   assertNonNegativeSafeInteger(maxItems, "maxItems");
   assertNonNegativeSafeInteger(maxBytes, "maxBytes");
-  const spaces = (await client.spaces.listAll({ expand: ["board"], limit: maxItems + 1 }, requestOptions)) as WithIdTitle[];
-  assertMaterializedCollection(spaces, maxItems, maxBytes);
   const out = [];
-  let outputBytes = 0;
-  for (const space of spaces) {
-    const boards = Array.isArray(space.boards)
-      ? space.boards
-      : space.id !== undefined
-        ? ((await client.boards.listAll({ spaceId: asSpaceId(space.id), limit: maxItems + 1 }, requestOptions)) as WithIdTitle[])
-        : [];
-    assertMaterializedCollection(boards, maxItems, maxBytes);
-    const entry = { id: space.id, title: space.title, boards };
-    outputBytes += utf8ByteLength(JSON.stringify(entry));
-    if (outputBytes > maxBytes) {
-      throw new PlakyMaterializationLimitError("bytes", maxBytes);
+  let count = 0;
+  let bytes = 0;
+  let spaceBytes = 0;
+  function account(itemBytes: number) {
+    if (++count > maxItems) throw new PlakyMaterializationLimitError("items", maxItems);
+    bytes += itemBytes;
+    if (bytes > maxBytes) throw new PlakyMaterializationLimitError("bytes", maxBytes);
+  }
+  for await (const space of client.spaces.iterate({ expand: ["board"] }, requestOptions)) {
+    spaceBytes += utf8ByteLength(JSON.stringify(space));
+    if (spaceBytes > maxBytes) throw new PlakyMaterializationLimitError("bytes", maxBytes);
+    const entry = { id: space.id, title: space.title, boards: [] as WithIdTitle[] };
+    account(utf8ByteLength(JSON.stringify(entry)));
+    const boards = space.boards ?? (space.id === undefined ? [] : client.boards.iterate({ spaceId: space.id }, requestOptions));
+    for await (const board of boards) {
+      account(utf8ByteLength(JSON.stringify(board)) + (entry.boards.length ? 1 : 0));
+      entry.boards.push(board);
     }
     out.push(entry);
   }
@@ -85,7 +91,6 @@ export type SearchItemsDetailedResult = {
   complete: boolean;
   truncated: boolean;
   continuation?: PageCursor | undefined;
-  /** @deprecated Use `continuation.page`. */
   nextPage?: number | undefined;
 };
 
@@ -112,7 +117,7 @@ export async function searchItemsDetailed(client: PlakyClient, params: SearchIte
       spaceId: asSpaceId(space.id!),
       boardId: asBoardId(board.id!),
       page,
-      pageSize: Math.min(100, limit - scanned),
+      pageSize: 100,
     }, params.signal ? { signal: params.signal } : undefined);
     const items = response.data;
     if (index > items.length) throw new Error(`item search cursor index ${index} exceeds page ${page} length`);
@@ -124,13 +129,10 @@ export async function searchItemsDetailed(client: PlakyClient, params: SearchIte
     }
     await params.onProgress?.(scanned, limit);
 
-    // Compute the continuation from the number of records actually examined;
-    // this remains exact even if a test transport returns more records than its
-    // requested page size.
     const pageIndex = startIndex + pageItems.length;
     const pageHasUnconsumedItems = pageIndex < items.length;
     if (scanned >= limit && (response.hasMore || pageHasUnconsumedItems)) {
-      const continuation = { page, index: pageIndex } satisfies PageCursor;
+      const continuation = pageHasUnconsumedItems ? { page, index: pageIndex } : { page: page + 1, index: 0 };
       return {
         data,
         scanned,
@@ -154,7 +156,6 @@ export async function searchItemsDetailed(client: PlakyClient, params: SearchIte
   return { data, scanned, matched: data.length, complete: false, truncated: true, continuation: { page, index }, nextPage: page };
 }
 
-/** @deprecated Use {@link searchItemsDetailed} to observe scan completeness. */
 export async function searchItems(client: PlakyClient, params: SearchItemsParams): Promise<ItemShape[]> {
   return (await searchItemsDetailed(client, params)).data;
 }
@@ -187,64 +188,105 @@ export type BulkUpdateParams = {
   onProgress?: (completed: number, total: number) => void | Promise<void>;
 };
 
-export async function bulkUpdateItems(client: PlakyClient, params: BulkUpdateParams): Promise<readonly MutationReceipt[]> {
-  const itemIds = validateBulkUpdates(params.updates);
-  const requestOptions = params.signal ? { signal: params.signal } : undefined;
-  const { space, board } = await resolveSpaceAndBoard(client, { space: params.space, board: params.board }, requestOptions);
+export async function bulkUpdateItems(client: PlakyClient, options: BulkUpdateParams): Promise<readonly MutationReceipt[]> {
+  const { space: spaceRef, board: boardRef, signal, dryRun, throwOnError, onProgress, updates: input } = options;
+  const itemIds = validateBulkUpdates(input);
+  const updates = input.map(({ body }) => {
+    try {
+      return { body: snapshotBody(body) };
+    } catch (error) {
+      return { error };
+    }
+  });
+  const scope = {
+    space: typeof spaceRef === "object" ? { ...spaceRef } : spaceRef,
+    board: typeof boardRef === "object" ? { ...boardRef } : boardRef,
+  };
+  const { space, board } = await resolveSpaceAndBoard(client, scope, { signal, readOnly: dryRun === true });
   const spaceId = canonicalResolvedId(space.id, "space");
   const boardId = canonicalResolvedId(board.id, "board");
-  let receipts = params.updates.map((_, index) => freezeMutationReceipt({
-    operation: "items.updateFields",
-    index,
-    status: "planned",
-    attempted: false,
-    mayHaveCommitted: false,
-    phase: "preflight",
-    targetIds: { spaceId, boardId, itemId: itemIds[index]! },
-  }));
+  const receipts = itemIds.map((itemId, index) => plannedBulkReceipt(index, { spaceId, boardId, itemId }));
 
-  if (params.signal?.aborted) {
-    throw partialMutation("Bulk item update was aborted before the first write.", receipts, 0, params.signal.reason);
+  if (signal?.aborted) {
+    throw partialMutation("Bulk item update was aborted before the first write.", receipts, 0, signal.reason);
   }
 
-  for (const [index, update] of params.updates.entries()) {
-    if (params.signal?.aborted) {
-      throw partialMutation("Bulk item update was aborted before the next write.", receipts, index, params.signal.reason);
+  for (const [index, update] of updates.entries()) {
+    if (signal?.aborted) {
+      throw partialMutation("Bulk item update was aborted before the next write.", receipts, index, signal.reason);
     }
-    if (params.dryRun === true) {
-      await reportBulkProgress(params, index, receipts);
+    if ("error" in update) {
+      receipts[index] = transitionReceipt(receipts[index]!, "failed", "preflight", mutationErrorSummary(update.error));
+      if (throwOnError) throw partialMutation("Bulk item update validation failed.", receipts, index, update.error);
+      await reportBulkProgress(onProgress, index, receipts);
       continue;
     }
-    receipts[index] = transitionReceipt(receipts[index]!, "request-started", "request");
+    if (dryRun === true) {
+      await reportBulkProgress(onProgress, index, receipts);
+      continue;
+    }
+    let attempted = false;
+    const options = {
+      signal,
+      onBeforeDispatch() {
+        attempted = true;
+        receipts[index] = transitionReceipt(receipts[index]!, "request-started", "request");
+      },
+    };
     try {
       await client.items.updateFields({
         spaceId: asSpaceId(spaceId),
         boardId: asBoardId(boardId),
         itemId: asItemId(itemIds[index]!),
         body: update.body,
-      }, params.signal ? { signal: params.signal } : undefined);
+      }, options);
       receipts[index] = transitionReceipt(receipts[index]!, "completed", "completed");
     } catch (err) {
-      receipts[index] = transitionReceipt(receipts[index]!, "ambiguous", "response", mutationErrorSummary(err));
-      if (params.throwOnError === true) {
-        throw partialMutation("Bulk item update has an unconfirmed mutation outcome.", receipts, index, err);
+      const status = (err instanceof Object ? requestFailures.get(err)?.status : undefined) ?? (err instanceof PlakyApiError ? err.status : undefined);
+      const rejected = status !== undefined && status >= 400 && status < 500 && status !== 408 && status !== 429;
+      receipts[index] = transitionReceipt(
+        receipts[index]!, !attempted || rejected ? "failed" : "ambiguous",
+        !attempted ? "preflight" : "response", mutationErrorSummary(err),
+      );
+      if (throwOnError === true) {
+        throw partialMutation("Bulk item update did not complete.", receipts, index, err);
       }
     }
-    await reportBulkProgress(params, index, receipts);
+    await reportBulkProgress(onProgress, index, receipts);
   }
   return freezeMutationReceipts(receipts);
 }
 
 function validateBulkUpdates(updates: BulkUpdateParams["updates"]): string[] {
   if (!Array.isArray(updates)) throw new TypeError("updates must be an array");
-  return updates.map((update, index) => {
-    if (update === null || typeof update !== "object") throw new TypeError(`updates[${index}] must be an object`);
-    const candidate = update as { itemId?: unknown; body?: unknown };
-    if (typeof candidate.itemId !== "string" && typeof candidate.itemId !== "number") {
-      throw new TypeError(`updates[${index}].itemId must be a number or decimal string`);
+  const itemIds: string[] = [];
+  for (const [index, update] of updates.entries()) {
+    try {
+      if (!update || typeof update !== "object") throw new TypeError(`updates[${index}] must be an object`);
+      itemIds.push(idPathSegment(update.itemId));
+      if (!isPlainRecord(update.body)) throw new TypeError(`updates[${index}].body must be a plain object`);
+    } catch (error) {
+      const summary = mutationErrorSummary(error);
+      const receipts = Array.from(updates, (_, position) => {
+        const itemId = itemIds[position];
+        const receipt = plannedBulkReceipt(position, itemId === undefined ? {} : { itemId });
+        return position === index ? transitionReceipt(receipt, "failed", "preflight", summary) : receipt;
+      });
+      throw partialMutation(summary.message, receipts, index, error);
     }
-    if (!isPlainRecord(candidate.body)) throw new TypeError(`updates[${index}].body must be a plain object`);
-    return idPathSegment(candidate.itemId);
+  }
+  return itemIds;
+}
+
+function plannedBulkReceipt(index: number, targetIds: Record<string, string>): MutationReceipt {
+  return freezeMutationReceipt({
+    operation: "items.updateFields",
+    index,
+    status: "planned",
+    attempted: false,
+    mayHaveCommitted: false,
+    phase: "preflight",
+    targetIds,
   });
 }
 
@@ -269,7 +311,7 @@ function transitionReceipt(
     operation: receipt.operation,
     index: receipt.index,
     status,
-    attempted: status !== "planned",
+    attempted: phase !== "preflight",
     mayHaveCommitted: status === "ambiguous" || status === "request-started",
     phase,
     targetIds: receipt.targetIds,
@@ -277,9 +319,9 @@ function transitionReceipt(
   });
 }
 
-async function reportBulkProgress(params: BulkUpdateParams, index: number, receipts: readonly MutationReceipt[]): Promise<void> {
+async function reportBulkProgress(onProgress: BulkUpdateParams["onProgress"], index: number, receipts: readonly MutationReceipt[]): Promise<void> {
   try {
-    await params.onProgress?.(index + 1, params.updates.length);
+    await onProgress?.(index + 1, receipts.length);
   } catch (error) {
     throw partialMutation("Bulk item update progress reporting failed.", receipts, index, error);
   }
@@ -306,30 +348,19 @@ export async function exportItems(client: PlakyClient, params: ExportItemsParams
   const maxBytes = params.maxBytes ?? MAX_MATERIALIZED_BYTES;
   assertNonNegativeSafeInteger(maxItems, "maxItems");
   assertNonNegativeSafeInteger(maxBytes, "maxBytes");
-  const items = (await client.items.listAll({
-    spaceId: asSpaceId(space.id!),
-    boardId: asBoardId(board.id!),
-    limit: maxItems + 1,
-  }, requestOptions)) as Array<Record<string, unknown>>;
-  assertMaterializedCollection(items, maxItems, maxBytes);
-  if (params.format === "jsonl") {
-    let output = "";
-    let outputBytes = 0;
-    for (const item of items) {
-      const line = JSON.stringify(item);
-      const lineBytes = utf8ByteLength(line);
-      const separatorBytes = output === "" ? 0 : 1;
-      if (outputBytes + separatorBytes + lineBytes > maxBytes) {
-        throw new PlakyMaterializationLimitError("bytes", maxBytes);
-      }
-      output += output === "" ? line : `\n${line}`;
-      outputBytes += separatorBytes + lineBytes;
-    }
-    return output;
+  const csv = params.format === "csv" ? new MaterializedCsv(params.csvSafety ?? "spreadsheet", maxBytes) : undefined;
+  const lines: string[] = [];
+  let bytes = 0;
+  let count = 0;
+  for await (const item of client.items.iterate({ spaceId: asSpaceId(space.id!), boardId: asBoardId(board.id!) }, requestOptions)) {
+    if (++count > maxItems) throw new PlakyMaterializationLimitError("items", maxItems);
+    const line = JSON.stringify(item);
+    bytes += utf8ByteLength(line) + (!csv && count > 1 ? 1 : 0);
+    if (bytes > maxBytes) throw new PlakyMaterializationLimitError("bytes", maxBytes);
+    if (csv) csv.append(item);
+    else lines.push(line);
   }
-  const output = renderItemsCsv(items, params.csvSafety ?? "spreadsheet");
-  if (utf8ByteLength(output) > maxBytes) throw new PlakyMaterializationLimitError("bytes", maxBytes);
-  return output;
+  return csv ? csv.render() : lines.join("\n");
 }
 
 export type ItemChunkParams = {
@@ -342,7 +373,10 @@ export type ItemChunkParams = {
   signal?: AbortSignal | undefined;
 };
 
+export type { ItemExportCsvSchema } from "./internal/csv.js";
+
 export type ItemExportChunk = {
+  csvSchema?: ItemExportCsvSchema | undefined;
   format: "jsonl" | "csv";
   body: string;
   scanned: number;
@@ -354,11 +388,11 @@ export type ItemExportChunk = {
 };
 
 export type ItemExportChunkParams = ExportItemsParams & {
+  csvSchema?: ItemExportCsvSchema | undefined;
   pageSize?: number | undefined;
   cursor?: PageCursor | undefined;
 };
 
-/** Read one bounded item chunk. The returned cursor resumes at the first omitted item. */
 export async function readItemChunk(client: PlakyClient, params: ItemChunkParams): Promise<BoundedChunk<ItemShape>> {
   const requestOptions = params.signal ? { signal: params.signal } : undefined;
   const { space, board } = await resolveSpaceAndBoard(client, { space: params.space, board: params.board }, requestOptions);
@@ -371,7 +405,6 @@ export async function readItemChunk(client: PlakyClient, params: ItemChunkParams
   });
 }
 
-/** Lazily iterate item chunks; stopping the iterator prevents future page calls. */
 export async function* iterateItemChunks(client: PlakyClient, params: ItemChunkParams): AsyncIterableIterator<BoundedChunk<ItemShape>> {
   const requestOptions = params.signal ? { signal: params.signal } : undefined;
   const { space, board } = await resolveSpaceAndBoard(client, { space: params.space, board: params.board }, requestOptions);
@@ -384,19 +417,17 @@ export async function* iterateItemChunks(client: PlakyClient, params: ItemChunkP
   });
 }
 
-/** Read one bounded JSONL or CSV export chunk with a resumable cursor. */
 export async function readItemExportChunk(client: PlakyClient, params: ItemExportChunkParams): Promise<ItemExportChunk> {
   const requestOptions = params.signal ? { signal: params.signal } : undefined;
-  const resolved = await resolveSpaceAndBoard(client, { space: params.space, board: params.board }, requestOptions);
-  const csvState = params.format === "csv" ? await createCsvExportState(client, resolved.space.id!, resolved.board.id!, params) : undefined;
+  const resolved = await resolveSpaceAndBoard(client, { space: params.space, board: params.board, loadBoardFields: params.format === "csv" && params.csvSchema === undefined }, requestOptions);
+  const csvState = params.format === "csv" ? await createCsvExportState(client, resolved.space.id!, resolved.board.id!, resolved.board.fields, params) : undefined;
   return readResolvedExportChunk(client, resolved.space.id!, resolved.board.id!, params, params.cursor, true, csvState);
 }
 
-/** Lazily iterate bounded export chunks; each yielded chunk is independently continuable. */
 export async function* iterateItemExportChunks(client: PlakyClient, params: ItemExportChunkParams): AsyncIterableIterator<ItemExportChunk> {
   const requestOptions = params.signal ? { signal: params.signal } : undefined;
-  const resolved = await resolveSpaceAndBoard(client, { space: params.space, board: params.board }, requestOptions);
-  const csvState = params.format === "csv" ? await createCsvExportState(client, resolved.space.id!, resolved.board.id!, params) : undefined;
+  const resolved = await resolveSpaceAndBoard(client, { space: params.space, board: params.board, loadBoardFields: params.format === "csv" && params.csvSchema === undefined }, requestOptions);
+  const csvState = params.format === "csv" ? await createCsvExportState(client, resolved.space.id!, resolved.board.id!, resolved.board.fields, params) : undefined;
   let cursor = params.cursor;
   let first = true;
   while (true) {
@@ -411,37 +442,29 @@ export async function* iterateItemExportChunks(client: PlakyClient, params: Item
 type CsvExportState = {
   schema: CsvSchema;
   header: string;
-  initialPage: number;
-  cachedPage: Page<ItemShape>;
+  snapshot: ItemExportCsvSchema;
+  seedPage?: Page<ItemShape> | undefined;
 };
 
 async function createCsvExportState(
   client: PlakyClient,
   spaceId: number | string,
   boardId: number | string,
+  fields: BoardShape["fields"],
   params: ItemExportChunkParams,
 ): Promise<CsvExportState> {
-  const requestOptions = params.signal ? { signal: params.signal } : undefined;
-  const pageSize = params.pageSize ?? 100;
-  const initialPage = params.cursor?.page ?? 1;
-  const board = await client.boards.get({ spaceId: asSpaceId(spaceId), boardId: asBoardId(boardId) }, requestOptions);
-  const response = await client.items.list({
-    spaceId: asSpaceId(spaceId),
-    boardId: asBoardId(boardId),
-    page: initialPage,
-    pageSize,
-  }, requestOptions);
-  const checked = assertPagedResult<ItemShape>(response, "exportItemsCsv");
-  const boardRecord = board as unknown as Record<string, unknown>;
-  const definitions = Array.isArray(boardRecord["fields"])
-    ? boardRecord["fields"] as Array<Record<string, unknown>>
-    : [];
-  const schema = createItemsCsvSchema(checked.data as Array<Record<string, unknown>>, definitions);
+  let seedPage: Page<ItemShape> | undefined;
+  if (params.csvSchema === undefined) {
+    const fetchPage = itemPageFetcher(client, spaceId, boardId, params.signal);
+    seedPage = await fetchPage({ page: 1, pageSize: params.pageSize ?? 100 });
+    assertPagedResult(seedPage, "exportItemsCsv");
+  }
+  const schema = createItemsCsvSchema(seedPage?.data ?? [], params.csvSchema ?? fields);
   return {
     schema,
     header: renderItemsCsvChunk([], params.csvSafety ?? "spreadsheet", schema, true),
-    initialPage,
-    cachedPage: { data: checked.data, hasMore: checked.hasMore, raw: response },
+    snapshot: Object.freeze(schema.descriptors.map(({ key, label }) => Object.freeze({ key, name: label }))),
+    seedPage,
   };
 }
 
@@ -455,57 +478,50 @@ async function readResolvedExportChunk(
   csvState: CsvExportState | undefined,
 ): Promise<ItemExportChunk> {
   const baseFetcher = itemPageFetcher(client, spaceId, boardId, params.signal);
-  if (params.format === "jsonl") {
-    const chunk = await readPagedChunk(baseFetcher, {
-      pageSize: params.pageSize,
-      maxItems: params.maxItems,
-      maxBytes: params.maxBytes,
-      cursor,
-      signal: params.signal,
-      serialize: (item) => `${JSON.stringify(item)}\n`,
-    });
-    return {
-      format: "jsonl",
-      body: chunk.data.map((item) => `${JSON.stringify(item)}\n`).join(""),
-      scanned: chunk.scanned,
-      returned: chunk.returned,
-      bytes: chunk.bytes,
-      complete: chunk.complete,
-      truncated: chunk.truncated,
-      ...(chunk.nextCursor === undefined ? {} : { nextCursor: chunk.nextCursor }),
-    };
-  }
-
-  if (csvState === undefined) throw new Error("CSV export schema was not prepared");
+  const header = includeHeader && csvState ? csvState.header : "";
+  const headerBytes = utf8ByteLength(header);
   const maxBytes = params.maxBytes ?? DEFAULT_CHUNK_MAX_BYTES;
-  const headerBytes = includeHeader ? utf8ByteLength(csvState.header) : 0;
   if (headerBytes > maxBytes) throw new PlakyMaterializationLimitError("bytes", maxBytes);
-  const chunk = await readPagedChunk(csvStateFetcher(baseFetcher, csvState), {
+  const rows: string[] = [];
+  const chunk = await readPagedChunk(csvState ? csvStateFetcher(baseFetcher, csvState) : baseFetcher, {
     pageSize: params.pageSize,
     maxItems: params.maxItems ?? DEFAULT_CHUNK_MAX_ITEMS,
     maxBytes: maxBytes - headerBytes,
     cursor,
     signal: params.signal,
-    serialize: (item) => renderItemsCsvChunk([item as Record<string, unknown>], params.csvSafety ?? "spreadsheet", csvState.schema, false),
+    serialize(item, position) {
+      const row = csvState
+        ? renderItemsCsvChunk([item], params.csvSafety ?? "spreadsheet", csvState.schema, false, position)
+        : `${JSON.stringify(item)}\n`;
+      rows.push(row);
+      return row;
+    },
+  }).catch((error: unknown) => {
+    if (!(error instanceof PlakyCsvSchemaChangeError) || rows.length === 0) throw error;
+    return {
+      scanned: rows.length, returned: rows.length, bytes: rows.reduce((total, row) => total + utf8ByteLength(row), 0),
+      complete: false, truncated: true, nextCursor: error.cursor,
+    };
   });
-  const rows = renderItemsCsvChunk(chunk.data as Array<Record<string, unknown>>, params.csvSafety ?? "spreadsheet", csvState.schema, false);
-  const body = chunk.returned === 0 && chunk.complete && includeHeader ? "" : `${includeHeader ? csvState.header : ""}${rows}`;
+  rows.length = chunk.returned;
+  const body = chunk.returned === 0 && chunk.complete ? "" : header + rows.join("");
   return {
-    format: "csv",
+    format: params.format,
     body,
     scanned: chunk.scanned,
     returned: chunk.returned,
-    bytes: utf8ByteLength(body),
+    bytes: body === "" ? 0 : headerBytes + chunk.bytes,
     complete: chunk.complete,
     truncated: chunk.truncated,
     ...(chunk.nextCursor === undefined ? {} : { nextCursor: chunk.nextCursor }),
+    ...(chunk.nextCursor && csvState ? { csvSchema: csvState.snapshot } : {}),
   };
 }
 
 function csvStateFetcher(baseFetcher: ReturnType<typeof itemPageFetcher>, state: CsvExportState): ReturnType<typeof itemPageFetcher> {
-  let cached: Page<ItemShape> | undefined = state.cachedPage;
+  let cached: Page<ItemShape> | undefined = state.seedPage;
   return async ({ page, pageSize }) => {
-    if (cached !== undefined && page === state.initialPage) {
+    if (cached !== undefined && page === 1) {
       const pageValue = cached;
       cached = undefined;
       return pageValue;
@@ -524,15 +540,6 @@ function itemPageFetcher(client: PlakyClient, spaceId: number | string, boardId:
     }, signal ? { signal } : undefined);
     return { data: response.data, hasMore: response.hasMore, raw: response };
   };
-}
-
-function assertMaterializedCollection(items: readonly unknown[], maxItems: number, maxBytes: number): void {
-  if (items.length > maxItems) throw new PlakyMaterializationLimitError("items", maxItems);
-  let bytes = 0;
-  for (const item of items) {
-    bytes += utf8ByteLength(JSON.stringify(item) ?? "null");
-    if (bytes > maxBytes) throw new PlakyMaterializationLimitError("bytes", maxBytes);
-  }
 }
 
 function assertNonNegativeSafeInteger(value: number, name: string): void {

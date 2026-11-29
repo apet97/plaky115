@@ -35,6 +35,10 @@ Request the prior broad surface explicitly:
 mcp --mode all --scope read --scope write --scope destructive
 ```
 
+The server uses `@modelcontextprotocol/server@2.4.0` and native Zod 4. Use a
+client supporting protocol revision `2026-07-28`. Browse read-only local
+documentation at `plaky://docs/index` and follow the listed entry URIs.
+
 ## Curated Tools
 
 - `plaky_search_docs`
@@ -43,16 +47,25 @@ mcp --mode all --scope read --scope write --scope destructive
 - `plaky_plan_mutation`
 - `plaky_execute_read_workflow`
 - `plaky_execute_mutation_workflow`
-- `plaky_execute_workflow` (deprecated compatibility tool)
 
-Workflow arguments use strict, workflow-specific schemas. The read tool covers
-`workspace.map`, `items.search`, `comments.thread`, and `export.items` under the
-default read scope. The mutation tool covers `items.create`,
-`items.updateFields`, `comments.add`, `itemGroups.create`,
-`itemGroups.update`, `itemFiles.upload`, and `itemFiles.update`. Every mutation
-workflow resolves exact targets and stays in dry-run mode unless `dryRun: false`
-is supplied. Upload plans report decoded byte count without echoing file
-content. Archive and delete remain separate raw destructive tools.
+With all scopes, `--mode all` exposes 41 tools (6 curated and 35 raw).
+
+The read workflows are `workspace.map`, `items.search`, `items.getSubscriptions`,
+`comments.thread`, and `export.items`. They run under the default read scope.
+
+The mutation workflows are `items.create`, `items.updateFields`, `items.bulkUpdate`,
+`items.moveToGroup`, `items.overrideSubscriptions`, `comments.add`,
+`itemGroups.create`, `itemGroups.update`, `itemFiles.upload`, and `itemFiles.update`.
+They resolve targets and return a plan by default. Set `dryRun: false` to write.
+`plaky_plan_mutation` separates human-readable `preview` fields from canonical
+executable `input` values, and upload plans bind execution to the decoded byte
+count and SHA-256 digest without echoing base64. Subscriber replacement requires explicit
+`userIds` and `teamIds` arrays. Its plan shows additions and removals, and execution
+requires destructive scope. Bulk updates accept up to 100 distinct items.
+Every raw and curated mutation binds receipts to the transport dispatch boundary:
+completed writes carry exact target IDs, oversized HTTP 400 responses classify
+as definite rejections, and unexpected 2xx statuses (such as HTTP 202) or
+post-dispatch transport uncertainties report ambiguous, non-retryable receipts.
 
 When the client supplies a progress token, bounded item scans and bulk updates
 emit throttled progress notifications. Cancellation aborts in-flight reads and
@@ -62,9 +75,10 @@ Without a progress token, no notification is sent.
 Curated responses are compact by default. Pass `includeRaw: true` when a client
 needs the original Plaky API payload; raw inclusion has its own byte bound and
 is omitted when it would exceed that bound. Workspace context returns bounded
-`data`, `complete`, and `truncated` fields plus the deprecated `value` alias.
-Export responses contain one bounded chunk and expose a continuation cursor when
-more items remain.
+`data`, `complete`, and `truncated` fields.
+Export responses contain one bounded chunk and expose a continuation cursor
+(plus `csvSchema` for CSV exports) when more items remain. Pass both back to
+resume with the original column layout.
 
 Ordinary tool results include redacted JSON text in `content[0].text` and the
 same machine-readable object in `structuredContent`. Bounded export results use
@@ -81,6 +95,10 @@ operation metadata and keep the API-shaped request payloads. Prefer curated
 tools for discovery, planning, and agent workflows; use raw tools for exact API
 coverage. Raw tools also register conservative `outputSchema` definitions; void
 delete operations return `{ "ok": true }` receipts.
+
+For item moves and subscriptions, use `plaky_move_item_to_group`,
+`plaky_get_subscriptions` and `plaky_override_subscriptions`. The replacement
+tool requires write and destructive scopes.
 
 The Item Group raw tools are `plaky_list_item_groups`,
 `plaky_get_item_group`, `plaky_create_item_group`,

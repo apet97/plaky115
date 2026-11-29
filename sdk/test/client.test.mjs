@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test, beforeEach } from "node:test";
-import { PlakyClient, PlakyResponseContractError, PlakyTimeoutError, SpaceId, redact, redactRecord } from "../esm/index.js";
+import { PlakyClient, PlakyDecodeError, PlakyUnexpectedStatusError, PlakyResponseContractError, PlakyTimeoutError, SpaceId, redact, redactRecord } from "../esm/index.js";
 
 beforeEach(() => {
   globalThis.fetch = async (url) => {
@@ -251,7 +251,6 @@ test("redactRecord deep-redacts nested keys and tolerates non-serializable top-l
   const cleaned = redactRecord({ auth: `Bearer ${token}`, nested: { note: token } });
   assert.equal(cleaned.auth, "Bearer [REDACTED_PLAKY_API_KEY]");
   assert.equal(cleaned.nested.note, "[REDACTED_PLAKY_API_KEY]");
-  // Top-level non-serializable input is returned unchanged rather than throwing.
   assert.equal(redactRecord(undefined), undefined);
   const fn = () => token;
   assert.equal(redactRecord(fn), fn);
@@ -287,4 +286,199 @@ test("listAll resolves into an array", async () => {
   const client = new PlakyClient({ apiKey: "test-api-key", serverURL: "https://example.test" });
   const all = await client.spaces.listAll();
   assert.ok(Array.isArray(all));
+});
+
+const scope = { spaceId: 1, boardId: 2, itemId: 3 };
+const largestId = "9223372036854775807";
+
+test("move and subscription writes plan locally and dispatch once with exact integer tokens", async () => {
+  const calls = [];
+  const client = new PlakyClient({
+    apiKey: "test-api-key",
+    fetch: async (url, init) => {
+      calls.push([new URL(url).pathname, init.method, init.body, init.headers.get("idempotency-key")]);
+      return new Response(init.method === "PATCH" ? '{"id":9223372036854775807}' : "ignored");
+    },
+  });
+  const move = { ...scope, body: { itemGroupId: largestId } };
+  const override = { ...scope, body: { userIds: [1, largestId], teamIds: [] } };
+  for (const [method, params, operation] of [
+    ["moveToGroup", move, "moveItemToGroup"],
+    ["overrideSubscriptions", override, "overrideSubscriptions"],
+  ]) {
+    const plan = await client.items[method]({ ...params, dryRun: true });
+    assert.equal(plan.operation, operation);
+    assert.deepEqual(plan.targetIds, { spaceId: "1", boardId: "2", itemId: "3" });
+    assert.equal(plan.writeCount, 1);
+  }
+  assert.equal(calls.length, 0);
+  assert.deepEqual(await client.items.moveToGroup({ ...move, idempotencyKey: "move" }), { id: largestId });
+  assert.equal(await client.items.overrideSubscriptions(override, { idempotencyKey: "override" }), undefined);
+  assert.equal(await client.items.overrideSubscriptions({ ...scope, body: {} }), undefined);
+  const path = "/v1/public/spaces/1/boards/2/items/3";
+  assert.deepEqual(calls, [
+    [path + "/group", "PATCH", '{"itemGroupId":9223372036854775807}', "move"],
+    [path + "/subscriptions", "PUT", '{"userIds":[1,9223372036854775807],"teamIds":[]}', "override"],
+    [path + "/subscriptions", "PUT", "{}", null],
+  ]);
+});
+
+test("subscription GET validates its envelope and optional arrays", async () => {
+  const cases = [
+    [{}, true], [{ users: [{ id: 8 }], teams: [] }, true],
+    [null, false], [[], false], [{ users: null }, false], [{ teams: {} }, false],
+    [{ users: [null] }, false], [{ teams: [5] }, false],
+  ];
+  for (const [response, valid] of cases) {
+    const client = new PlakyClient({ apiKey: "test-api-key", fetch: async (url, init) => {
+      assert.equal(init.method, "GET");
+      assert.equal(new URL(url).pathname, "/v1/public/spaces/1/boards/2/items/3/subscriptions");
+      assert.equal(init.body, undefined);
+      return Response.json(response);
+    } });
+    const result = client.items.getSubscriptions(scope);
+    if (valid) assert.deepEqual(await result, response);
+    else await assert.rejects(result, PlakyResponseContractError);
+  }
+});
+
+test("schema body integers are unquoted and open field maps retain strings at every depth", async () => {
+  const wire = [];
+  const client = new PlakyClient({ apiKey: "test-api-key", fetch: async (url, init) => {
+    wire.push(init.body);
+    return Response.json({ id: 1 }, { status: url.endsWith("/items") ? 201 : 200 });
+  } });
+  const fields = { parentId: largestId, nested: { userIds: [largestId] }, text: '"}, "id": 11' };
+  await client.items.create({ ...scope, body: { parentId: largestId, groupId: "0", subscribedUserIds: [], subscribedTeamIds: [largestId], fields } });
+  await client.items.create({ ...scope, body: {} });
+  await client.items.updateFields({ ...scope, body: fields });
+  for (const method of ["create", "update"]) {
+    await client.comments[method]({ ...scope, itemCommentId: 4, body: { text: "hi", repliesToId: largestId } });
+  }
+  const fieldsJson = JSON.stringify(fields);
+  assert.deepEqual(wire, [
+    '{"parentId":9223372036854775807,"groupId":0,"subscribedUserIds":[],"subscribedTeamIds":[9223372036854775807],"fields":' + fieldsJson + '}',
+    "{}", fieldsJson,
+    '{"text":"hi","repliesToId":9223372036854775807}', '{"text":"hi","repliesToId":9223372036854775807}',
+  ]);
+});
+
+test("query and body ID validation rejects malformed scalar and array values before fetch", async () => {
+  let calls = 0;
+  const client = new PlakyClient({ apiKey: "test-api-key", fetch: async (url) => {
+    calls++;
+    assert.equal(new URL(url).searchParams.get("parentId"), largestId);
+    assert.equal(new URL(url).searchParams.get("boardViewId"), largestId);
+    return Response.json({ data: [], hasMore: false });
+  } });
+  for (const bad of ["00", "-1", "1e2", "9223372036854775808", 2 ** 53, -1, 0.5, null, ["1"]]) {
+    for (const key of ["parentId", "boardViewId"]) await assert.rejects(client.items.list({ ...scope, [key]: bad }));
+    for (const key of ["parentId", "groupId"]) await assert.rejects(client.items.create({ ...scope, body: { [key]: bad } }));
+    for (const key of ["subscribedUserIds", "subscribedTeamIds"]) {
+      await assert.rejects(client.items.create({ ...scope, dryRun: true, body: { [key]: [bad] } }));
+    }
+    await assert.rejects(client.items.moveToGroup({ ...scope, body: { itemGroupId: bad } }));
+    for (const key of ["userIds", "teamIds"]) await assert.rejects(client.items.overrideSubscriptions({ ...scope, body: { [key]: [bad] } }));
+    await assert.rejects(client.comments.create({ ...scope, body: { text: "hi", repliesToId: bad } }));
+  }
+  await assert.rejects(client.items.overrideSubscriptions({ ...scope, body: { userIds: "1" } }));
+  assert.equal(calls, 0);
+  await client.items.list({ ...scope, parentId: largestId, boardViewId: largestId });
+  assert.equal(calls, 1);
+});
+
+test("typed object resources reject empty, null, array, and scalar success responses", async () => {
+  for (const raw of ["", "null", "[]", "42"]) {
+    const c = new PlakyClient({ apiKey: "test-api-key", fetch: async (url, init) =>
+      new Response(raw, { status: init.method === "POST" && !url.endsWith("/comments") ? 201 : 200 }) });
+    const group = { ...scope, itemGroupId: 4, body: { title: "g", ranking: "m", color: "#abcdef" } };
+    const comment = { ...scope, itemCommentId: 5, body: { text: "hi" } };
+    const file = { ...scope, itemFileId: 6, body: { name: "a" } };
+    for (const result of [
+      c.items.get(scope), c.items.moveToGroup({ ...scope, body: { itemGroupId: 4 } }), c.items.getSubscriptions(scope),
+      c.items.create({ ...scope, body: {} }), c.items.updateFields({ ...scope, body: {} }),
+      c.items.updateField({ ...scope, itemFieldKey: "x", body: { value: "y" } }),
+      c.spaces.get(1), c.boards.get(scope), c.users.me(), c.teams.get(1),
+      c.itemGroups.get(group), c.itemGroups.create(group), c.itemGroups.update(group),
+      c.itemFiles.get(file), c.itemFiles.getDownload(file), c.itemFiles.update(file),
+      c.itemFiles.upload({ ...scope, file: new Blob(["x"]) }),
+      c.comments.create(comment), c.comments.update(comment), c.reactions.replace({ ...comment, body: { reactions: [] } }),
+    ]) await assert.rejects(result, PlakyResponseContractError);
+  }
+});
+
+test("keyed move and override requests remain single-attempt on retryable status codes", async () => {
+  const attempts = [];
+  for (const status of [429, 503]) {
+    const c = new PlakyClient({ apiKey: "test-api-key", maxRetries: 2, fetch: async (_url, init) => {
+      attempts.push(init.method);
+      return new Response("{}", { status, headers: { "retry-after": "0" } });
+    } });
+    await assert.rejects(c.items.moveToGroup({ ...scope, body: { itemGroupId: 0 }, idempotencyKey: "move" }));
+    await assert.rejects(c.items.overrideSubscriptions({ ...scope, body: {}, idempotencyKey: "override" }));
+  }
+  assert.deepEqual(attempts, ["PATCH", "PUT", "PATCH", "PUT"]);
+});
+
+test("request overrides cannot replace the client transport or credentials", async () => {
+  const events = [];
+  const client = new PlakyClient({
+    apiKey: "configured",
+    serverURL: "https://configured.test",
+    fetch: async (url, init) => {
+      events.push([new URL(url).origin, init.headers.get("x-api-key"), init.headers.get("x-trace")]);
+      return Response.json({ id: 1 });
+    },
+    interceptors: { request(context) { events.push("interceptor"); return context; } },
+  });
+  await client.users.me({
+    apiKey: "override", serverURL: "https://override.test", fetch: assert.fail,
+    interceptors: { request: assert.fail }, rateLimitSink: { observe: assert.fail },
+    headers: { "X-Api-Key": "override", "X-Trace": "allowed" },
+    onBeforeDispatch() { events.push("dispatch"); },
+  });
+  assert.deepEqual(events, ["interceptor", "dispatch", ["https://configured.test", "configured", "allowed"]]);
+});
+
+test("created objects require a canonical ID and carry reconciliation metadata on failure", async () => {
+  const group = { ...scope, body: { title: "g", ranking: "m", color: "#abcdef" } };
+  for (const [status, create] of [
+    [201, c => c.items.create({ ...scope, body: {} })],
+    [200, c => c.comments.create({ ...scope, body: { text: "hello" } })],
+    [201, c => c.itemGroups.create(group)],
+    [201, c => c.itemFiles.upload({ ...scope, file: new Blob(["x"]) })],
+  ]) {
+    for (const body of ["{}", '{"id":"01"}', '{"id":9223372036854775808}', '{"id":1.00000000000000001}', "null"]) {
+      let calls = 0;
+      const c = new PlakyClient({ apiKey: "fixture", fetch: async () => {
+        calls++;
+        return new Response(body, { status, headers: { "request-id": "reconcile" } });
+      } });
+      await assert.rejects(create(c), error => error instanceof PlakyResponseContractError &&
+        error.status === status && error.requestId === "reconcile");
+      assert.equal(calls, 1);
+    }
+  }
+});
+
+test("field path segments and user filters are validated before dispatch", async () => {
+  let calls = 0;
+  const c = new PlakyClient({ apiKey: "fixture", fetch: async () => { calls++; return Response.json({}); } });
+  for (const itemFieldKey of ["", ".", ".."]) {
+    await assert.rejects(c.items.updateField({ ...scope, itemFieldKey, body: { value: 1 } }), RangeError);
+  }
+  for (const query of [{ status: "active" }, { type: "UNKNOWN" }, { emails: ["one@test", "one@test"] }]) {
+    await assert.rejects(c.users.list(query), RangeError);
+  }
+  assert.equal(calls, 0);
+});
+
+test("unexpected success statuses preserve the request ID for writes and fail decoding on reads", async () => {
+  const c = new PlakyClient({ apiKey: "fixture", fetch: async () =>
+    new Response("{}", { status: 202, headers: { "request-id": "request-42" } }) });
+  await assert.rejects(c.items.overrideSubscriptions({ ...scope, body: {} }), error =>
+    error instanceof PlakyUnexpectedStatusError && error.status === 202 && error.requestId === "request-42");
+  await assert.rejects(c.users.me(), error =>
+    error instanceof PlakyDecodeError && error.status === 202 && error.requestId === "request-42");
+  assert.deepEqual(await c.request({ method: "GET", path: "/", expectedStatuses: [200, 202] }), {});
 });

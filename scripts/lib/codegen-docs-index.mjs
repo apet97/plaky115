@@ -2,7 +2,6 @@ import { spawnSync } from "node:child_process";
 import { readFileSync, existsSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
-import { bunCommand } from "./bun-command.mjs";
 
 export function buildDocsIndex(root, metadata) {
   const entries = [];
@@ -44,7 +43,6 @@ export function buildDocsIndex(root, metadata) {
 export function emitDocsIndex(entries) {
   const lines = [];
   lines.push(`// AUTO-GENERATED. Source: metadata + repo docs.`);
-  lines.push(`// Regenerate: npm run generate:docs-index`);
   lines.push(``);
   lines.push(`export type PlakyDocsEntry = {`);
   lines.push(`  id: string;`);
@@ -68,12 +66,11 @@ export function emitDocsIndex(entries) {
 function loadWorkflowRegistry(root) {
   const registryPath = join(root, "mcp-server/src/tools/curated/workflow-registry.ts");
   const registryUrl = pathToFileURL(registryPath).href;
-  const command = bunCommand(join(root, "mcp-server"));
   const script = [
     `import { workflowRegistry } from ${JSON.stringify(registryUrl)};`,
     "process.stdout.write(JSON.stringify(workflowRegistry));",
   ].join("\n");
-  const result = spawnSync(command, ["-e", script], {
+  const result = spawnSync(process.execPath, ["--experimental-strip-types", "--input-type=module", "-e", script], {
     cwd: root,
     encoding: "utf8",
     maxBuffer: 256 * 1024,

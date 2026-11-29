@@ -3,7 +3,6 @@ import { redact } from "plaky115";
 const MAX_STARTUP_ERROR_BYTES = 4 * 1024;
 const encoder = new TextEncoder();
 
-/** Format startup failures without leaking secrets or terminal control bytes. */
 export function formatStartupError(error: unknown): string {
   const raw = error instanceof Error ? error.message : String(error);
   const safe = redact(raw);

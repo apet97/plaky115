@@ -12,7 +12,7 @@ import {
 } from "./live-workspace-sweep.mjs";
 import { redact } from "./live/safe-output.mjs";
 
-const liveSweep = ["live-workspace-sweep.mjs", "live/cleanup.mjs", "live/contracts.mjs", "live/mutation-budget.mjs", "live/safe-output.mjs"]
+const liveSweep = ["live-workspace-sweep.mjs", "lib/mcp-protocol.mjs", "live/cleanup.mjs", "live/contracts.mjs", "live/mutation-budget.mjs", "live/safe-output.mjs"]
   .map((path) => readFileSync(fileURLToPath(new URL(path, import.meta.url)), "utf8"))
   .join("\n");
 const liveWorkflow = readFileSync(fileURLToPath(new URL("../.github/workflows/live.yml", import.meta.url)), "utf8");
@@ -44,9 +44,10 @@ test("live sweep cleanup scans every family and fails after a final rescan", () 
 test("live sweep fails when CLI probes fail and always rebuilds the CLI", () => {
   assert.doesNotMatch(liveSweep, /if \(existsSync\(bin\)\) return bin;/);
   assert.match(liveSweep, /throw new Error\(`CLI \$\{args\.join\(" "\)\} failed:/);
-  assert.match(liveSweep, /throw new Error\("CLI workflow probes require a smoke item created by the API or SDK sweep"\)/);
-  assert.match(liveSweep, /record\("cli", "comments-thread", runCLI/);
-  assert.match(liveSweep, /record\("cli", "reactions-replace --dry-run", runCLI/);
+  assert.match(liveSweep, /throw new Error\("cli item create response is missing an ID"\)/);
+  assert.match(liveSweep, /execFile\(bin, \["--server-url", baseURL, \.\.\.args\]/);
+  assert.match(liveSweep, /record\("cli", "comments-thread", await runCLI/);
+  assert.match(liveSweep, /record\("cli", "reactions-replace --dry-run", await runCLI/);
 });
 
 test("live sweep reads structured MCP responses before text JSON fallback", () => {
@@ -55,7 +56,10 @@ test("live sweep reads structured MCP responses before text JSON fallback", () =
 });
 
 test("live sweep validates sensitive MCP output in memory and never records its URL", () => {
-  assert.match(liveSweep, /if \(tool\.sensitiveOutput\)/);
+  assert.match(liveSweep, /summarizeDownloadLink\(download\)/);
+  assert.match(liveSweep, /await client\.callTool\(/);
+  assert.match(liveSweep, /InMemoryTransport\.createLinkedPair\(\)/);
+  assert.doesNotMatch(liveSweep, /tool\.handler\(|skipped — .*SPACE_ID/);
   assert.match(liveSweep, /new URL\(value\.url\)/);
   assert.match(liveSweep, /urlPresent: true/);
   assert.match(liveSweep, /expiresInSeconds: value\.expiresInSeconds/);
@@ -110,6 +114,21 @@ test("live sweep covers item groups and item files on every surface", () => {
   assert.match(liveSweep, /FormData/);
   assert.match(liveSweep, /fileBase64/);
   assert.match(liveSweep, /--file", "-"/);
+});
+
+test("all surfaces move and replace subscribers on run-owned items before group deletion", () => {
+  for (const surface of ["api", "sdk", "cli", "mcp"]) {
+    const probe = liveSweep.indexOf(`await probeItemWorkflows("${surface}", itemId, groupId`);
+    const created = liveSweep.indexOf(`record("${surface}", "itemGroups.create"`);
+    const deleted = liveSweep.indexOf(`record("${surface}", "itemGroups.delete"`);
+    assert.ok(created >= 0 && created < probe && probe < deleted, surface);
+  }
+  for (const operation of ["moveItemToGroup", "overrideSubscriptions"]) {
+    assert.ok(liveSweep.includes(`attemptProbeMutation("${operation}", itemId`));
+  }
+  assert.match(liveSweep, /entry\.id === String\(id\).*isOwnedArtifact\(entry, runMarker\)/);
+  assert.match(liveSweep, /"plaky_execute_mutation_workflow", \{ workflowId, input, dryRun: false \}/);
+  assert.match(liveSweep, /"plaky_execute_read_workflow", \{ workflowId: "items.getSubscriptions"/);
 });
 
 test("archive probes create groups with the live-required color and ranking", () => {
@@ -169,7 +188,12 @@ test("live sweep helpers enforce multipart, void, array, and sensitive-output co
     { urlPresent: true, expiresInSeconds: 60 },
   );
   assert.throws(() => summarizeDownloadLink({ url: "", expiresInSeconds: 60 }), /non-empty HTTPS URL/);
-  assert.throws(() => summarizeDownloadLink({ url: "https://example.invalid", expiresInSeconds: "60" }), /finite numeric expiry/);
+  for (const expiry of [0, "60", "9223372036854775807", undefined]) {
+    assert.equal(summarizeDownloadLink({ url: "https://example.invalid", expiresInSeconds: expiry }).expiresInSeconds, expiry);
+  }
+  for (const expiry of [null, -1, 1.5, "01", 2 ** 53, "9223372036854775808"]) {
+    assert.throws(() => summarizeDownloadLink({ url: "https://example.invalid", expiresInSeconds: expiry }), /int64/);
+  }
 });
 
 test("live sweep base URL accepts only credential-free HTTPS Plaky API hosts", () => {

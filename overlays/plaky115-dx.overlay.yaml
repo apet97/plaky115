@@ -911,8 +911,72 @@ actions:
         idempotentHint: true
         openWorldHint: true
 
-  # Evidence-backed wire corrections. These actions intentionally stay separate
-  # from the upstream mirror and are asserted by scripts/test-overlay-application.rb.
+  - target: $.paths["/v1/public/spaces/{spaceId}/boards/{boardId}/items/{itemId}/group"].patch
+    update:
+      operationId: moveItemToGroup
+      x-plaky115-confirmation: none
+      x-plaky115-compact-kind: item
+      x-plaky115-sensitive-output: false
+      summary: Move item to group
+      description: Move an item to the specified destination group.
+      x-plaky115-usage-example:
+        title: Move item to group
+        description: Move an item to the specified destination group.
+        position: 33
+      x-plaky115-mcp:
+        name: plaky_move_item_to_group
+        title: Move item to group
+        description: Move an item to the specified destination group.
+        scopes: [write]
+        readOnlyHint: false
+        destructiveHint: false
+        idempotentHint: false
+        openWorldHint: true
+
+  - target: $.paths["/v1/public/spaces/{spaceId}/boards/{boardId}/items/{itemId}/subscriptions"].get
+    update:
+      operationId: getSubscriptions
+      x-plaky115-confirmation: none
+      x-plaky115-compact-kind: raw
+      x-plaky115-sensitive-output: false
+      summary: List item subscribers
+      description: Retrieve the users and teams subscribed to an item.
+      x-plaky115-usage-example:
+        title: List item subscribers
+        description: Retrieve the users and teams subscribed to an item.
+        position: 34
+      x-plaky115-mcp:
+        name: plaky_get_subscriptions
+        title: List item subscribers
+        description: Retrieve the users and teams subscribed to an item.
+        scopes: [read]
+        readOnlyHint: true
+        destructiveHint: false
+        idempotentHint: true
+        openWorldHint: true
+
+  - target: $.paths["/v1/public/spaces/{spaceId}/boards/{boardId}/items/{itemId}/subscriptions"].put
+    update:
+      operationId: overrideSubscriptions
+      x-plaky115-confirmation: destructive
+      x-plaky115-compact-kind: raw
+      x-plaky115-sensitive-output: false
+      summary: Override item subscriptions
+      description: Replace all subscribers with the specified users and teams.
+      x-plaky115-usage-example:
+        title: Override item subscriptions
+        description: Replace all subscribers with the specified users and teams.
+        position: 35
+      x-plaky115-mcp:
+        name: plaky_override_subscriptions
+        title: Override item subscriptions
+        description: Replace all subscribers with the specified users and teams.
+        scopes: [write, destructive]
+        readOnlyHint: false
+        destructiveHint: true
+        idempotentHint: true
+        openWorldHint: true
+
   - target: $.paths["/v1/public/spaces/{spaceId}/boards/{boardId}/items/{itemId}/fields"].patch.requestBody.content["application/json"].schema
     update:
       type: object
@@ -999,6 +1063,48 @@ actions:
     update:
       items: {}
       x-plaky115-evidence: unverified
+  - target: $.components.schemas["UserDetails"].properties["birthDay"]
+    update:
+      type: [string, "null"]
+  - target: $.components.schemas["UserDetails"].properties["location"]
+    update:
+      type: [string, "null"]
+  - target: $.components.schemas["UserDetails"].properties["mobilePhone"]
+    update:
+      type: [string, "null"]
+  - target: $.components.schemas["UserDetails"].properties["phone"]
+    update:
+      type: [string, "null"]
+  - target: $.components.schemas["UserDetails"].properties["title"]
+    update:
+      type: [string, "null"]
+  - target: $.components.schemas["UserDetails"].properties["workAnniversary"]
+    update:
+      type: [string, "null"]
+  - target: $.components.schemas["ItemAttributeDefinition"].properties["description"]
+    update:
+      type: [string, "null"]
+  - target: $.components.schemas["NumberConfiguration"]
+    update:
+      allOf:
+        - $ref: "#/components/schemas/ItemAttributeConfiguration"
+        - type: object
+          properties:
+            alignment:
+              description: Represents text alignment of the number within the cell.
+              enum: [LEFT, RIGHT, CENTER, NONE]
+              type: string
+            customUnitValue:
+              description: Represents a custom string value for the unit if unit type is custom.
+              type: [string, "null"]
+            unit:
+              description: Represents the type of unit to display.
+              enum: [DOLLAR, EURO, POUND, PERCENTAGE, CUSTOM_UNIT, NONE]
+              type: string
+            unitAlignment:
+              description: Represents positioning of the unit relative to the number.
+              enum: [LEFT, RIGHT]
+              type: string
 
   - target: $.components.schemas["SpaceResponse"].properties["iconUrl"]
     update:
@@ -1059,46 +1165,67 @@ actions:
     update:
       type: [array, "null"]
 
+  - target: $.components.schemas["CommentRequest"].properties["text"]
+    update: { type: string, minLength: 1 }
+  - target: $.components.schemas["CommentResponse"].properties["content"]
+    update: { type: string }
+
+  - target: $.components.schemas["ItemAttributeDefinition"].properties["type"]
+    remove: true
+  - target: $.components.schemas["ItemAttributeDefinition"].properties["configuration"]
+    remove: true
   - target: $.components.schemas["ItemAttributeDefinition"]
     update:
-      anyOf:
-        - properties:
-            type: { const: STRING }
-            configuration: { $ref: "#/components/schemas/NoConfiguration" }
-          required: [type]
-        - properties:
-            type: { const: NUMBER }
-            configuration: { $ref: "#/components/schemas/NumberConfiguration" }
-          required: [type]
-        - properties:
-            type: { const: DATE_TIME }
-            configuration: { $ref: "#/components/schemas/DateTimeConfiguration" }
-          required: [type]
-        - properties:
-            type: { const: STATUS }
-            configuration: { $ref: "#/components/schemas/StatusConfiguration" }
-          required: [type]
-        - properties:
-            type: { const: TAG }
-            configuration: { $ref: "#/components/schemas/TagConfiguration" }
-          required: [type]
-        - properties:
-            type: { const: PERSON }
-            configuration: { $ref: "#/components/schemas/PersonConfiguration" }
-          required: [type]
-        - properties:
-            type: { const: TIMELINE }
-            configuration: { $ref: "#/components/schemas/TimelineConfiguration" }
-          required: [type]
-        - properties:
-            type: { enum: [RICH_TEXT, LINK] }
-            configuration: { $ref: "#/components/schemas/NoConfiguration" }
-          required: [type]
-        - type: object
-          properties:
-            type: { type: string }
-            configuration: {}
-          required: [type]
+      allOf:
+        - oneOf:
+            - properties:
+                type: { const: STRING }
+                configuration: { $ref: "#/components/schemas/NoConfiguration" }
+              required: [type]
+            - properties:
+                type: { const: NUMBER }
+                configuration: { $ref: "#/components/schemas/NumberConfiguration" }
+              required: [type]
+            - properties:
+                type: { const: DATE_TIME }
+                configuration: { $ref: "#/components/schemas/DateTimeConfiguration" }
+              required: [type]
+            - properties:
+                type: { const: STATUS }
+                configuration: { $ref: "#/components/schemas/StatusConfiguration" }
+              required: [type]
+            - properties:
+                type: { const: TAG }
+                configuration: { $ref: "#/components/schemas/TagConfiguration" }
+              required: [type]
+            - properties:
+                type: { const: PERSON }
+                configuration: { $ref: "#/components/schemas/PersonConfiguration" }
+              required: [type]
+            - properties:
+                type: { const: TIMELINE }
+                configuration: { $ref: "#/components/schemas/TimelineConfiguration" }
+              required: [type]
+            - properties:
+                type: { const: RICH_TEXT }
+                configuration: { $ref: "#/components/schemas/NoConfiguration" }
+              required: [type]
+            - properties:
+                type: { const: LINK }
+                configuration: { $ref: "#/components/schemas/NoConfiguration" }
+              required: [type]
+            - properties:
+                type: { const: DEPENDENCY }
+                configuration: { $ref: "#/components/schemas/DependencyConfiguration" }
+              required: [type]
+            - type: object
+              properties:
+                type:
+                  type: string
+                  x-plaky115-unknown-attribute-type: true
+                  not: { enum: [STRING, NUMBER, DATE_TIME, STATUS, TAG, PERSON, TIMELINE, RICH_TEXT, LINK, DEPENDENCY] }
+                configuration: {}
+              required: [type]
 
   - target: $.components.schemas
     update:

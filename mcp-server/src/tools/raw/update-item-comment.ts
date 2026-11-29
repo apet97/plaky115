@@ -1,18 +1,18 @@
 // AUTO-GENERATED. Source: openapi/plaky115-operation-metadata.json operationId=updateItemComment
-import { z } from "zod/v3";
+import { z } from "zod";
 import { request } from "plaky115/runtime/http.js";
 import { int64Id } from "../../runtime/ids.js";
 import type { McpToolDefinition } from "../../runtime/types.js";
 
-const args = z.object({
+const args = z.strictObject({
   spaceId: int64Id.describe("Represents unique space identifier across the system."),
   boardId: int64Id.describe("Represents unique board identifier across the system."),
   itemId: int64Id.describe("Represents unique item identifier across the system."),
   itemCommentId: int64Id.describe("Represents unique item comment identifier across the system."),
-  body: z.record(z.unknown()).superRefine((body, ctx) => { if (!Object.prototype.hasOwnProperty.call(body, "text")) ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["text"], message: "required" }); }).describe("JSON request body for Update item comment."),
-}).strict();
-const output = z.object({}).passthrough();
-const rawOutput = z.object({}).passthrough();
+  body: z.looseObject({ text: z.string().min(1) }).describe("JSON request body for Update item comment."),
+});
+const rawOutput = z.looseObject({ reactions: z.array(z.unknown()).optional(), replies: z.array(z.unknown()).optional() });
+const output = rawOutput.extend({ receipts: z.array(z.unknown()) });
 
 export const updateItemCommentTool: McpToolDefinition = {
   name: "plaky_update_item_comment",
@@ -32,11 +32,12 @@ export const updateItemCommentTool: McpToolDefinition = {
     const parsed = args.parse(input);
     const result = await ctx.attempt.mutate({
       operation: "updateItemComment",
-      targetIds: { spaceId: String(parsed.spaceId), boardId: String(parsed.boardId), itemId: String(parsed.itemId), itemCommentId: String(parsed.itemCommentId) },
+      targetIds: { spaceId: String(parsed.spaceId), boardId: String(parsed.boardId), itemId: String(parsed.itemId), itemCommentId: String(parsed.itemCommentId), ...(parsed.body?.["repliesToId"] != null ? { repliesToId: int64Id.parse(parsed.body?.["repliesToId"]) } : {}) },
       run: async () => {
         const result = await request<Record<string, unknown>>({
           method: "PUT",
           path: `/v1/public/spaces/${encodeURIComponent(String(parsed.spaceId))}/boards/${encodeURIComponent(String(parsed.boardId))}/items/${encodeURIComponent(String(parsed.itemId))}/comments/${encodeURIComponent(String(parsed.itemCommentId))}`,
+          expectedStatuses: [200],
           body: parsed.body,
           operationId: "updateItemComment",
         }, ctx.requestOptions);
@@ -44,6 +45,6 @@ export const updateItemCommentTool: McpToolDefinition = {
         return result;
       },
     });
-    return ctx.respond(result, { compactKind: "comment" });
+    return ctx.respond(result, { compactKind: "comment", includeReceipts: true });
   },
 };

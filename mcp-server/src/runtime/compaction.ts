@@ -36,6 +36,7 @@ export function compactItem(value: unknown, options: McpRespondOptions = {}): Re
   const out: Record_ = {};
   copyIfPresent(item, out, "id");
   copyIfPresent(item, out, "title");
+  copyIfPresent(item, out, "group");
   copyIfPresent(item, out, "archived");
   copyIfPresent(item, out, "deleted");
   addBoundedRaw(out, value, options);
@@ -67,8 +68,8 @@ export function compactComment(value: unknown, options: McpRespondOptions = {}):
   const c = asRecord(value);
   const out: Record_ = {};
   copyIfPresent(c, out, "id");
-  // `content`/`createdBy` are the real API response fields; `text`/`author` are
-  // the request-only / deprecated compatibility aliases (kept if present).
+
+
   copyIfPresent(c, out, "content");
   copyIfPresent(c, out, "text");
   copyIfPresent(c, out, "createdAt");
@@ -118,7 +119,7 @@ export function compactWorkspace(value: unknown, options: McpRespondOptions = {}
     summary["boards"] = boards;
     return summary;
   });
-  const out: Record_ = { data, complete: true, truncated: false, value: data };
+  const out: Record_ = { data, complete: true, truncated: false };
   Object.assign(out, boundedRaw(value, options));
   return out;
 }
@@ -152,9 +153,9 @@ function compactDetailedList(value: Record_, kind: CompactKind, options: McpResp
 
 export function compactByKind(value: unknown, kind: CompactKind, options: McpRespondOptions = {}): unknown {
   if (kind === "workspace") return compactWorkspace(value, options);
-  // Some endpoints (notably listItemComments) return a bare JSON array rather
-  // than a { data, hasMore } envelope. Normalize it to the same paged shape so
-  // each element is compacted and the result stays a schema-valid object.
+
+
+
   if (Array.isArray(value)) {
     return {
       data: value.map((it) => compactByKind(it, kind, withoutRaw(options))),
@@ -206,8 +207,29 @@ export function structuredForMcp(value: unknown): Record<string, unknown> {
 
 function boundedRaw(value: unknown, options: McpRespondOptions): Record_ {
   if (options.includeRaw !== true) return {};
-  const serialized = JSON.stringify(value ?? null);
-  return utf8ByteLength(serialized) <= MAX_MCP_RAW_BYTES ? { raw: value } : { rawOmitted: true };
+  let remaining = MAX_MCP_RAW_BYTES;
+  function fits(node: unknown, depth: number): boolean {
+    if (remaining < 0 || depth > 128) return false;
+    if (node === null || typeof node !== "object") {
+      if (typeof node === "string" && node.length > remaining) return false;
+      remaining -= utf8ByteLength(JSON.stringify(node ?? null));
+      return remaining >= 0;
+    }
+    remaining -= 2;
+    let first = true;
+    for (const key in node) {
+      if (!Object.hasOwn(node, key)) continue;
+      if (!first) remaining--;
+      first = false;
+      if (!Array.isArray(node)) {
+        if (!fits(key, depth + 1)) return false;
+        remaining--;
+      }
+      if (!fits((node as Record_)[key], depth + 1)) return false;
+    }
+    return remaining >= 0;
+  }
+  return fits(value, 0) ? { raw: value } : { rawOmitted: true };
 }
 
 function addBoundedRaw(out: Record_, value: unknown, options: McpRespondOptions): void {

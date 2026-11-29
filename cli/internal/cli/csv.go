@@ -5,13 +5,17 @@ import (
 	"encoding/csv"
 	"encoding/json"
 	"fmt"
-	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
 )
 
-var jsonNumberPattern = regexp.MustCompile(`^-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?$`)
+var itemResponseColumns = []string{
+	"archived", "board", "commentCount", "createdAt", "createdBy", "deleted", "deletedAt",
+	"fields", "fileCount", "group", "id", "parent", "ranking", "space", "subitems",
+	"subscribedTeams", "subscribedUsers", "title",
+}
 
 type csvFieldDescriptor struct {
 	identity     string
@@ -21,16 +25,21 @@ type csvFieldDescriptor struct {
 	column       string
 }
 
-type csvSchema struct {
+type csvRenderer struct {
+	header      []string
+	byIdentity  map[string]*csvFieldDescriptor
+	buffer      bytes.Buffer
+	writer      *csv.Writer
+	safety      string
 	topKeys     []string
 	descriptors []*csvFieldDescriptor
 }
 
-// buildCSVSchema freezes the header from the first page plus board field
-// definitions. Later pages are rendered against this schema and cannot grow
-// the retained header or force a full export pre-scan.
-func buildCSVSchema(items []map[string]any, board any) csvSchema {
+func newCSVRenderer(items []map[string]any, board any, safety string) *csvRenderer {
 	topSet := map[string]struct{}{}
+	for _, key := range itemResponseColumns {
+		topSet[key] = struct{}{}
+	}
 	descriptors := map[string]*csvFieldDescriptor{}
 	if record, ok := board.(map[string]any); ok {
 		if fields, ok := record["fields"].([]any); ok {
@@ -45,52 +54,59 @@ func buildCSVSchema(items []map[string]any, board any) csvSchema {
 	}
 	for _, item := range items {
 		for key := range item {
-			if key != "fields" {
-				topSet[key] = struct{}{}
-			}
+			topSet[key] = struct{}{}
 		}
-		collectCSVFieldValues(item, descriptors)
+		collectCSVFieldValues(item, descriptors, true)
 	}
-	return finalizeCSVSchema(topSet, descriptors)
+	return finalizeCSVSchema(topSet, descriptors, safety)
 }
 
-func renderCSVHeader(schema csvSchema) ([]byte, error) {
-	row := append(append([]string{}, schema.topKeys...), csvDescriptorColumns(schema.descriptors)...)
-	return renderCSVRecord(row)
+type csvSchemaChangeError struct {
+	Page, Index int
+	Column      string
 }
 
-func renderCSVRow(item map[string]any, schema csvSchema, safety string) ([]byte, error) {
-	descriptors := cloneCSVDescriptors(schema.descriptors)
-	values := collectCSVFieldValues(item, descriptors)
-	row := make([]string, 0, len(schema.topKeys)+len(schema.descriptors))
-	for _, key := range schema.topKeys {
-		value, err := formatCSVCell(item[key], safety)
+func (e *csvSchemaChangeError) Error() string {
+	return fmt.Sprintf("CSV schema changed: no column for %q; resume with --page %d --page-index %d", e.Column, e.Page, e.Index)
+}
+
+func (r *csvRenderer) renderRow(item map[string]any, page, index int) ([]byte, error) {
+	for key, value := range item {
+		if _, found := slices.BinarySearch(r.topKeys, key); !found && value != nil {
+			return nil, &csvSchemaChangeError{Page: page, Index: index, Column: key}
+		}
+	}
+	values := collectCSVFieldValues(item, r.byIdentity, false)
+	for identity, value := range values {
+		if r.byIdentity[identity] == nil && value != nil {
+			return nil, &csvSchemaChangeError{Page: page, Index: index, Column: identity}
+		}
+	}
+	row := make([]string, 0, len(r.topKeys)+len(r.descriptors))
+	for _, key := range r.topKeys {
+		value, err := formatCSVCell(item[key], r.safety)
 		if err != nil {
 			return nil, err
 		}
 		row = append(row, value)
 	}
-	for _, descriptor := range schema.descriptors {
-		value, err := formatCSVCell(values[descriptor.identity], safety)
+	for _, descriptor := range r.descriptors {
+		value, err := formatCSVCell(values[descriptor.identity], r.safety)
 		if err != nil {
 			return nil, err
 		}
 		row = append(row, value)
 	}
-	return renderCSVRecord(row)
+	return r.record(row)
 }
 
-func renderCSVRecord(row []string) ([]byte, error) {
-	var buffer bytes.Buffer
-	writer := csv.NewWriter(&buffer)
-	if err := writer.Write(row); err != nil {
+func (r *csvRenderer) record(row []string) ([]byte, error) {
+	r.buffer.Reset()
+	if err := r.writer.Write(row); err != nil {
 		return nil, err
 	}
-	writer.Flush()
-	if err := writer.Error(); err != nil {
-		return nil, err
-	}
-	return buffer.Bytes(), nil
+	r.writer.Flush()
+	return r.buffer.Bytes(), r.writer.Error()
 }
 
 func registerCSVDescriptor(field map[string]any, descriptors map[string]*csvFieldDescriptor) {
@@ -123,7 +139,7 @@ func nextMissingCSVIndex(label string, descriptors map[string]*csvFieldDescripto
 	return max + 1
 }
 
-func finalizeCSVSchema(topSet map[string]struct{}, descriptorByIdentity map[string]*csvFieldDescriptor) csvSchema {
+func finalizeCSVSchema(topSet map[string]struct{}, descriptorByIdentity map[string]*csvFieldDescriptor, safety string) *csvRenderer {
 	topKeys := sortedSetKeys(topSet)
 	descriptors := make([]*csvFieldDescriptor, 0, len(descriptorByIdentity))
 	for _, descriptor := range descriptorByIdentity {
@@ -139,6 +155,9 @@ func finalizeCSVSchema(topSet map[string]struct{}, descriptorByIdentity map[stri
 	missingIndex := 0
 	labelCounts := map[string]int{}
 	for _, descriptor := range descriptors {
+		if safety != "raw" {
+			descriptor.label = protectSpreadsheetString(descriptor.label)
+		}
 		labelCounts[descriptor.label]++
 		if descriptor.key == "" {
 			missingIndex++
@@ -146,12 +165,18 @@ func finalizeCSVSchema(topSet map[string]struct{}, descriptorByIdentity map[stri
 		}
 	}
 	used := map[string]struct{}{}
+	header := make([]string, 0, len(topKeys)+len(descriptors))
 	for _, key := range topKeys {
-		used[key] = struct{}{}
+		if safety != "raw" {
+			key = protectSpreadsheetString(key)
+		}
+		column := uniqueCSVColumn(key, used)
+		used[column] = struct{}{}
+		header = append(header, column)
 	}
 	for _, descriptor := range descriptors {
 		base := descriptor.label
-		_, topCollision := topSet[descriptor.label]
+		_, topCollision := used[descriptor.label]
 		if topCollision || labelCounts[descriptor.label] > 1 {
 			if descriptor.key != "" {
 				base = fmt.Sprintf("%s [%s]", descriptor.label, descriptor.key)
@@ -161,120 +186,14 @@ func finalizeCSVSchema(topSet map[string]struct{}, descriptorByIdentity map[stri
 		}
 		descriptor.column = uniqueCSVColumn(base, used)
 		used[descriptor.column] = struct{}{}
-	}
-	return csvSchema{topKeys: topKeys, descriptors: descriptors}
-}
-
-func csvDescriptorColumns(descriptors []*csvFieldDescriptor) []string {
-	columns := make([]string, 0, len(descriptors))
-	for _, descriptor := range descriptors {
-		columns = append(columns, descriptor.column)
-	}
-	return columns
-}
-
-func cloneCSVDescriptors(descriptors []*csvFieldDescriptor) map[string]*csvFieldDescriptor {
-	cloned := make(map[string]*csvFieldDescriptor, len(descriptors))
-	for _, descriptor := range descriptors {
-		copy := *descriptor
-		cloned[descriptor.identity] = &copy
-	}
-	return cloned
-}
-
-func renderItemsCSV(items []map[string]any, safety string) (string, error) {
-	if len(items) == 0 {
-		return "", nil
-	}
-
-	topSet := map[string]struct{}{}
-	descriptorByIdentity := map[string]*csvFieldDescriptor{}
-	fieldValues := make([]map[string]any, len(items))
-	for index, item := range items {
-		for key := range item {
-			if key != "fields" {
-				topSet[key] = struct{}{}
-			}
-		}
-		fieldValues[index] = collectCSVFieldValues(item, descriptorByIdentity)
-	}
-	topKeys := sortedSetKeys(topSet)
-
-	descriptors := make([]*csvFieldDescriptor, 0, len(descriptorByIdentity))
-	for _, descriptor := range descriptorByIdentity {
-		descriptors = append(descriptors, descriptor)
-	}
-	sort.Slice(descriptors, func(i, j int) bool {
-		if descriptors[i].label != descriptors[j].label {
-			return descriptors[i].label < descriptors[j].label
-		}
-		return descriptors[i].identity < descriptors[j].identity
-	})
-
-	missingIndex := 0
-	labelCounts := map[string]int{}
-	for _, descriptor := range descriptors {
-		labelCounts[descriptor.label]++
-		if descriptor.key == "" {
-			missingIndex++
-			descriptor.missingIndex = missingIndex
-		}
-	}
-	used := map[string]struct{}{}
-	for _, key := range topKeys {
-		used[key] = struct{}{}
-	}
-	for _, descriptor := range descriptors {
-		base := descriptor.label
-		_, topCollision := topSet[descriptor.label]
-		if topCollision || labelCounts[descriptor.label] > 1 {
-			if descriptor.key != "" {
-				base = fmt.Sprintf("%s [%s]", descriptor.label, descriptor.key)
-			} else {
-				base = fmt.Sprintf("%s [#%d]", descriptor.label, descriptor.missingIndex)
-			}
-		}
-		descriptor.column = uniqueCSVColumn(base, used)
-		used[descriptor.column] = struct{}{}
-	}
-
-	header := append([]string{}, topKeys...)
-	for _, descriptor := range descriptors {
 		header = append(header, descriptor.column)
 	}
-	var buffer bytes.Buffer
-	writer := csv.NewWriter(&buffer)
-	if err := writer.Write(header); err != nil {
-		return "", err
-	}
-	for index, item := range items {
-		row := make([]string, 0, len(header))
-		for _, key := range topKeys {
-			value, err := formatCSVCell(item[key], safety)
-			if err != nil {
-				return "", err
-			}
-			row = append(row, value)
-		}
-		for _, descriptor := range descriptors {
-			value, err := formatCSVCell(fieldValues[index][descriptor.identity], safety)
-			if err != nil {
-				return "", err
-			}
-			row = append(row, value)
-		}
-		if err := writer.Write(row); err != nil {
-			return "", err
-		}
-	}
-	writer.Flush()
-	if err := writer.Error(); err != nil {
-		return "", err
-	}
-	return buffer.String(), nil
+	r := &csvRenderer{header: header, byIdentity: descriptorByIdentity, topKeys: topKeys, descriptors: descriptors, safety: safety}
+	r.writer = csv.NewWriter(&r.buffer)
+	return r
 }
 
-func collectCSVFieldValues(item map[string]any, descriptors map[string]*csvFieldDescriptor) map[string]any {
+func collectCSVFieldValues(item map[string]any, descriptors map[string]*csvFieldDescriptor, register bool) map[string]any {
 	values := map[string]any{}
 	missingOccurrences := map[string]int{}
 	fields, _ := item["fields"].([]any)
@@ -293,7 +212,7 @@ func collectCSVFieldValues(item map[string]any, descriptors map[string]*csvField
 			missingOccurrences[label]++
 			identity = fmt.Sprintf("missing:%s:%d", label, missingOccurrences[label])
 		}
-		if _, exists := descriptors[identity]; !exists {
+		if _, exists := descriptors[identity]; register && !exists {
 			descriptors[identity] = &csvFieldDescriptor{identity: identity, key: key, label: label}
 		}
 		if _, exists := values[identity]; !exists {
@@ -329,7 +248,7 @@ func formatCSVCell(value any, safety string) (string, error) {
 		return "", nil
 	}
 	if text, ok := value.(string); ok {
-		if safety == "spreadsheet" {
+		if safety != "raw" {
 			text = protectSpreadsheetString(text)
 		}
 		return text, nil
@@ -353,70 +272,12 @@ func protectSpreadsheetString(value string) string {
 
 func canonicalJSON(value any) (string, error) {
 	var buffer bytes.Buffer
-	if err := writeCanonicalJSON(&buffer, value); err != nil {
+	encoder := json.NewEncoder(&buffer)
+	encoder.SetEscapeHTML(false)
+	if err := encoder.Encode(value); err != nil {
 		return "", err
 	}
-	return buffer.String(), nil
-}
-
-func writeCanonicalJSON(buffer *bytes.Buffer, value any) error {
-	switch typed := value.(type) {
-	case nil:
-		buffer.WriteString("null")
-	case string:
-		encoded, _ := json.Marshal(typed)
-		buffer.Write(encoded)
-	case bool:
-		if typed {
-			buffer.WriteString("true")
-		} else {
-			buffer.WriteString("false")
-		}
-	case json.Number:
-		if !jsonNumberPattern.MatchString(typed.String()) {
-			return fmt.Errorf("invalid JSON number %q", typed)
-		}
-		buffer.WriteString(typed.String())
-	case float64, float32, int, int8, int16, int32, int64, uint, uint8, uint16, uint32, uint64:
-		encoded, err := json.Marshal(typed)
-		if err != nil {
-			return err
-		}
-		buffer.Write(encoded)
-	case []any:
-		buffer.WriteByte('[')
-		for index, entry := range typed {
-			if index > 0 {
-				buffer.WriteByte(',')
-			}
-			if err := writeCanonicalJSON(buffer, entry); err != nil {
-				return err
-			}
-		}
-		buffer.WriteByte(']')
-	case map[string]any:
-		keys := make([]string, 0, len(typed))
-		for key := range typed {
-			keys = append(keys, key)
-		}
-		sort.Strings(keys)
-		buffer.WriteByte('{')
-		for index, key := range keys {
-			if index > 0 {
-				buffer.WriteByte(',')
-			}
-			encoded, _ := json.Marshal(key)
-			buffer.Write(encoded)
-			buffer.WriteByte(':')
-			if err := writeCanonicalJSON(buffer, typed[key]); err != nil {
-				return err
-			}
-		}
-		buffer.WriteByte('}')
-	default:
-		return fmt.Errorf("unsupported CSV JSON value %T", value)
-	}
-	return nil
+	return strings.TrimSuffix(buffer.String(), "\n"), nil
 }
 
 func sortedSetKeys(set map[string]struct{}) []string {

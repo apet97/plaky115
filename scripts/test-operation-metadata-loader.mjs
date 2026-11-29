@@ -43,6 +43,8 @@ test("missing keys and unknown request, success, compact, or confirmation kinds 
   const cases = [
     ["request", undefined, /operation fixture at request: is required/],
     ["request.kind", "other", /operation fixture at request\.kind: unsupported value/],
+    ["success.statuses", [400], /success\.statuses/],
+    ["success.optionalArrayProperties", [42], /success\.optionalArrayProperties/],
     ["success.kind", "other", /operation fixture at success\.kind: unsupported value/],
     ["compactKind", "other", /operation fixture at compactKind: unsupported value/],
     ["confirmation", "other", /operation fixture at confirmation: unsupported value/],

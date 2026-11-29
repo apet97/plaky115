@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
+import { createRequire } from "node:module";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -130,3 +131,43 @@ function run(path) {
     encoding: "utf8",
   });
 }
+
+test("derived schema enforces known configurations and accepts future attribute types", () => {
+  const require = createRequire(new URL("../sdk/package.json", import.meta.url));
+  const { load } = require("js-yaml");
+  const Ajv = require("@redocly/ajv/dist/2020").default;
+  const spec = load(readFileSync(join(root, "openapi/plaky115-dx.openapi.yaml"), "utf8"));
+  const source = load(readFileSync(join(root, "api-1.yaml"), "utf8"));
+  assert.ok(spec.info.description.includes(source.info.description.trim()));
+  assert.match(spec.info.description, /Field permissions/);
+  assert.match(spec.info.description, /Unofficial Plaky115/);
+  const schemas = spec.components.schemas;
+  assert.equal(schemas.CommentRequest.properties.text.type, "string");
+  assert.equal(schemas.CommentRequest.properties.text.minLength, 1);
+  assert.equal(schemas.CommentResponse.properties.content.type, "string");
+  const validate = new Ajv({ strict: false, validateFormats: false }).compile({
+    components: spec.components, $ref: "#/components/schemas/ItemAttributeDefinition",
+  });
+  assert.equal(validate({ type: "DEPENDENCY", configuration: { mode: "STRICT" } }), true);
+  assert.equal(validate({ type: "DEPENDENCY", configuration: { mode: "INVALID" } }), false);
+  assert.equal(validate({ type: "DEPENDENCY" }), true);
+  assert.equal(validate({ type: "FUTURE", configuration: { mode: "FUTURE" } }), true);
+});
+
+test("generated attribute fields narrow by type and reject invalid dependency modes", t => {
+  const directory = mkdtempSync(join(tmpdir(), "plaky115-attribute-types-"));
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  const fixture = join(directory, "attribute.ts");
+  writeFileSync(fixture, [
+    `import type { components } from ${JSON.stringify(join(root, "sdk/src/generated/types.js"))};`,
+    'type Attribute = components["schemas"]["ItemAttributeDefinition"];',
+    "declare const a: Attribute;",
+    'const link: Extract<Attribute, { type: "LINK" }> = { type: "LINK" };',
+    "const key: string | undefined = a.key;",
+    'if (a.type === "DEPENDENCY") { const mode = a.configuration?.mode; }',
+    '// @ts-expect-error invalid dependency mode',
+    'const invalid: Attribute = { type: "DEPENDENCY", configuration: { mode: "INVALID" } };',
+  ].join("\n"));
+  const result = spawnSync(join(root, "sdk/node_modules/.bin/tsc"), ["--noEmit", "--strict", "--skipLibCheck", fixture], { encoding: "utf8" });
+  assert.equal(result.status, 0, result.stdout + result.stderr);
+});

@@ -1,6 +1,9 @@
-import { expectAssignable, expectError, expectType } from "tsd";
+import { expectAssignable, expectNotAssignable, expectError, expectType } from "tsd";
 import {
   FolderId,
+  dateField, richTextField, linkField, personField, timelineField,
+  type DryRunPlan, type ExactId, type FieldShape, type DependencyConfiguration, type ItemSubscriptionShape,
+  type PersonFieldOutput, type ReactionUser,
   ItemFileId,
   ItemGroupId,
   PlakyClient,
@@ -152,8 +155,6 @@ expectAssignable<ItemExpand>(itemExpand);
 expectAssignable<ItemExpand>(goalItemExpand);
 expectAssignable<SubitemsBehaviour>(subitemsBehaviour);
 
-// Drift guard: ItemExpand must stay equal to the generated listItems expand enum
-// (the API rejects any other value with HTTP 400 UNKNOWN_EXPAND_FIELD).
 type GeneratedItemExpand = NonNullable<NonNullable<PlakyOpenApiOperations["listItems"]["parameters"]["query"]>["expand"]>[number];
 expectAssignable<GeneratedItemExpand>(itemExpand);
 expectAssignable<ItemExpand>("subscriptions" as GeneratedItemExpand);
@@ -192,22 +193,24 @@ expectType<string | undefined>(itemFile.description);
 expectType<string | undefined>(itemFile.extension);
 expectType<string | undefined>(itemFile.fileType);
 expectType<string | undefined>(itemFile.name);
-expectType<number | undefined>(itemFile.size);
-expectType<number | undefined>(itemFile.uploadedBy);
+expectType<ExactId | undefined>(itemFile.size);
+expectType<ExactId | undefined>(itemFile.uploadedBy);
 
 const itemFileDownload = {} as ItemFileDownloadShape;
 expectType<string | undefined>(itemFileDownload.url);
-expectType<number | undefined>(itemFileDownload.expiresInSeconds);
+expectType<ExactId | undefined>(itemFileDownload.expiresInSeconds);
 
 const boardShape = {} as BoardShape;
-expectType<FolderShape | number | null | undefined>(boardShape.folder);
+expectType<boolean | null | undefined>(boardShape.defaultBoard);
+expectAssignable<ResourceRequestOverrides>({ readOnly: true, onBeforeDispatch() {} });
+expectType<FolderShape | ExactId | null | undefined>(boardShape.folder);
 expectType<SpaceIdType | SpaceShape | undefined>(boardShape.space);
 
 const teamShape = {} as TeamShape;
-expectType<number[] | undefined>(teamShape.members);
+expectType<ExactId[] | undefined>(teamShape.members);
 
 const itemShape = {} as ItemShape;
-expectType<(TeamShortShape | number)[] | null | undefined>(itemShape.subscribedTeams);
+expectType<(TeamShortShape | ExactId)[] | null | undefined>(itemShape.subscribedTeams);
 
 const groupListParams = { spaceId: 1, boardId: 2, pageSize: 50 } satisfies ItemGroupListParams;
 const groupIteratorParams = { ...groupListParams, limit: 10 } satisfies ItemGroupIteratorParams;
@@ -244,4 +247,55 @@ if (returnedGroup.id !== undefined) {
 const returnedFile = await client.itemFiles.get(fileGetParams);
 if (returnedFile.id !== undefined) {
   expectType<Promise<ItemFileShape>>(client.itemFiles.get({ ...fileListParams, itemFileId: returnedFile.id }));
+}
+
+const scope = { spaceId: 1, boardId: "2", itemId: 3 };
+const exact = "9223372036854775807";
+const move = { ...scope, body: { itemGroupId: exact } };
+const override = { ...scope, body: { userIds: [1, exact], teamIds: [] } };
+const create = { ...scope, body: { parentId: exact, groupId: "0", subscribedUserIds: [exact], subscribedTeamIds: [] } };
+const patch = { ...scope, body: { fields: { custom: { nested: true } } } };
+declare const dynamic: boolean;
+expectType<Promise<ItemSubscriptionShape>>(client.items.getSubscriptions(scope));
+expectType<Promise<ItemShape>>(client.items.moveToGroup(move, resourceOverrides));
+expectType<Promise<ItemShape>>(client.items.moveToGroup({ ...move, dryRun: false }));
+expectType<Promise<DryRunPlan>>(client.items.moveToGroup({ ...move, dryRun: true }));
+expectType<Promise<DryRunPlan | ItemShape>>(client.items.moveToGroup({ ...move, dryRun: dynamic }));
+expectType<Promise<void>>(client.items.overrideSubscriptions(override, resourceOverrides));
+expectType<Promise<void>>(client.items.overrideSubscriptions({ ...override, dryRun: false }));
+expectType<Promise<DryRunPlan>>(client.items.overrideSubscriptions({ ...override, dryRun: true }));
+expectType<Promise<DryRunPlan | void>>(client.items.overrideSubscriptions({ ...override, dryRun: dynamic }));
+expectType<Promise<ItemShape>>(client.items.create(create));
+expectType<Promise<ItemShape>>(client.items.create({ ...create, dryRun: false }));
+expectType<Promise<DryRunPlan>>(client.items.create({ ...create, dryRun: true }));
+expectType<Promise<DryRunPlan | ItemShape>>(client.items.create({ ...create, dryRun: dynamic }));
+expectType<Promise<ItemShape>>(client.items.updateFields(patch));
+expectType<Promise<ItemShape>>(client.items.updateFields({ ...patch, dryRun: false }));
+expectType<Promise<DryRunPlan>>(client.items.updateFields({ ...patch, dryRun: true }));
+expectType<Promise<DryRunPlan | ItemShape>>(client.items.updateFields({ ...patch, dryRun: dynamic }));
+expectError(client.items.overrideSubscriptions({ ...scope, body: { teamIds: "1" } }));
+expectError(client.items.moveToGroup({ ...scope, body: {} }));
+expectType<Promise<StrictPagedResult<ItemShape>>>(client.items.list({ ...scope, parentId: exact, boardViewId: exact }));
+expectType<Promise<CommentShape>>(client.comments.create({ ...scope, body: { text: "hello", repliesToId: exact } }));
+expectType<Promise<BoardShape[]>>(client.boards.listAll({ spaceId: exact }));
+expectAssignable<AsyncIterable<BoardShape>>(client.boards.iterate({ spaceId: 1 }));
+expectType<ExactId | undefined>(({} as ReactionUser).createdById);
+expectType<Promise<ItemFileDownloadShape>>(client.itemFiles.getDownloadLink(fileGetParams));
+
+expectType<string>(dateField("2024-02-29"));
+expectType<string>(richTextField("<p>abc</p>"));
+expectType<{ url: string; displayText?: string }>(linkField({ url: "https://example.test", text: "label" }));
+expectType<{ url: string; displayText?: string }>(linkField({ url: "https://example.test", displayText: "label" }));
+expectType<PersonFieldOutput>(personField({ users: [exact, { email: "a@b" }], teams: [1, { id: exact }] }));
+expectAssignable<{ start: string; end: string }>(timelineField({ start: "2024-02-29", end: "2024-03-01" }));
+expectError(personField({ teams: [{ id: false }] }));
+expectAssignable<FieldShape>({ type: "DEPENDENCY", configuration: { mode: "NONE", linkedAttributeKey: "date-1" } });
+expectNotAssignable<FieldShape>({ type: "DEPENDENCY", configuration: { mode: "INVALID" } } as const);
+for (const field of boardShape.fields ?? []) {
+  if (field.type === "DEPENDENCY") {
+    expectAssignable<DependencyConfiguration | undefined>(field.configuration);
+    expectType<"NONE" | "FLEXIBLE" | "STRICT" | undefined>(field.configuration?.mode);
+    expectType<string | undefined>(field.configuration?.linkedAttributeKey);
+    expectType<unknown>(field.value);
+  }
 }

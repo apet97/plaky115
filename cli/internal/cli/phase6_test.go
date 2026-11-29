@@ -13,8 +13,6 @@ import (
 	"github.com/apet97/plaky115-cli/internal/plakysdk"
 )
 
-// F17: curated commands enforce required flags via Cobra (MarkFlagRequired),
-// not ad-hoc handler string checks.
 func TestCuratedCommandsUseCobraRequiredFlags(t *testing.T) {
 	t.Setenv("PLAKY115_API_KEY", "")
 	t.Setenv("PLAKY115_API_KEY_AUTH", "")
@@ -46,8 +44,6 @@ func TestCuratedCommandsUseCobraRequiredFlags(t *testing.T) {
 	}
 }
 
-// F16: items-bulk-update pre-validates every identifier before any API call or
-// dry-run plan; one malformed entry prevents the entire batch from running.
 func TestItemsBulkUpdatePreValidatesEntries(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, _ *http.Request) {
 		t.Fatal("invalid bulk-update entry must not call the API")
@@ -77,8 +73,8 @@ func TestItemsBulkUpdatePreValidatesEntries(t *testing.T) {
 			args = append(args, "--dry-run")
 		}
 		out, err := executeRoot(t, args...)
-		if err != nil {
-			t.Fatalf("items-bulk-update returned error: %v", err)
+		if _, ok := err.(*PartialBatchError); !ok {
+			t.Fatalf("want partial batch error, got %v", err)
 		}
 
 		var results []map[string]any
@@ -88,11 +84,11 @@ func TestItemsBulkUpdatePreValidatesEntries(t *testing.T) {
 		if len(results) != 5 {
 			t.Fatalf("want 5 results, got %d: %s", len(results), out)
 		}
-		if results[0]["status"] != "not-run" {
+		if results[0]["status"] != "unattempted" {
 			t.Fatalf("valid entry should be blocked by invalid batch: %#v", results[0])
 		}
 		for _, result := range results[1:] {
-			if result["status"] != "invalid" {
+			if result["status"] != "failed" || result["attempted"] != false || result["mayHaveCommitted"] != false {
 				t.Fatalf("malformed entry not marked invalid: %#v", result)
 			}
 		}
@@ -102,7 +98,6 @@ func TestItemsBulkUpdatePreValidatesEntries(t *testing.T) {
 	}
 }
 
-// F15: --json renders errors as a structured, secret-redacted envelope.
 func TestPrintErrorJSONEnvelope(t *testing.T) {
 	secret := "plk_" + "SECRET_ABCDEFGH"
 	apiErr := &plakysdk.APIError{Status: 404, Message: "not found " + secret, RequestID: "req-1"}
@@ -135,7 +130,6 @@ func TestPrintErrorJSONEnvelope(t *testing.T) {
 	}
 }
 
-// F15: text mode (default) stays one redacted line, no JSON envelope.
 func TestPrintErrorTextModeUnchanged(t *testing.T) {
 	secret := "plk_" + "SECRET_ABCDEFGH"
 	var buf bytes.Buffer
@@ -157,7 +151,7 @@ func TestPrintErrorPresentationIsControlSafeAndBounded(t *testing.T) {
 	if strings.ContainsAny(line, "\x00\x1b\n\r") {
 		t.Fatalf("text output contains raw terminal controls: %q", out)
 	}
-	if len(out) > plakysdk.MaxErrorDisplayBytes+1 { // newline added by Fprintln
+	if len(out) > plakysdk.MaxErrorDisplayBytes+1 {
 		t.Fatalf("text output exceeded cap: %d", len(out))
 	}
 	if !strings.Contains(out, `\u0000`) || !strings.Contains(out, `\u001B`) {
@@ -267,7 +261,7 @@ func TestItemGroupsArchiveDryRunAndConfirmation(t *testing.T) {
 		if _, err := executeRoot(t, base...); err == nil || !strings.Contains(err.Error(), "--confirm") {
 			t.Fatalf("missing-confirm error = %v", err)
 		}
-		if rec.called {
+		if rec.calls.Load() != 0 {
 			t.Fatal("unconfirmed archive reached the API")
 		}
 		out, err := executeRoot(t, append(base, "--confirm")...)
@@ -331,7 +325,7 @@ func TestItemFilesUploadSupportsFileAndStdin(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), "--filename is required") {
 			t.Fatalf("missing-filename error = %v", err)
 		}
-		if rec.called {
+		if rec.calls.Load() != 0 {
 			t.Fatal("stdin upload without filename reached the API")
 		}
 		_, err = executeRootWithInput(t, bytes.NewBufferString("stdin-bytes"),

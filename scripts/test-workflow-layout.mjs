@@ -36,7 +36,7 @@ test("CLI release workflow resolves the nested Go module and dist directory cons
   const steps = workflow.jobs.release.steps;
   const setupGo = findAction(steps, "actions/setup-go");
   assert.ok(setupGo, "missing actions/setup-go");
-  assert.equal(setupGo.with["go-version"], "1.26.6");
+  assert.equal(setupGo.with["go-version"], "1.26.11");
   assert.equal(setupGo.with["cache-dependency-path"], "cli/go.sum");
 
   const release = steps.find((step) => String(step.uses ?? "").startsWith("goreleaser/goreleaser-action@") && step.with?.args);
@@ -84,4 +84,16 @@ test("GoReleaser and both installers target the monorepo with matching archive n
     readFileSync(`${root}/LICENSE`, "utf8"),
     "CLI release archives must ship the repository MIT license",
   );
+});
+
+test("npm publish consumes the inspected bundle and verifies its identity before publication", () => {
+  const { jobs } = parseYaml(`${root}/.github/workflows/release-npm.yml`);
+  const built = findAction(jobs["build-and-verify"].steps, "actions/upload-artifact");
+  const steps = jobs.publish.steps;
+  const fetched = findAction(steps, "actions/download-artifact");
+  assert.equal(fetched.with.name, built.with.name);
+  const verified = steps.findIndex(step => step.run?.includes("--verify --manifest") && step.run.includes('--commit "${GITHUB_SHA}"'));
+  assert.ok(steps.indexOf(fetched) < verified);
+  assert.ok(verified < steps.findIndex(step => step.run?.includes("publish-npm-release.mjs")));
+  assert.doesNotMatch(steps.map(step => step.run).join("\n"), /npm .* ci|npm run verify|--pack\b/);
 });

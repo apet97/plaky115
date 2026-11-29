@@ -40,13 +40,14 @@ class OperationMetadataTest < Minitest::Test
     getItemFileDownload
     updateItemFile
     deleteItemFile
+    moveItemToGroup
+    getSubscriptions
+    overrideSubscriptions
   ].freeze
 
   HTTP_METHODS = %w[get post put patch delete head options trace].freeze
 
-  # Uppercase item-field type enum (ItemFieldResponse.type). Example payloads must
-  # use these, not lowercase JSON-schema primitive names like "string".
-  FIELD_TYPE_ENUM = %w[STRING NUMBER DATE_TIME STATUS TAG PERSON RICH_TEXT LINK TIMELINE].freeze
+  FIELD_TYPE_ENUM = %w[STRING NUMBER DATE_TIME STATUS TAG PERSON RICH_TEXT LINK TIMELINE DEPENDENCY].freeze
 
   def test_dx_overlay_names_core_operations_and_mcp_tools
     overlay = load_yaml("overlays/plaky115-dx.overlay.yaml")
@@ -111,7 +112,7 @@ class OperationMetadataTest < Minitest::Test
                       generated.fetch("compactKind"), id
       assert_equal id == "getItemFileDownload", generated.fetch("sensitiveOutput"), id
     end
-    assert_equal %w[archiveItemGroup deleteItem deleteItemComment deleteItemFile deleteItemGroup],
+    assert_equal %w[archiveItemGroup deleteItem deleteItemComment deleteItemFile deleteItemGroup overrideSubscriptions],
                  operations.select { |generated| generated.fetch("confirmation") == "destructive" }
                            .map { |generated| generated.fetch("operationId") }
                            .sort
@@ -221,10 +222,6 @@ class OperationMetadataTest < Minitest::Test
     schema && fetch_ref(schema, spec)
   end
 
-  # Conservative request-example check: only enforced when the request schema is a
-  # plain object with declared properties (skips genuinely-dynamic bodies such as
-  # updateItemFields, typed as a string in the spec). Catches unknown top-level
-  # keys and a wrong `fields` container type (object map vs array).
   def check_request_example(op_id, request, schema, spec, errors)
     return unless request.is_a?(Hash)
     return unless schema.is_a?(Hash) && schema["type"] == "object" && schema["properties"].is_a?(Hash)
@@ -245,8 +242,6 @@ class OperationMetadataTest < Minitest::Test
     end
   end
 
-  # Walks a response example and enforces: item-field `type` values use the
-  # uppercase enum, and any `fields` container is an array (item responses).
   def check_response_example(op_id, value, errors)
     case value
     when Hash

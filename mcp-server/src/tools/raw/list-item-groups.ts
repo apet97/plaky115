@@ -1,17 +1,17 @@
 // AUTO-GENERATED. Source: openapi/plaky115-operation-metadata.json operationId=listItemGroups
-import { z } from "zod/v3";
+import { z } from "zod";
 import { request } from "plaky115/runtime/http.js";
 import { int64Id } from "../../runtime/ids.js";
 import type { McpToolDefinition } from "../../runtime/types.js";
 
-const args = z.object({
+const args = z.strictObject({
   spaceId: int64Id.describe("Represents unique space identifier across the system."),
   boardId: int64Id.describe("Represents unique board identifier across the system."),
   page: z.number().int().min(1).max(2147483647).describe("Page number.").optional(),
   pageSize: z.number().int().min(1).describe("Page size.").optional(),
-}).strict();
-const output = z.object({ data: z.array(z.unknown()), hasMore: z.boolean() }).passthrough();
-const rawOutput = z.object({ data: z.array(z.unknown()), hasMore: z.boolean() }).passthrough();
+});
+const rawOutput = z.looseObject({ data: z.array(z.unknown()), hasMore: z.boolean() });
+const output = rawOutput;
 
 export const listItemGroupsTool: McpToolDefinition = {
   name: "plaky_list_item_groups",
@@ -36,6 +36,7 @@ export const listItemGroupsTool: McpToolDefinition = {
     const result = await request<Record<string, unknown>>({
       method: "GET",
       path: `/v1/public/spaces/${encodeURIComponent(String(parsed.spaceId))}/boards/${encodeURIComponent(String(parsed.boardId))}/item-groups`,
+      expectedStatuses: [200],
       query,
       operationId: "listItemGroups",
     }, ctx.requestOptions);

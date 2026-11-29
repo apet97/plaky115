@@ -35,6 +35,7 @@ export function normalizeItemCreatePlan(input: {
   if (groupId !== undefined && groupTitle !== undefined) throw conflict("body.groupId", "body.groupTitle");
   if (groupId !== undefined) body["groupId"] = canonicalIdValue(groupId, "body.groupId");
   if (body["parentId"] !== undefined) body["parentId"] = canonicalIdValue(body["parentId"], "body.parentId");
+  normalizeIdArrays(body, ["subscribedUserIds", "subscribedTeamIds"]);
   if (groupTitle !== undefined && (typeof groupTitle !== "string" || groupTitle.trim().length === 0)) {
     throw new TypeError("body.groupTitle must be a non-empty string");
   }
@@ -44,17 +45,38 @@ export function normalizeItemCreatePlan(input: {
   }, body, groupTitle !== undefined);
 }
 
-export function normalizeItemUpdateFieldsPlan(input: {
-  spaceId: string | number;
-  boardId: string | number;
-  itemId: string | number;
-  body: unknown;
-}): NormalizedMutationPlan {
-  return plan("updateItemFields", {
+type ItemMutationInput = { spaceId: string | number; boardId: string | number; itemId: string | number; body: unknown };
+
+function normalizeIdArrays(body: Record<string, unknown>, keys: readonly string[]): void {
+  for (const key of keys) {
+    const values = body[key];
+    if (values === undefined) continue;
+    if (!Array.isArray(values)) throw new TypeError(`body.${key} must be an array`);
+    body[key] = Array.from(values, (id) => canonicalIdValue(id, `body.${key}`));
+  }
+}
+
+function itemTargets(input: ItemMutationInput) {
+  return {
     spaceId: canonicalId(input.spaceId, "spaceId"),
     boardId: canonicalId(input.boardId, "boardId"),
     itemId: canonicalId(input.itemId, "itemId"),
-  }, plainBody(input.body, "body"));
+  };
+}
+
+export function normalizeMoveToGroupPlan(input: ItemMutationInput): NormalizedMutationPlan {
+  const body = plainBody(input.body, "body");
+  return plan("moveItemToGroup", itemTargets(input), { itemGroupId: canonicalIdValue(body["itemGroupId"], "body.itemGroupId") });
+}
+
+export function normalizeOverrideSubscriptionsPlan(input: ItemMutationInput): NormalizedMutationPlan {
+  const body = { ...plainBody(input.body, "body") };
+  normalizeIdArrays(body, ["userIds", "teamIds"]);
+  return plan("overrideSubscriptions", itemTargets(input), body);
+}
+
+export function normalizeItemUpdateFieldsPlan(input: ItemMutationInput): NormalizedMutationPlan {
+  return plan("updateItemFields", itemTargets(input), plainBody(input.body, "body"));
 }
 
 export function normalizeItemGroupCreatePlan(input: {
@@ -99,12 +121,14 @@ export function normalizeCommentPlan(input: {
 }): NormalizedMutationPlan {
   const body = plainBody(input.body, "body");
   requireString(body, "text");
+  const normalized = { ...body };
+  if (normalized["repliesToId"] !== undefined) normalized["repliesToId"] = canonicalIdValue(normalized["repliesToId"], "body.repliesToId");
   return plan(input.operationId ?? "createItemComment", {
     spaceId: canonicalId(input.spaceId, "spaceId"),
     boardId: canonicalId(input.boardId, "boardId"),
     itemId: canonicalId(input.itemId, "itemId"),
     ...(input.itemCommentId === undefined ? {} : { itemCommentId: canonicalId(input.itemCommentId, "itemCommentId") }),
-  }, body);
+  }, normalized);
 }
 
 export function normalizeItemFileUpdatePlan(input: {
@@ -177,7 +201,7 @@ function plan(
     version: 1 as const,
     operationId,
     targetIds: Object.freeze({ ...targetIds }),
-    body: Object.freeze({ ...body }),
+    body: snapshotBody(body),
     writeCount: 1,
     requiresLiveResolution,
     ...(upload === undefined ? {} : {
@@ -234,4 +258,10 @@ function requireColor(body: Record<string, unknown>): string {
 
 function conflict(left: string, right: string): TypeError {
   return new TypeError(`${left} and ${right} cannot both be provided`);
+}
+
+export function snapshotBody(body: Record<string, unknown>): Readonly<Record<string, unknown>> {
+  const copy: unknown = JSON.parse(JSON.stringify(body), (_key, value: unknown) =>
+    value !== null && typeof value === "object" ? Object.freeze(value) : value);
+  return plainBody(copy, "body");
 }

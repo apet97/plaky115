@@ -6,6 +6,9 @@ export type { SpaceExpand, SpaceGetParams, SpaceIteratorParams, SpaceListParams 
 export { BoardsResource } from "./client/boards.js";
 export { ItemsResource } from "./client/items.js";
 export type {
+  ItemMoveToGroupParams,
+  ItemSubscriptionsParams,
+  ItemOverrideSubscriptionsParams,
   ItemExpand,
   ItemGetParams,
   ItemIteratorParams,
@@ -22,7 +25,7 @@ export type {
 export { ItemCommentsResource } from "./client/item-comments.js";
 export type { CommentScopeParams, CommentWriteBody } from "./client/item-comments.js";
 export { ReactionsResource } from "./client/reactions.js";
-export type { ReplaceReactionsParams, ReactionReplaceBody, ReactionReplaceResult } from "./client/reactions.js";
+export type { ReplaceReactionsParams, ReactionReplaceBody, ReactionReplaceResult, ReactionUser } from "./client/reactions.js";
 export { UsersResource } from "./client/users.js";
 export type { UserIteratorParams, UserListParams, UserStatus, UserType } from "./client/users.js";
 export { TeamsResource } from "./client/teams.js";
@@ -53,6 +56,8 @@ export {
   PlakyTimeoutError,
   PlakyAbortError,
   PlakyDecodeError,
+  PlakyUnexpectedStatusError,
+  PlakyReadOnlyError,
   PlakyResponseContractError,
   PlakyResponseTooLargeError,
   PlakyApiError,
@@ -173,6 +178,9 @@ export type {
   PagedResult,
   StrictPagedResult,
   FieldShape,
+  ExactId,
+  ItemSubscriptionShape,
+  DependencyConfiguration,
   ItemFieldShape,
   ItemGroupShape,
   FolderShape,
@@ -199,6 +207,8 @@ export { fieldValues, omitUndefined } from "./fields/values.js";
 export type { FieldValues } from "./fields/values.js";
 export {
   stringField,
+  dateField,
+  richTextField,
   statusField,
   tagField,
   personField,
@@ -228,6 +238,7 @@ export {
 } from "./resolvers/index.js";
 export type { EntityRef, EntitySelector } from "./resolvers/index.js";
 
+export { PlakyCsvSchemaChangeError } from "./workflows/internal/csv.js";
 export {
   workspaceMap,
   searchItems,
@@ -245,6 +256,7 @@ export type {
   BulkUpdateParams,
   ExportItemsParams,
   ItemExportChunkParams,
+  ItemExportCsvSchema,
   WorkspaceMapOptions,
   ItemChunkParams,
   ItemExportChunk,
@@ -254,6 +266,8 @@ export {
   normalizeBlobUploadPlan,
   normalizeCommentPlan,
   normalizeItemCreatePlan,
+  normalizeMoveToGroupPlan,
+  normalizeOverrideSubscriptionsPlan,
   normalizeItemFileUpdatePlan,
   normalizeItemGroupCreatePlan,
   normalizeItemGroupUpdatePlan,

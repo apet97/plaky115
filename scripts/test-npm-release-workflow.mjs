@@ -16,7 +16,10 @@ test("npm publishing is tag-only, GitHub-hosted, and protected by exact permissi
   const workflow = parseWorkflow();
   const trigger = workflow.on ?? workflow.true;
   assert.deepEqual(trigger, { push: { tags: ["v*"] } });
-  assert.deepEqual(workflow.permissions, { contents: "read", "id-token": "write" });
+  assert.deepEqual(workflow.permissions, { contents: "read" });
+  assert.deepEqual(workflow.jobs.publish.permissions, { contents: "read", "id-token": "write" });
+  assert.deepEqual(workflow.jobs.publish.needs, ["build-and-verify"]);
+  assert.equal(workflow.jobs["build-and-verify"].environment, undefined);
   assert.equal(workflow.jobs.publish.environment, "npm-release");
   assert.match(workflow.jobs.publish["runs-on"], /^ubuntu-/);
   assert.equal(findAction(workflow.jobs.publish.steps, "actions/checkout")?.with?.["persist-credentials"], false);
@@ -24,20 +27,20 @@ test("npm publishing is tag-only, GitHub-hosted, and protected by exact permissi
 });
 
 test("release job installs the complete toolchain and exact trusted-publishing npm floor", () => {
-  const steps = parseWorkflow().jobs.publish.steps;
+  const steps = parseWorkflow().jobs["build-and-verify"].steps;
   assert.equal(findAction(steps, "actions/setup-node")?.with?.["node-version"], "24");
   assert.equal(findAction(steps, "actions/setup-node")?.with?.["registry-url"], "https://registry.npmjs.org");
   assert.ok(findAction(steps, "actions/setup-go"));
-  assert.ok(findAction(steps, "oven-sh/setup-bun"));
   assert.ok(findAction(steps, "ruby/setup-ruby"));
   assert.ok(findAction(steps, "goreleaser/goreleaser-action"));
   assert.ok(steps.some((step) => step.run === "npm install --global npm@11.16.0"));
-  assert.equal(findAction(steps, "actions/setup-go")?.with?.["go-version"], "1.26.6");
+  assert.equal(findAction(steps, "actions/setup-go")?.with?.["go-version"], "1.26.11");
   assert.equal(findAction(steps, "goreleaser/goreleaser-action")?.with?.version, "v2.15.2");
 });
 
 test("all verification and exact-artifact state-machine steps precede publication", () => {
-  const runs = parseWorkflow().jobs.publish.steps.flatMap((step) => step.run ? [step.run] : []);
+  const jobs = parseWorkflow().jobs;
+  const runs = [...jobs["build-and-verify"].steps, ...jobs.publish.steps].flatMap((step) => step.run ? [step.run] : []);
   const pack = runs.findIndex((run) => run.includes("scripts/pack-release-artifacts.mjs --pack"));
   const publish = runs.findIndex((run) => run.includes("scripts/publish-npm-release.mjs"));
   const evidence = runs.findIndex((run) => run.includes("--output .release-artifacts/release-evidence.json"));
@@ -54,7 +57,7 @@ test("all verification and exact-artifact state-machine steps precede publicatio
     "--verify --manifest .release-artifacts/release-digests.json",
     "--install --manifest .release-artifacts/release-digests.json",
     "package-consumer-smoke.mjs --artifacts-manifest .release-artifacts/release-digests.json",
-    "scripts/check-release-determinism.mjs",
+    "scripts/check-release-determinism.mjs --manifest .release-artifacts/release-digests.json",
     "scripts/write-release-evidence.mjs --check-readback",
   ]) {
     const index = runs.findIndex((run) => run.includes(required));

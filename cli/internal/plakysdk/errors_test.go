@@ -2,6 +2,7 @@ package plakysdk
 
 import (
 	"encoding/json"
+	"net/http"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -69,11 +70,7 @@ func TestSecretAPIErrorBodyUsesCanonicalMarker(t *testing.T) {
 	second := corpusCase(t, corpus, "hyphen")
 	body := []byte(`{"message":"` + first + ` then ` + second + `"}`)
 
-	err := decodeError(400, body, "request-id")
-	apiErr, ok := err.(*APIError)
-	if !ok {
-		t.Fatalf("decodeError() type = %T", err)
-	}
+	apiErr := decodeError(400, body, http.Header{"X-Request-Id": {"request-id"}})
 	want := `{"message":"` + corpus.Marker + ` then ` + corpus.Marker + `"}`
 	if apiErr.Message != want || string(apiErr.Body) != want {
 		t.Fatalf("redacted API error = %q / %q, want %q", apiErr.Message, apiErr.Body, want)

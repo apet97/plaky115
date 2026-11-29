@@ -76,7 +76,7 @@ rm install-plaky115.sh
 ```
 
 <details>
-<summary>Windows PowerShell</summary>
+<summary>Windows with PowerShell 7.2+ (<code>pwsh</code>)</summary>
 
 ```powershell
 $version = "v1.0.14"
@@ -97,7 +97,7 @@ plaky115 find --type item --space-id 123 --board-id 456 --query "invoice"
 ```
 
 See the [CLI guide](cli/README.md) for curated workflows, file uploads, CSV
-exports, dry runs, and all 32 raw commands.
+exports, dry runs, and all 35 raw commands.
 
 ### MCP server
 
@@ -117,23 +117,26 @@ npx --yes plaky115-mcp --help
 }
 ```
 
-The default is equivalent to curated tools with read scope. Raw, write, and
+Use an MCP client that supports protocol revision `2026-07-28`. The default
+is curated tools with read scope. Browse bundled guides at `plaky://docs/index`. Raw, write, and
 destructive tools must be enabled explicitly. Uploads accept base64 content plus
 metadata and never arbitrary local filesystem paths. See the [MCP guide](mcp-server/README.md)
 and [client installation snippets](docs/install-snippets.md).
 
 ## What ships
 
-- Exact raw coverage for all **32 public operations** across CLI and MCP.
+- Exact raw coverage for all **35 public operations** (18 GETs and 17 writes) across CLI and MCP.
 - Hand-written, resource-oriented `PlakyClient` methods with generated schema
   types as type-only escape hatches.
-- Item Group and item-file lifecycle support across SDK, CLI, and MCP.
+- Move an item to a group, read or replace its subscribers, or set initial
+  user and team subscribers at creation.
 - Page helpers, `listAll`, async iterators, detailed item search, and
   deterministic spreadsheet-safe CSV export.
-- Typed API, timeout, abort, connection, and decode errors.
+- Typed API, rate-limit, timeout, abort, connection, decode, unexpected-status,
+  and read-only errors.
 - Request/response metadata, rate-limit snapshots, custom fetch and headers,
   cancellation, and interceptors.
-- Curated CLI and MCP workflows alongside exact operation-shaped raw surfaces.
+- Six curated MCP tools plus 35 raw tools (41 total with all scopes).
 - Deterministic local code generation, package-content snapshots, consumer
   smoke tests, bounded inspected release tarballs, secret scanning, and
   immutable npm provenance checks.
@@ -194,8 +197,9 @@ Runnable, secret-free examples live in [`examples/`](examples/README.md).
 
 ## Development
 
-Requirements: Node.js `>=22.12`, Bun `1.2.17`, Go `1.26.x`, Ruby `3.3`, and
-GoReleaser for release validation.
+Build with Node.js `>=22.12`, TypeScript `7.0.2`, Go `1.26.11`, Ruby `3.3`, and
+Java 21 with pinned TLA+ tools `v1.7.4` (TLC 2.19, `TLA2TOOLS_JAR`). Release
+validation also uses GoReleaser `2.15.2`.
 
 ```bash
 npm --prefix sdk ci
@@ -204,8 +208,9 @@ npm --prefix mcp-server ci
 npm run verify
 ```
 
-`npm run verify` covers OpenAPI/metadata validation, deterministic generation,
-SDK/MCP lint and tests, Go tests/build, 32-operation parity, package audits,
+`npm run verify` covers workflow policy, OpenAPI/metadata validation,
+deterministic generation, TLA+ formal safety verification (`verify:formal`),
+SDK/MCP lint and tests, Go tests/build, 35-operation parity, package audits,
 consumer installation, secret scanning, and GoReleaser configuration.
 
 For a focused documentation or package-surface check, run

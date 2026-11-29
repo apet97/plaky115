@@ -14,8 +14,6 @@ test("buildUrl comma-joins explode:false expand into a single param", () => {
   assert.equal(url.searchParams.get("expand"), "group,createdBy");
   assert.deepEqual(url.searchParams.getAll("expand"), ["group,createdBy"]);
   assert.equal(url.searchParams.get("page"), "1");
-  // Pin the raw wire bytes: the comma is percent-encoded as %2C and expand is
-  // emitted once (not repeated). Decoded .get()/.getAll() cannot catch a wire regression.
   assert.match(raw, /[?&]expand=group%2CcreatedBy(?:&|$)/);
 });
 

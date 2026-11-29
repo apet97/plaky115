@@ -16,7 +16,8 @@ export class UsageError extends Error {
 export function selectTools(mode: Mode): McpToolDefinition[] {
   if (mode === "curated") return curatedTools;
   if (mode === "generated") return rawTools;
-  return [...curatedTools, ...rawTools];
+  if (mode === "all") return [...curatedTools, ...rawTools];
+  throw new UsageError(`Invalid mode ${JSON.stringify(mode)}; expected curated, generated, or all.`);
 }
 
 export function parseMode(value: string | undefined): Mode {

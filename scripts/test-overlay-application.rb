@@ -230,9 +230,13 @@ class OverlayApplicationTest < Minitest::Test
       assert_equal "object", schemas.fetch("TeamShortResponse").fetch("type")
       assert_equal({}, schemas.dig("UserDetails", "properties", "customFields", "items"))
       assert_equal "unverified", schemas.dig("UserDetails", "properties", "customFields", "x-plaky115-evidence")
-      variants = schemas.fetch("ItemAttributeDefinition").fetch("anyOf")
-      assert variants.any? { |variant| variant.dig("properties", "type", "const") == "NUMBER" }
-      assert variants.any? { |variant| variant.dig("properties", "type", "type") == "string" }
+      attribute = schemas.fetch("ItemAttributeDefinition")
+      assert attribute.fetch("properties").key?("key")
+      variants = attribute.fetch("allOf").first.fetch("oneOf")
+      known = %w[STRING NUMBER DATE_TIME STATUS TAG PERSON TIMELINE RICH_TEXT LINK DEPENDENCY].sort
+      assert_equal known, variants.map { |variant| variant.dig("properties", "type", "const") }.compact.sort
+      future = variants.find { |variant| variant.dig("properties", "type", "type") == "string" }
+      assert_equal known, future.fetch("properties").fetch("type").fetch("not").fetch("enum").sort
 
       assert_equal ["string", "null"], schemas.dig("SpaceResponse", "properties", "iconUrl", "type")
       assert_equal ["boolean", "null"], schemas.dig("ItemResponse", "properties", "deleted", "type")

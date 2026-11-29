@@ -1,17 +1,17 @@
 // AUTO-GENERATED. Source: openapi/plaky115-operation-metadata.json operationId=updateItemFields
-import { z } from "zod/v3";
+import { z } from "zod";
 import { request } from "plaky115/runtime/http.js";
 import { int64Id } from "../../runtime/ids.js";
 import type { McpToolDefinition } from "../../runtime/types.js";
 
-const args = z.object({
+const args = z.strictObject({
   spaceId: int64Id.describe("Represents unique space identifier across the system."),
   boardId: int64Id.describe("Represents unique board identifier across the system."),
   itemId: int64Id.describe("Represents unique item identifier across the system."),
-  body: z.record(z.unknown()).describe("JSON request body for Update item fields."),
-}).strict();
-const output = z.object({}).passthrough();
-const rawOutput = z.object({}).passthrough();
+  body: z.record(z.string(), z.unknown()).describe("JSON request body for Update item fields."),
+});
+const rawOutput = z.looseObject({ fields: z.array(z.unknown()).optional() });
+const output = rawOutput.extend({ receipts: z.array(z.unknown()) });
 
 export const updateItemFieldsTool: McpToolDefinition = {
   name: "plaky_update_item_fields",
@@ -36,6 +36,7 @@ export const updateItemFieldsTool: McpToolDefinition = {
         const result = await request<Record<string, unknown>>({
           method: "PATCH",
           path: `/v1/public/spaces/${encodeURIComponent(String(parsed.spaceId))}/boards/${encodeURIComponent(String(parsed.boardId))}/items/${encodeURIComponent(String(parsed.itemId))}/fields`,
+          expectedStatuses: [200],
           body: parsed.body,
           operationId: "updateItemFields",
         }, ctx.requestOptions);
@@ -43,6 +44,6 @@ export const updateItemFieldsTool: McpToolDefinition = {
         return result;
       },
     });
-    return ctx.respond(result, { compactKind: "item" });
+    return ctx.respond(result, { compactKind: "item", includeReceipts: true });
   },
 };

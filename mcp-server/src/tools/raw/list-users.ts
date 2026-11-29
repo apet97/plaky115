@@ -1,17 +1,17 @@
 // AUTO-GENERATED. Source: openapi/plaky115-operation-metadata.json operationId=listUsers
-import { z } from "zod/v3";
+import { z } from "zod";
 import { request } from "plaky115/runtime/http.js";
 import type { McpToolDefinition } from "../../runtime/types.js";
 
-const args = z.object({
+const args = z.strictObject({
   emails: z.array(z.string()).refine((value) => new Set(value).size === value.length, "must contain unique items").describe("If provided, you will get list of users filtered for the provided emails").optional(),
   status: z.enum(["ACTIVE","PENDING","INACTIVE"]).describe("If provided, you will get list of users filtered for the provided status").optional(),
   type: z.enum(["OWNER","ADMIN","MEMBER","VIEWER"]).describe("If provided, you will get list of users filtered for the provided type").optional(),
   page: z.number().int().min(1).max(2147483647).describe("Page number.").optional(),
   pageSize: z.number().int().min(1).describe("Page size.").optional(),
-}).strict();
-const output = z.object({ data: z.array(z.unknown()), hasMore: z.boolean() }).passthrough();
-const rawOutput = z.object({ data: z.array(z.unknown()), hasMore: z.boolean() }).passthrough();
+});
+const rawOutput = z.looseObject({ data: z.array(z.unknown()), hasMore: z.boolean() });
+const output = rawOutput;
 
 export const listUsersTool: McpToolDefinition = {
   name: "plaky_list_users",
@@ -39,7 +39,9 @@ export const listUsersTool: McpToolDefinition = {
     const result = await request<Record<string, unknown>>({
       method: "GET",
       path: "/v1/public/users",
+      expectedStatuses: [200],
       query,
+      queryArrayFormat: {"emails":"repeat"},
       operationId: "listUsers",
     }, ctx.requestOptions);
     rawOutput.parse(result);

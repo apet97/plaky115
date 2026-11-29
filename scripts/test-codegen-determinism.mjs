@@ -61,6 +61,8 @@ test("generate-types is deterministic", () => {
     ];
     run("node", args);
     const first = snapshot([target]);
+    assert.ok(first.startsWith("// AUTO-GENERATED"));
+    assert.doesNotMatch(first, /\/\*\*/);
     run("node", args);
     assert.equal(snapshot([target]), first);
   });
@@ -129,7 +131,7 @@ test("metadata operations are unique, generated as one exact set, and remain wit
   const expectedKeys = expectedManifest.operations.map(operationKey);
   assert.equal(new Set(actualKeys).size, actualKeys.length);
   assert.equal(new Set(expectedKeys).size, expectedKeys.length);
-  assert.deepEqual(actualKeys.filter((key) => !expectedKeys.includes(key)), []);
+  assert.deepEqual(actualKeys.sort(), expectedKeys.sort());
   assert.equal(operationSlugs.length, metadata.operations.length);
 });
 

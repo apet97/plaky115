@@ -1,5 +1,9 @@
 import type { PlakyRequestOptions, RawRequest } from "../http.js";
 
+export function isRetryStatus(status: number): boolean {
+  return [408, 429, 500, 502, 503, 504].includes(status);
+}
+
 export function shouldRetryResponse(
   req: RawRequest,
   opts: Pick<PlakyRequestOptions, "idempotencyKey">,
@@ -8,7 +12,7 @@ export function shouldRetryResponse(
   maxRetries: number,
 ): boolean {
   if (attempt >= maxRetries) return false;
-  if (response.status !== 429 && (response.status < 500 || response.status > 599)) return false;
+  if (!isRetryStatus(response.status)) return false;
   return canRetry(req, opts);
 }
 
@@ -22,39 +26,36 @@ export function canRetryError(
   return canRetry(req, opts);
 }
 
-export function canRetry(req: RawRequest, _opts: Pick<PlakyRequestOptions, "idempotencyKey">): boolean {
-  return req.method === "GET";
+export function canRetry(req: Pick<RawRequest, "method">, _opts: Pick<PlakyRequestOptions, "idempotencyKey">, effectiveMethod: string = req.method): boolean {
+  return req.method === "GET" && effectiveMethod === "GET";
 }
 
 export function retryDelay(response: Response | undefined, attempt: number): number {
   const retryAfter = response?.headers.get("retry-after");
   if (retryAfter) {
     const parsed = parseRetryAfter(retryAfter);
-    if (parsed !== undefined) return clamp(parsed, 0, 60_000);
+    if (parsed !== undefined) return parsed;
   }
 
-  // Equal jitter (half-to-full: range [capped/2, capped)) on an exponential
-  // backoff capped at 60s. The cap keeps the delay under setTimeout's 2^31 ms
-  // ceiling for large retry budgets, and the jitter avoids a thundering herd of
-  // clients retrying the same 5xx in lockstep. The capped/2 floor is deliberate
-  // (keeps a minimum backoff so retries don't collapse toward 0) — do not
-  // "simplify" to Math.random()*capped (true full jitter), which can return ~0.
   const capped = Math.min(60_000, 250 * 2 ** attempt);
   return capped / 2 + Math.random() * (capped / 2);
 }
 
 export function parseRetryAfter(header: string | null): number | undefined {
-  if (!header) return undefined;
+  const value = header?.trim();
+  if (!value) return undefined;
+  if (/^\d+$/.test(value)) {
+    const seconds = Number(value);
+    return Number.isSafeInteger(seconds) ? Math.min(seconds, 60) * 1000 : undefined;
+  }
 
-  const seconds = Number(header);
-  if (Number.isFinite(seconds)) return seconds * 1000;
-
-  const date = Date.parse(header);
-  if (!Number.isNaN(date)) return Math.max(0, date - Date.now());
-
-  return undefined;
-}
-
-function clamp(value: number, min: number, max: number): number {
-  return Math.min(max, Math.max(min, value));
+  const standard = /^(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun), (\d{2}) (Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) \d{4} (?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d GMT$/;
+  const obsolete = /^(?:Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday), (\d{2})-(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)-\d{2} (?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d GMT$/;
+  const asctime = /^(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun) (?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) ( [1-9]|[0-3]\d) (?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d \d{4}$/;
+  const oldDate = asctime.exec(value);
+  const match = oldDate ?? standard.exec(value) ?? obsolete.exec(value);
+  if (!match) return undefined;
+  const date = new Date(oldDate ? `${value} GMT` : value);
+  if (date.getUTCDate() !== Number(match[1])) return undefined;
+  return Math.min(60_000, Math.max(0, date.getTime() - Date.now()));
 }

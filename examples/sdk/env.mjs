@@ -1,4 +1,3 @@
-// Shared env helpers for the SDK examples. Never prints secret values.
 export function requireApiKey() {
   const apiKey = process.env.PLAKY115_API_KEY ?? process.env.PLAKY115_API_KEY_AUTH;
   if (!apiKey) {
@@ -10,7 +9,6 @@ export function requireApiKey() {
 
 export function clientOptions() {
   const opts = { apiKey: requireApiKey() };
-  // Real workspaces are account-prefixed; honor PLAKY115_BASE_URL when set.
   if (process.env.PLAKY115_BASE_URL) opts.serverURL = process.env.PLAKY115_BASE_URL;
   return opts;
 }

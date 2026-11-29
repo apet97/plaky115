@@ -54,7 +54,9 @@ iterator `limit` is a client-side cap. Verified wire behavior is documented at
 
 Remote hosts must use HTTPS; plain HTTP is accepted only for literal loopback
 hosts used in local tests. Credential-bearing requests never follow redirects,
-and a request interceptor cannot change the configured origin.
+and a request interceptor cannot change the configured origin or HTTP method
+(rewriting a read into a write throws `PlakyReadOnlyError` on read-only paths,
+and any other method change throws `PlakyError` before dispatch).
 
 ## Authentication
 
@@ -78,6 +80,22 @@ const boards = await client.boards.list({ spaceId: 123 });
 const item = await client.items.get({ spaceId: 123, boardId: 456, itemId: 789 });
 const users = await client.users.list({ emails: ["teammate@example.com"], status: "ACTIVE", type: "MEMBER" });
 ```
+
+Item creation accepts optional `subscribedUserIds` and `subscribedTeamIds`.
+For IDs above the JavaScript safe-integer limit, pass decimal strings. The SDK
+sends these body fields as exact JSON integer tokens.
+
+```ts
+const target = { spaceId: 123, boardId: 456, itemId: 789 };
+const subscribers = await client.items.getSubscriptions(target);
+const move = await client.items.moveToGroup({ ...target, body: { itemGroupId: 321 }, dryRun: true });
+const replacement = await client.items.overrideSubscriptions({
+  ...target, body: { userIds: ["9007199254740993"], teamIds: [] }, dryRun: true,
+});
+```
+
+Executing the move appends the item to the destination group on the same board.
+Executing the replacement sets the complete subscriber list and returns void.
 
 Item Groups are paged and expose typed helpers for all six public operations:
 
@@ -107,7 +125,8 @@ Item files use `Blob`/`FormData`; the SDK does not accept filesystem paths:
   and `client.itemFiles.delete` cover attachment metadata and lifecycle
   operations.
 - `client.itemFiles.getDownload` returns short-lived metadata once; it never
-  follows the signed URL.
+  follows the signed URL, and transport/decode failures suppress error causes
+  and response bodies so a reflected capability URL is never exposed.
 
 ```ts
 const uploadedFile = await client.itemFiles.upload({
@@ -175,13 +194,17 @@ returns `{ data, scanned, matched, complete, truncated, continuation?, nextPage?
 compatibility wrapper returns only the matched array.
 
 `exportItems(client, { format: "csv" })` emits deterministic spreadsheet-safe
-CSV by default. Set `csvSafety: "raw"` only for a trusted downstream consumer
+CSV by default, including formula protection for headers and string cells. Set `csvSafety: "raw"` only for a trusted downstream consumer
 that explicitly needs leading formula characters unchanged.
 
 For bounded exports, use `iterateItemExportChunks` or `readItemExportChunk`.
 Each chunk reports UTF-8 `bytes`, `returned`, `complete`, `truncated`, and an
 exact `nextCursor`; JSONL is emitted one item per line and CSV freezes its
-header from the board schema and one bounded seed page. Legacy `exportItems`
+header from the ItemResponse properties, board fields, and fields on page one.
+For a resumable CSV export, save both `nextCursor` and `csvSchema` from the
+chunk. Pass them back as `cursor` and `csvSchema` to retain the original
+columns across board changes. A populated unknown column raises
+`PlakyCsvSchemaChangeError` with the row’s page and index. Legacy `exportItems`
 and `workspaceMap` retain materialization caps of 10,000 records and 16 MiB and
 throw an explicit limit error instead of returning an incomplete result.
 
@@ -235,7 +258,14 @@ await client.spaces.list(undefined, { signal: controller.signal });
 ## Errors
 
 ```ts
-import { PlakyApiError, PlakyRateLimitError, PlakyTimeoutError } from "plaky115";
+import {
+  PlakyApiError,
+  PlakyCsvSchemaChangeError,
+  PlakyRateLimitError,
+  PlakyReadOnlyError,
+  PlakyTimeoutError,
+  PlakyUnexpectedStatusError,
+} from "plaky115";
 
 try {
   await client.spaces.get(999999);
@@ -248,13 +278,23 @@ try {
     console.log("timed out");
   }
 
+  if (error instanceof PlakyUnexpectedStatusError) {
+    console.log(error.status, error.method, error.requestId);
+  }
+
+  if (error instanceof PlakyReadOnlyError || error instanceof PlakyCsvSchemaChangeError) {
+    console.log(error.message);
+  }
+
   if (error instanceof PlakyApiError) {
-    console.log(error.status);
-    console.log(error.requestId);
-    console.log(error.code);
+    console.log(error.toJSON());
   }
 }
 ```
+
+`PlakyApiError.body` is non-enumerable and `toJSON()` redacts credentials and
+sanitizes request metadata. Undocumented 2xx write responses (such as HTTP 202)
+throw `PlakyUnexpectedStatusError` rather than assuming completion.
 
 ## Request IDs
 
@@ -330,7 +370,7 @@ Comment responses expose both `content` (the API response field) and `text`
 
 ## Package Contents
 
-The npm package publishes `README.md`, `package.json`, and `esm/`. Source files,
+The npm package publishes `LICENSE`, `README.md`, `package.json`, and `esm/`. Source files,
 tests, type tests, local plans, and generated SDK operation modules are not
 published.
 

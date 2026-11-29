@@ -1,3 +1,4 @@
+import { iteratePagedChunks } from "../esm/runtime/chunks.js";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { paginate } from "../esm/runtime/pagination.js";
@@ -101,4 +102,42 @@ test("invalid page size throws RangeError", () => {
 
 test("invalid limit throws RangeError", () => {
   assert.throws(() => paginate(async () => ({ data: [], hasMore: false, raw: {} }), { limit: -1 }), RangeError);
+});
+
+for (const kind of ["items", "pages", "chunks"]) {
+  test(`concurrent ${kind} reads preserve order, retry failed cursors and honor return`, async () => {
+    const calls = [];
+    const fetcher = async ({ page }) => {
+      calls.push(page);
+      await Promise.resolve();
+      if (calls.length === 1) throw new Error("transient");
+      return { data: [page], hasMore: true, raw: page };
+    };
+    const paged = paginate(fetcher);
+    const iterator = kind === "items" ? paged : kind === "pages" ? paged.pages() : iteratePagedChunks(fetcher, { maxItems: 1 });
+    const first = iterator.next();
+    const second = iterator.next();
+    const third = iterator.next();
+    const closing = iterator.return();
+    const after = iterator.next();
+    await assert.rejects(first, /transient/);
+    const values = (await Promise.all([second, third])).map(({ value }) => kind === "items" ? value : value.data[0]);
+    assert.deepEqual(values, [1, 2]);
+    assert.deepEqual(calls, [1, 1, 2]);
+    assert.equal((await closing).done, true);
+    assert.equal((await after).done, true);
+    assert.equal((await iterator.next()).done, true);
+  });
+}
+
+test("queued chunks sharing one wire page fetch it once", async () => {
+  let calls = 0;
+  const iterator = iteratePagedChunks(async () => {
+    calls++;
+    return { data: [1, 2, 3], hasMore: false };
+  }, { maxItems: 1 });
+  const chunks = await Promise.all([iterator.next(), iterator.next(), iterator.next(), iterator.next()]);
+  assert.deepEqual(chunks.slice(0, 3).map(result => result.value.data), [[1], [2], [3]]);
+  assert.equal(chunks[3].done, true);
+  assert.equal(calls, 1);
 });

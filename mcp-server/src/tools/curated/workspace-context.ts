@@ -1,4 +1,4 @@
-import { z } from "zod/v3";
+import { z } from "zod";
 import { workspaceMap } from "plaky115";
 import type { McpToolDefinition } from "../../runtime/types.js";
 
@@ -16,12 +16,11 @@ export const workspaceContextTool: McpToolDefinition = {
   inputSchema: z.object({
     includeRaw: z.boolean().describe("Include raw payloads when they fit the independent raw-response bound.").optional(),
   }),
-  outputSchema: z.object({
+  outputSchema: z.looseObject({
     data: z.array(z.unknown()),
     complete: z.boolean(),
     truncated: z.boolean(),
-    value: z.array(z.unknown()).optional().describe("Deprecated 1.x compatibility alias for data."),
-  }).passthrough(),
+  }),
   async handler(input, ctx) {
     const { includeRaw } = input as { includeRaw?: boolean };
     const map = await workspaceMap(ctx.client, { signal: ctx.signal });

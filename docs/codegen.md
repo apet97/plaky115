@@ -1,7 +1,8 @@
 # Codegen
 
 The toolkit uses in-repo deterministic generators. The TypeScript SDK generates
-schema types only; the SDK runtime and resource API are hand-written.
+schema types only. Node runs the generators and both package builds use
+TypeScript 7.0.2. The SDK runtime and resource API are hand-written.
 
 TypeScript schema generation reads `openapi/plaky115-dx.openapi.yaml` directly.
 CLI, MCP, and docs-index generators read
@@ -50,7 +51,7 @@ list of public SDK runtime modules.
   All three outputs use the same validated transport descriptor. Hand-written
   helpers parse JSON, open streaming multipart input, enforce confirmation, and
   emit result receipts.
-- `scripts/generate-docs-index.mjs` - corpus of operation, workflow, and guide entries consumed by `plaky_search_docs`.
+- `scripts/generate-docs-index.mjs` - corpus of operation, workflow, and guide entries used by `plaky_search_docs` and read-only `plaky://docs/*` resources.
 - `scripts/apply-overlay.rb` - applies the DX overlay using Ruby standard library YAML support.
 - `scripts/lint-openapi.rb` - validates local OpenAPI files without external CLI dependencies.
 - `scripts/generate-all.mjs` - runs overlay apply, lint, OpenAPI tests, metadata generate/test, every codegen step, `postgen-dx.mjs`, then `test:surfaces`.

@@ -23,10 +23,10 @@ class OperationMetadataV2Test < Minitest::Test
     end
   end
 
-  def test_semantics_all_32_are_exact_and_explicit
+  def test_semantics_all_35_are_exact_and_explicit
     metadata = generate(File.join(ROOT, "openapi/plaky115-dx.openapi.yaml"))
     operations = metadata.fetch("operations")
-    assert_equal 32, operations.length
+    assert_equal 35, operations.length
     expected_compact = {
       "listSpaces" => "space", "getSpace" => "space",
       "listBoards" => "board", "getBoard" => "board",
@@ -37,9 +37,9 @@ class OperationMetadataV2Test < Minitest::Test
       "createItemGroup" => "itemGroup", "updateItemGroup" => "itemGroup",
       "uploadItemFile" => "itemFile", "listItemFiles" => "itemFile",
       "getItemFile" => "itemFile", "updateItemFile" => "itemFile",
-      "getItemFileDownload" => "downloadLink",
+      "getItemFileDownload" => "downloadLink", "moveItemToGroup" => "item",
     }
-    destructive = %w[deleteItem deleteItemComment deleteItemGroup archiveItemGroup deleteItemFile]
+    destructive = %w[deleteItem deleteItemComment deleteItemGroup archiveItemGroup deleteItemFile overrideSubscriptions]
     operations.each do |operation|
       id = operation.fetch("operationId")
       assert operation.key?("request"), "#{id} request"
@@ -160,7 +160,9 @@ class OperationMetadataV2Test < Minitest::Test
     spec = fixture("metadata-json.yaml")
     responses = spec.dig("paths", "/fixture/widgets/{widgetId}", "post", "responses")
     responses["201"] = Marshal.load(Marshal.dump(responses.fetch("200")))
-    assert_equal 200, generate_document(spec).dig("operations", 0, "success", "status")
+    success = generate_document(spec).dig("operations", 0, "success")
+    assert_equal 200, success.fetch("status")
+    assert_equal [200, 201], success.fetch("statuses")
   end
 
   def test_success_incompatible_shapes_require_explicit_selection
@@ -200,6 +202,7 @@ class OperationMetadataV2Test < Minitest::Test
       "schemaRef" => "#/components/schemas/WidgetInput",
       "rootKind" => "object",
       "requiredProperties" => ["title"],
+      "requiredScalarSchemas" => { "title" => { "type" => "string" } },
       "allowEmptyObject" => false,
     }, operation.fetch("request"))
 

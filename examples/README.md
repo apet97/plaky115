@@ -9,12 +9,13 @@ example reads credentials from the environment. None contain literal keys.
 export PLAKY115_API_KEY=...                 # required
 export PLAKY115_SPACE_ID=...                # for item/board examples
 export PLAKY115_BOARD_ID=...                # for item examples
-export PLAKY115_ITEM_ID=...                 # for item-file examples
+export PLAKY115_ITEM_ID=...                 # for subscriber and file reads
+export PLAKY115_ITEM_GROUP_ID=...           # optional move preview
 # Real workspaces are account-prefixed; set this when the generic host does not route:
 export PLAKY115_BASE_URL=https://<account>.api.plaky.com
 ```
 
-Never commit or print `plk_` values. Rotate any key used against a real workspace.
+Run the commands below from the `examples/` directory.
 
 ## SDK examples
 
@@ -36,6 +37,10 @@ node sdk/05-request-with-response.mjs
 node sdk/06-groups-and-files.mjs          # reads by default; MUTATE_GROUPS=1 and/or MUTATE_FILES=1 only on sacrificial targets
 ```
 
+Example 03 accepts optional `PLAKY115_SUBSCRIBED_USER_ID` and
+`PLAKY115_SUBSCRIBED_TEAM_ID` for the create body. With an item ID, example 06
+reads subscribers and previews clearing them. A group ID also enables a move preview.
+
 ## CLI examples
 
 ```bash
@@ -48,4 +53,4 @@ PATH="/tmp:$PATH" bash cli/recipes.sh
 ## MCP examples
 
 - `mcp/claude_desktop_config.json` is a host config snippet.
-- `mcp/recipes.md` lists curated tool calls.
+- `mcp/recipes.md` includes read, move and subscriber replacement calls plus raw group/file recipes.

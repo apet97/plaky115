@@ -123,6 +123,23 @@ function validateRequest(request, id) {
       fail(id, "request.allowEmptyObject", "is only valid for object roots");
     }
   }
+  if (request.requiredScalarSchemas !== undefined) {
+    requireObject(request.requiredScalarSchemas, `operation ${id} at request.requiredScalarSchemas`);
+    for (const [name, schema] of Object.entries(request.requiredScalarSchemas)) {
+      const path = `request.requiredScalarSchemas.${name}`;
+      if (request.kind !== "json" || !request.requiredProperties.includes(name)) fail(id, path, "must describe a required JSON property");
+      validateParameterSchema(schema, id, path);
+      requireOneOf(schema.type, PART_TYPES, id, `${path}.type`);
+    }
+  }
+  if (request.targetIdProperties !== undefined) {
+    const targets = request.targetIdProperties;
+    if (request.kind !== "json" || request.rootKind !== "object" || !Array.isArray(targets)
+      || targets.some((name) => typeof name !== "string" || !name.endsWith("Id"))
+      || new Set(targets).size !== targets.length) {
+      fail(id, "request.targetIdProperties", "must name distinct ID properties of a JSON object");
+    }
+  }
   if (request.schemaRef !== undefined) requireString(request.schemaRef, id, "request.schemaRef");
   if (request.filenamePolicy !== undefined) validateFilenamePolicy(request.filenamePolicy, id, "request.filenamePolicy");
   if (request.kind === "multipart") {
@@ -142,6 +159,19 @@ function validateSuccess(success, id) {
   requireObject(success, `operation ${id} at success`);
   if (!Number.isInteger(success.status) || success.status < 200 || success.status > 299) {
     fail(id, "success.status", "must be a successful HTTP status");
+  }
+  if (success.statuses !== undefined) {
+    const statuses = success.statuses;
+    if (!Array.isArray(statuses) || !statuses.includes(success.status) || new Set(statuses).size !== statuses.length ||
+      statuses.some(status => !Number.isInteger(status) || status < 200 || status > 299)) {
+      fail(id, "success.statuses", "must contain distinct successful HTTP statuses including the selected status");
+    }
+  }
+  if (success.optionalArrayProperties !== undefined) {
+    const names = success.optionalArrayProperties;
+    if (success.rootKind !== "object" || !Array.isArray(names) || names.some(name => typeof name !== "string" || success.requiredProperties?.includes(name))) {
+      fail(id, "success.optionalArrayProperties", "must list optional object property names");
+    }
   }
   requireOneOf(success.kind, SUCCESS_KINDS, id, "success.kind");
   if (success.kind !== "void") {
