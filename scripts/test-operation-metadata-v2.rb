@@ -92,6 +92,57 @@ class OperationMetadataV2Test < Minitest::Test
     assert_equal true, generate_document(spec).dig("operations", 0, "destructive")
   end
 
+  def test_semantics_bind_read_only_and_scopes_to_the_http_method
+    rejected = {
+      "write annotated read-only" => [
+        "post", { "readOnlyHint" => true, "idempotentHint" => true, "scopes" => ["read"] }, {},
+        /readOnlyHint must be true exactly for GET/,
+      ],
+      "read annotated as a mutation" => [
+        "get", { "readOnlyHint" => false, "scopes" => ["write"] }, {},
+        /readOnlyHint must be true exactly for GET/,
+      ],
+      "write mounted under the read scope" => [
+        "post", { "scopes" => %w[read write] }, {},
+        /mutation requires the write scope without the read scope/,
+      ],
+      "write without the write scope" => [
+        "post", { "scopes" => ["destructive"], "destructiveHint" => true },
+        { "x-plaky115-confirmation" => "destructive" },
+        /mutation requires the write scope without the read scope/,
+      ],
+      "read with an extra scope" => [
+        "get", { "readOnlyHint" => true, "idempotentHint" => true, "scopes" => %w[read write] }, {},
+        /read-only operation requires exactly the read scope/,
+      ],
+      "non-destructive DELETE" => [
+        "delete", {}, {},
+        /DELETE operation must be destructive/,
+      ],
+      "destructive scope without the destructive hint" => [
+        "post", { "scopes" => %w[write destructive] }, {},
+        /destructive scope requires destructiveHint/,
+      ],
+      "unknown scope" => [
+        "post", { "scopes" => %w[write admin] }, {},
+        /unknown MCP scope admin/,
+      ],
+    }
+    rejected.each do |label, (method, mcp, extensions, message)|
+      _stdout, stderr, status = run_generator_document(method_fixture(method, mcp, extensions))
+      refute status.success?, "#{label} must not generate metadata"
+      assert_match message, stderr, label
+    end
+
+    read = generate_document(method_fixture("get", { "readOnlyHint" => true, "idempotentHint" => true, "scopes" => ["read"] }))
+    assert_equal [true, false, ["read"]], read.dig("operations", 0).values_at("readOnly", "mutation", "scopes")
+    delete = generate_document(method_fixture(
+      "delete", { "destructiveHint" => true, "idempotentHint" => true, "scopes" => %w[write destructive] },
+      { "x-plaky115-confirmation" => "destructive" },
+    ))
+    assert_equal [false, true, true], delete.dig("operations", 0).values_at("readOnly", "mutation", "destructive")
+  end
+
   def test_semantics_reject_duplicate_mcp_names_and_operation_ids
     spec = semantic_fixture
     first = spec.dig("paths", "/fixture/widgets/{widgetId}", "post")
@@ -423,6 +474,15 @@ class OperationMetadataV2Test < Minitest::Test
       "idempotentHint" => false,
       "openWorldHint" => true,
     }
+    spec
+  end
+
+  def method_fixture(method, mcp = {}, extensions = {})
+    spec = semantic_fixture
+    path_item = spec.dig("paths", "/fixture/widgets/{widgetId}")
+    operation = path_item.delete("post")
+    operation.fetch("x-plaky115-mcp").merge!(mcp)
+    path_item[method] = operation.merge(extensions)
     spec
   end
 

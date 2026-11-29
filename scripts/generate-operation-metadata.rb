@@ -13,6 +13,7 @@ OUT = File.join(ROOT, "openapi/plaky115-operation-metadata.json")
 HTTP_METHODS = %w[get post put patch delete head options trace].freeze
 COMPACT_KINDS = %w[raw space board item comment itemGroup itemFile downloadLink].freeze
 CONFIRMATIONS = %w[none destructive].freeze
+MCP_SCOPES = %w[read write destructive].freeze
 
 PARAMETER_SCHEMA_KEYS = %w[
   type format enum default minimum maximum exclusiveMinimum exclusiveMaximum
@@ -130,7 +131,23 @@ def list_operation?(operation, success, spec)
   !!(schema.is_a?(Hash) && schema.dig("properties", "hasMore"))
 end
 
-def operation_semantics(operation)
+# Scope and read-only annotations select the MCP mount scope and the receipt
+# path, so they must agree with the HTTP method instead of being trusted alone.
+def validate_method_semantics!(method, read_only, destructive, scopes)
+  unknown = scopes - MCP_SCOPES
+  raise ArgumentError, "unknown MCP scope #{unknown.first}" unless unknown.empty?
+  raise ArgumentError, "MCP readOnlyHint must be true exactly for GET operations" if read_only != (method == "get")
+  if read_only && scopes != ["read"]
+    raise ArgumentError, "read-only operation requires exactly the read scope"
+  end
+  if !read_only && (!scopes.include?("write") || scopes.include?("read"))
+    raise ArgumentError, "mutation requires the write scope without the read scope"
+  end
+  raise ArgumentError, "destructive scope requires destructiveHint" if scopes.include?("destructive") && !destructive
+  raise ArgumentError, "DELETE operation must be destructive" if method == "delete" && !destructive
+end
+
+def operation_semantics(operation, method)
   mcp = operation["x-plaky115-mcp"]
   return {
     "mcpName" => nil,
@@ -175,6 +192,7 @@ def operation_semantics(operation)
   if !destructive && confirmation != "none"
     raise ArgumentError, "non-destructive operation requires confirmation none"
   end
+  validate_method_semantics!(method, mcp.fetch("readOnlyHint"), destructive, scopes)
 
   {
     "mcpName" => name,
@@ -436,7 +454,7 @@ def generate_metadata(source, source_label = nil)
 
       operation_id = operation.fetch("operationId")
       usage_example = operation["x-plaky115-usage-example"]
-      semantics = operation_semantics(operation)
+      semantics = operation_semantics(operation, method)
       parameters = operation_parameter_metadata(operation, path_item, spec)
       pagination = pagination_metadata(operation, parameters)
       success = success_metadata(operation.merge("method" => method), spec)
