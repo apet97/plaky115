@@ -294,7 +294,7 @@ export const docsIndex: PlakyDocsEntry[] = [
     "id": "op:moveItemToGroup",
     "kind": "operation",
     "title": "Move item to group",
-    "text": "Move item to group\nMove an item to the specified destination group.\nPath: PATCH /v1/public/spaces/{spaceId}/boards/{boardId}/items/{itemId}/group\nMCP tool: plaky_move_item_to_group\nScopes: write",
+    "text": "Move item to group\nMove an item to the specified destination group. Each call repositions the item: its ranking changes even when it is already in the destination group.\nPath: PATCH /v1/public/spaces/{spaceId}/boards/{boardId}/items/{itemId}/group\nMCP tool: plaky_move_item_to_group\nScopes: write",
     "operationId": "moveItemToGroup",
     "scopes": [
       "write"

@@ -41,6 +41,8 @@ class OperationMetadataV2Test < Minitest::Test
     }
     destructive = %w[deleteItem deleteItemComment deleteItemGroup archiveItemGroup deleteItemFile overrideSubscriptions]
     additive = %w[createItem createItemComment createItemGroup uploadItemFile]
+    # A repeated move changed the item's ranking on every call (live 2026-11-29), so it is not idempotent.
+    repeatable = operations.map { |operation| operation.fetch("operationId") } - additive - ["moveItemToGroup"]
     operations.each do |operation|
       id = operation.fetch("operationId")
       assert operation.key?("request"), "#{id} request"
@@ -50,6 +52,7 @@ class OperationMetadataV2Test < Minitest::Test
       assert_equal destructive.include?(id), operation.fetch("destructive"), id
       assert_equal destructive.include?(id), operation.fetch("scopes").include?("destructive"), id
       assert_equal operation.fetch("mutation") && !additive.include?(id), operation.fetch("destructiveHint"), id
+      assert_equal repeatable.include?(id), operation.fetch("idempotent"), id
       assert_equal id == "getItemFileDownload", operation.fetch("sensitiveOutput"), id
       refute operation.key?("bodyRequired"), id
       assert_match(/\Aplaky_[a-z0-9_]+\z/, operation.fetch("mcpName"), id)
@@ -79,6 +82,7 @@ class OperationMetadataV2Test < Minitest::Test
       "createItemGroup" => [color],
       "updateItemGroup" => [color],
       "createItem" => [dependency],
+      "moveItemToGroup" => [/Each call repositions the item: its ranking changes even when it is already in the destination group\./],
     }.each do |id, patterns|
       patterns.each { |pattern| assert_match pattern, descriptions.fetch(id), id }
     end

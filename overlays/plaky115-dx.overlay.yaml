@@ -886,7 +886,7 @@ actions:
       x-plaky115-compact-kind: item
       x-plaky115-sensitive-output: false
       summary: Move item to group
-      description: Move an item to the specified destination group.
+      description: "Move an item to the specified destination group. Each call repositions the item: its ranking changes even when it is already in the destination group."
       x-plaky115-usage-example:
         title: Move item to group
         description: Move an item to the specified destination group.
@@ -897,7 +897,9 @@ actions:
         scopes: [write]
         readOnlyHint: false
         destructiveHint: true
-        idempotentHint: true
+        # Live-observed 2026-11-29: every call changed the item's ranking, including a repeat
+        # of the same call and a move to the group the item was already in.
+        idempotentHint: false
         openWorldHint: true
 
   - target: $.paths["/v1/public/spaces/{spaceId}/boards/{boardId}/items/{itemId}/subscriptions"].get

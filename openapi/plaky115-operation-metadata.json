@@ -2464,7 +2464,7 @@
       "method": "PATCH",
       "path": "/v1/public/spaces/{spaceId}/boards/{boardId}/items/{itemId}/group",
       "summary": "Move item to group",
-      "description": "Move an item to the specified destination group.",
+      "description": "Move an item to the specified destination group. Each call repositions the item: its ranking changes even when it is already in the destination group.",
       "mcpName": "plaky_move_item_to_group",
       "mcpTitle": "Move item to group",
       "scopes": [
@@ -2473,7 +2473,7 @@
       "readOnly": false,
       "destructive": false,
       "destructiveHint": true,
-      "idempotent": true,
+      "idempotent": false,
       "openWorld": true,
       "list": false,
       "mutation": true,

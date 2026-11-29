@@ -46,7 +46,7 @@ contract; `archiveItemGroup` was exercised separately. `[live 2026-11-29]`
 
 | Operation | Route relative to an item | Behavior |
 | --- | --- | --- |
-| `moveItemToGroup` | `PATCH /group` | Send `{"itemGroupId":321}` to append the item to a group on its board. Returns the updated item. `[documented]` Repeating the move returns 200 and an unknown group returns 400 `INVALID_ARGUMENT`. `[live 2026-11-29]` |
+| `moveItemToGroup` | `PATCH /group` | Send `{"itemGroupId":321}` to append the item to a group on its board. Returns the updated item. `[documented]` Every call returns 200 and gives the item a new `ranking`, also when it is already in that group. An unknown group returns 400 `INVALID_ARGUMENT`. `[live 2026-11-29]` |
 | `getSubscriptions` | `GET /subscriptions` | Returns active subscribers grouped into `users` and `teams`. `[documented]` User entries are `{id, email, name, type}` and team entries are `{id, title, allUsersTeam}`. `[live 2026-11-29]` |
 | `overrideSubscriptions` | `PUT /subscriptions` | Replaces all subscribers. `[documented]` Send the full desired `userIds` and `teamIds` arrays. Two empty arrays clear them. `[inferred]` Success has an empty body. `[documented]` `[live 2026-11-29]` An unknown user ID returns 400. `[live 2026-11-29]` |
 
@@ -68,11 +68,15 @@ Archived and deleted groups are both absent from the list and from
 `getItemGroup`, so the public API gives no way to tell them apart or to
 confirm physical removal other than the second-delete answer. `[inferred]`
 
-`moveItemToGroup` to the group the item is already in returned 200.
-`[live 2026-11-29]` The toolkit therefore marks the raw MCP tool
-`idempotentHint: true`. `[toolkit]` (`mcp-server/test/raw-tools.test.mjs`)
-That the repeated move left the item unchanged was not compared field by
-field. `[unverified]`
+`moveItemToGroup` is not a no-op when repeated. Every call returned 200 and
+changed the item's `ranking`, including a move to the group the item was
+already in and a second and third repeat of the same call. Nothing else on the
+item changed on a repeat, compared with `expand=fields` and
+`expand=subscriptions`; a move to another group changed `group` and `ranking`.
+The response body equalled a read-back. `[live 2026-11-29]` The operation
+repositions the item on every call, so the toolkit marks the raw MCP tool
+`idempotentHint: false` and its description says so. `[toolkit]`
+(`scripts/test-operation-metadata-v2.rb`, `mcp-server/test/raw-tools.test.mjs`)
 
 For `createItemGroup`, `color: "#3366ff"` was accepted, `"#36F"` returned 400
 `INVALID_ARGUMENT`, and `"red"` returned 201 with a stored colour that differed
@@ -568,8 +572,6 @@ statements above as their tags say.
 - **`pageSize` limit on the other paged lists.** The limit of 1000 was observed
   on four operations; `listBoards`, `listSubitems` and `listTeams` were not
   probed.
-- **Repeated `moveItemToGroup`.** It returned 200; whether the item is
-  byte-for-byte unchanged was not compared.
 - **Tenant host.** Whether the generic host ever fails to route for an account,
   and the webhooks 404 on the tenant host, last observed in June 2026.
 - **`UserDetails.customFields` item shape**, marked

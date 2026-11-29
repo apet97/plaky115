@@ -3272,7 +3272,7 @@
       "x-plaky115-confirmation": "none"
       "x-plaky115-compact-kind": "item"
       "x-plaky115-sensitive-output": false
-      "description": "Move an item to the specified destination group."
+      "description": "Move an item to the specified destination group. Each call repositions the item: its ranking changes even when it is already in the destination group."
       "x-plaky115-usage-example":
         "title": "Move item to group"
         "description": "Move an item to the specified destination group."
@@ -3284,7 +3284,7 @@
           - "write"
         "readOnlyHint": false
         "destructiveHint": true
-        "idempotentHint": true
+        "idempotentHint": false
         "openWorldHint": true
   "/v1/public/spaces/{spaceId}/boards/{boardId}/items/{itemId}/sub-items":
     "get":

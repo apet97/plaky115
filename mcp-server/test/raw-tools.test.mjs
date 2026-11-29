@@ -203,7 +203,10 @@ test("destructiveHint is false only for additive raw tools and the destructive s
     if (tool.annotations.readOnlyHint) assert.equal(tool.annotations.destructiveHint, false, tool.name);
     if (!guarded.includes(tool.name)) assert.equal(operations.get(tool.name).confirmation, "none", tool.name);
   }
-  assert.equal(byName.get("plaky_move_item_to_group").annotations.idempotentHint, true);
+  // A repeated move changes the item's ranking, so only the creates, the upload and the move are non-idempotent.
+  assert.deepEqual(rawTools.filter((tool) => !tool.annotations.idempotentHint).map((tool) => tool.name).sort(),
+    [...additive, "plaky_move_item_to_group"].sort());
+  assert.match(byName.get("plaky_move_item_to_group").description, /Each call repositions the item: its ranking changes/);
 });
 
 test("each raw tool description carries the operation description from metadata", () => {
