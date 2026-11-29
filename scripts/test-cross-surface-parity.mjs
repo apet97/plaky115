@@ -551,6 +551,13 @@ const groupBody = (title, color = "#123456") => JSON.stringify({ title, color })
 const groupTitle = (name, title, expect) => jsonBody("createItemGroup", `title ${name}`, groupBody(title), expect);
 const moveTo = (name, literal, expect, options) =>
   jsonBody("moveItemToGroup", `itemGroupId ${name}`, `{"itemGroupId":${literal}}`, expect, options);
+const fieldValue = (name, json, expect, options) => jsonBody("updateItemField", name, json, expect, options);
+// The raw CLI command is destructive, so every probe confirms it: a rejection
+// is then a rejection of the body.
+function subscriptions(name, json, expect, options) {
+  const probe = jsonBody("overrideSubscriptions", name, json, expect, options);
+  return { ...probe, cli: [...probe.cli, "--confirm"] };
+}
 const astral = "\u{1F600}";
 const int64Max = 9223372036854775807n;
 
@@ -644,6 +651,28 @@ const BODY_PROBES = [
   jsonBody("createItemComment", 'repliesToId "7"', '{"text":"x","repliesToId":"7"}', "accept", { wire: { text: "x", repliesToId: 7 } }),
   jsonBody("createItemComment", "repliesToId null", '{"text":"x","repliesToId":null}', "reject"),
   jsonBody("updateItemComment", 'repliesToId "abc"', '{"text":"x","repliesToId":"abc"}', "reject"),
+
+  // {} clears a field, so the value must be stated. Any JSON value is one.
+  fieldValue("without value", "{}", "reject"),
+  fieldValue("with another property only", '{"other":1}', "reject"),
+  fieldValue("value null", '{"value":null}', "accept", { wire: { value: null } }),
+  fieldValue("value empty string", '{"value":""}', "accept", { wire: { value: "" } }),
+  fieldValue("value 0", '{"value":0}', "accept", { wire: { value: 0 } }),
+  fieldValue("value false", '{"value":false}', "accept", { wire: { value: false } }),
+  fieldValue("value a digit string above 2^53", '{"value":"9007199254740993"}', "accept", { wire: { value: "9007199254740993" } }),
+
+  // An omitted array removes those subscribers, so both must be stated.
+  subscriptions("without either array", "{}", "reject"),
+  subscriptions("without teamIds", '{"userIds":[]}', "reject"),
+  subscriptions("without userIds", '{"teamIds":[]}', "reject"),
+  subscriptions("two empty arrays", '{"userIds":[],"teamIds":[]}', "accept", { wire: { userIds: [], teamIds: [] } }),
+  // The decision is reject: null is not an array of IDs. MCP refuses it in the
+  // SDK's hand-written ID handling. The metadata does not yet say that these
+  // properties are ID arrays, so the generated CLI schema knows only that they
+  // are required and sends null. These two rows fail, and become "reject",
+  // when the body ID-array descriptor reaches the metadata.
+  subscriptions("userIds null (decision: reject)", '{"userIds":null,"teamIds":[]}', { mcp: "reject", cli: "accept" }, { wire: { userIds: null, teamIds: [] } }),
+  subscriptions("teamIds null (decision: reject)", '{"userIds":[],"teamIds":null}', { mcp: "reject", cli: "accept" }, { wire: { userIds: [], teamIds: null } }),
 ];
 
 // A flag is text and a JSON argument is typed. A canonical value reaches MCP as

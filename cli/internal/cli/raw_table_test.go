@@ -378,9 +378,9 @@ func rawCommandCases() []rawCase {
 		},
 		{
 			name: "override subscriptions", operationID: "overrideSubscriptions",
-			args:       []string{"override-subscriptions", "--space-id", "1", "--board-id", "2", "--item-id", "3", "--body", `{"userIds":[]}`, "--confirm"},
+			args:       []string{"override-subscriptions", "--space-id", "1", "--board-id", "2", "--item-id", "3", "--body", `{"userIds":[],"teamIds":[]}`, "--confirm"},
 			wantMethod: http.MethodPut, wantPath: "/v1/public/spaces/1/boards/2/items/3/subscriptions",
-			wantBody: map[string]any{"userIds": []any{}},
+			wantBody: map[string]any{"userIds": []any{}, "teamIds": []any{}},
 		},
 		{
 			name:        "create-item inline body",
@@ -460,10 +460,10 @@ func rawCommandCases() []rawCase {
 		},
 		{
 			name:       "update-item-field escapes its non-ID field key",
-			args:       []string{"update-item-field", "--space-id", "1", "--board-id", "2", "--item-id", "3", "--item-field-key", "status/key", "--body", `{}`},
+			args:       []string{"update-item-field", "--space-id", "1", "--board-id", "2", "--item-id", "3", "--item-field-key", "status/key", "--body", `{"value":null}`},
 			wantMethod: http.MethodPatch,
 			wantPath:   "/v1/public/spaces/1/boards/2/items/3/fields/status%2Fkey",
-			wantBody:   map[string]any{},
+			wantBody:   map[string]any{"value": nil},
 		},
 
 		{
@@ -649,6 +649,8 @@ func TestRawCommandsTableDriven(t *testing.T) {
 func TestRawBodyConstraintsApplyToEveryBodySource(t *testing.T) {
 	group := []string{"raw", "create-item-group", "--space-id", "1", "--board-id", "2"}
 	move := []string{"raw", "move-item-to-group", "--space-id", "1", "--board-id", "2", "--item-id", "3"}
+	field := []string{"raw", "update-item-field", "--space-id", "1", "--board-id", "2", "--item-id", "3", "--item-field-key", "status-1"}
+	subscriptions := []string{"raw", "override-subscriptions", "--space-id", "1", "--board-id", "2", "--item-id", "3", "--confirm"}
 	for _, test := range []struct {
 		name, body, wantErr string
 		args                []string
@@ -657,6 +659,13 @@ func TestRawBodyConstraintsApplyToEveryBodySource(t *testing.T) {
 		{name: "long title", args: group, body: `{"title":"` + strings.Repeat("a", 256) + `","color":"#123456"}`, wantErr: `"title" must have at most 255 character(s)`},
 		{name: "numeric title", args: group, body: `{"title":5,"color":"#123456"}`, wantErr: `"title" must be a string`},
 		{name: "text ID", args: move, body: `{"itemGroupId":"abc"}`, wantErr: `"itemGroupId" must be a non-negative int64 ID`},
+		// {} would clear the field, and an omitted array would remove those
+		// subscribers, so neither is sent on the caller's behalf.
+		{name: "field update without value", args: field, body: `{}`, wantErr: `"value" is required`},
+		{name: "field update with another property", args: field, body: `{"other":1}`, wantErr: `"value" is required`},
+		{name: "subscriptions without either array", args: subscriptions, body: `{}`, wantErr: `"userIds" is required`},
+		{name: "subscriptions without teamIds", args: subscriptions, body: `{"userIds":[]}`, wantErr: `"teamIds" is required`},
+		{name: "subscriptions without userIds", args: subscriptions, body: `{"teamIds":[]}`, wantErr: `"userIds" is required`},
 	} {
 		file := filepath.Join(t.TempDir(), "body.json")
 		if err := os.WriteFile(file, []byte(test.body), 0600); err != nil {
@@ -680,13 +689,24 @@ func TestRawBodyConstraintsApplyToEveryBodySource(t *testing.T) {
 		}
 	}
 
-	// An ID above 2^53 keeps every digit, as a JSON number.
-	for body, want := range map[string]string{
-		`{"itemGroupId":9223372036854775807}`:   `{"itemGroupId":9223372036854775807}`,
-		`{"itemGroupId":"9223372036854775807"}`: `{"itemGroupId":9223372036854775807}`,
-		`{"itemGroupId":9007199254740993}`:      `{"itemGroupId":9007199254740993}`,
-		`{"itemGroupId":1e3}`:                   `{"itemGroupId":1000}`,
-		`{"itemGroupId":-0}`:                    `{"itemGroupId":0}`,
+	for _, test := range []struct {
+		args       []string
+		body, want string
+	}{
+		// An ID above 2^53 keeps every digit, as a JSON number.
+		{move, `{"itemGroupId":9223372036854775807}`, `{"itemGroupId":9223372036854775807}`},
+		{move, `{"itemGroupId":"9223372036854775807"}`, `{"itemGroupId":9223372036854775807}`},
+		{move, `{"itemGroupId":9007199254740993}`, `{"itemGroupId":9007199254740993}`},
+		{move, `{"itemGroupId":1e3}`, `{"itemGroupId":1000}`},
+		{move, `{"itemGroupId":-0}`, `{"itemGroupId":0}`},
+		// A field value is sent as written whatever its type. null clears it.
+		{field, `{"value":null}`, `{"value":null}`},
+		{field, `{"value":""}`, `{"value":""}`},
+		{field, `{"value":0}`, `{"value":0}`},
+		{field, `{"value":false}`, `{"value":false}`},
+		{field, `{"value":9007199254740993}`, `{"value":9007199254740993}`},
+		// Two empty arrays state the removal of every subscriber.
+		{subscriptions, `{"userIds":[],"teamIds":[]}`, `{"teamIds":[],"userIds":[]}`},
 	} {
 		var sent string
 		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -695,11 +715,11 @@ func TestRawBodyConstraintsApplyToEveryBodySource(t *testing.T) {
 			w.Header().Set("Content-Type", "application/json")
 			_, _ = w.Write([]byte(`{"id":3}`))
 		}))
-		args := append([]string{"--api-key", "from-flag", "--server-url", server.URL}, move...)
-		_, err := executeRoot(t, append(args, "--body", body)...)
+		args := append([]string{"--api-key", "from-flag", "--server-url", server.URL}, test.args...)
+		_, err := executeRoot(t, append(args, "--body", test.body)...)
 		server.Close()
-		if err != nil || sent != want {
-			t.Fatalf("body %s was sent as %s (%v), want %s", body, sent, err, want)
+		if err != nil || sent != test.want {
+			t.Fatalf("body %s was sent as %s (%v), want %s", test.body, sent, err, test.want)
 		}
 	}
 }
