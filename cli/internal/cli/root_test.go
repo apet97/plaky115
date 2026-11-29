@@ -271,6 +271,26 @@ func TestItemsExportStreamsAndReportsExactContinuationAtItemCap(t *testing.T) {
 	}
 }
 
+func TestItemsExportResumesBeyondThePageCapNumber(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if r.URL.Query().Get("page") == "10000" {
+			_, _ = w.Write([]byte(`{"data":[{"id":1}],"hasMore":true}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"data":[{"id":2}],"hasMore":false}`))
+	}))
+	defer server.Close()
+
+	t.Setenv("PLAKY115_API_KEY", "from-env")
+	stdout, _, err := executeRootStreams(t, nil,
+		"--server-url", server.URL,
+		"items-export", "--space-id", "1", "--board-id", "2", "--page-size", "1", "--page", "10000")
+	if err != nil || stdout != "{\"id\":1}\n{\"id\":2}\n" {
+		t.Fatalf("resumed export = %q, err %v", stdout, err)
+	}
+}
+
 func TestItemsExportCSVFetchesBoardBeforeStreamingRows(t *testing.T) {
 	var order []string
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

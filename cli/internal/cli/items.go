@@ -318,7 +318,7 @@ func streamItemsExport(cmd *cobra.Command, c *plakysdk.Client, spaceID, boardID,
 		}
 	}
 
-	for {
+	for pagesRead := 1; ; pagesRead++ {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
@@ -399,7 +399,7 @@ func streamItemsExport(cmd *cobra.Command, c *plakysdk.Client, spaceID, boardID,
 		if emitted >= maxItems {
 			return exportTruncated(maxItems, maxBytes, page+1, 0)
 		}
-		if page >= maxPaginationPages {
+		if pagesRead >= maxPaginationPages {
 			return fmt.Errorf("pagination aborted after %d pages", maxPaginationPages)
 		}
 		page++
