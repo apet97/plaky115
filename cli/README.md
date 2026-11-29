@@ -170,14 +170,18 @@ raw MCP tool and states every case in which the two differ: a JSON number
 above 2^53 - 1 given as an ID, which the CLI sends exactly and raw MCP receives
 already rounded and refuses (pass such an ID to MCP as a digit string); a
 repeated object key, which the CLI refuses and raw MCP receives as the last
-value; nesting deeper than 128 levels, which the CLI refuses and raw MCP sends;
-a body larger than 16 MiB, which the CLI refuses and raw MCP sends; a number
-outside an ID that JavaScript would spell another way (`1.0`, `1E2`, `100.00`,
-`-0`), which both send as the same number, the CLI as written and raw MCP as
-`1`, `100`, `100` and `0`; an empty entry in a list of plain strings
-(`--emails ""`), which the CLI refuses and raw MCP sends as `emails=`. In every
-other row of the table the two reach the same decision and send the same
-request.
+value; nesting deeper than 128 levels, which the CLI refuses and the raw MCP
+tool does not; a body larger than 16 MiB, which the CLI refuses and the raw MCP
+tool does not; a number outside an ID that JavaScript would spell another way
+(`1.0`, `1E2`, `100.00`, `-0`), which both send as the same number, the CLI as
+written and raw MCP as `1`, `100`, `100` and `0`; a string that holds `<`, `>`,
+`&`, U+2028 or U+2029, which both send as the same string, the CLI with those
+five written as `\u` escapes; an object whose keys are not in sorted order,
+which both send as the same object, the CLI with the keys sorted and raw MCP in
+the order its client's object holds them; an empty entry in a list of plain
+strings (`--emails ""`), which the CLI refuses and raw MCP sends as `emails=`.
+In every other row of the table the two reach the same decision and send the
+same request, compared as JSON text with the keys of each object sorted.
 
 A curated write command applies the same check to the body
 it builds before it prints a
@@ -235,9 +239,10 @@ when it is at least 8 characters long. Successful response data on stdout is
 never redacted.
 
 Response data is decoded and written again, not copied byte for byte. JSON
-output sorts object keys, keeps the last of a repeated key, and writes `<`, `>`
-and `&` inside strings as `<`, `>` and `&`; a string escape that
-is not a valid surrogate pair is read as U+FFFD. A number keeps the spelling
+output sorts object keys, keeps the last of a repeated key, and writes `<`,
+`>`, `&`, U+2028 and U+2029 inside strings as `<`, `>`, `&`,
+` ` and ` `; a string escape that is not a valid surrogate pair is
+read as U+FFFD. A number keeps the spelling
 the API sent (`1.50`, `1E2`, `-0`), with one exception: an integer outside
 −(2^53−1)…2^53−1, which a JSON reader that uses doubles would round, is printed
 as a string of its exact digits (`"id": "9007199254740993"`). A CSV cell prints

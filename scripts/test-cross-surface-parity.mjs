@@ -600,6 +600,22 @@ const STATED_DIFFERENCES = Object.freeze({
       && probe.wireText.mcp !== probe.wireText.cli,
     readme: "a number outside an ID that JavaScript would spell another way",
   },
+  "string escape": {
+    reason: "both send the same string: Go's JSON encoder writes <, >, &, U+2028 and U+2029 as \\u escapes, JSON.stringify writes the characters",
+    decisions: { mcp: "accept", cli: "accept" },
+    holds: (probe) => probe.wireText.mcp === JSON.stringify(JSON.parse(probe.text)) && probe.wireText.cli !== probe.wireText.mcp
+      && /\\u(?:003c|003e|0026|2028|2029)/.test(probe.wireText.cli) && JSON.stringify(JSON.parse(probe.wireText.cli)) === probe.wireText.mcp,
+    readme: "a string that holds `<`, `>`, `&`, U+2028 or U+2029",
+  },
+  // This one applies to every body, so the engine compares the two texts with
+  // the keys of each object sorted; its rows state both texts as they are sent.
+  "object key order": {
+    reason: "both send the same object: the CLI writes its keys sorted, MCP in the order its client's object holds them, integer-like keys first",
+    decisions: { mcp: "accept", cli: "accept" },
+    holds: (probe) => probe.wireText.mcp === JSON.stringify(JSON.parse(probe.text)) && probe.wireText.cli !== probe.wireText.mcp
+      && sortKeys(probe.wireText.cli) === sortKeys(probe.wireText.mcp),
+    readme: "an object whose keys are not in sorted order",
+  },
   // The one class that is not about reading text: a flag value from an unset
   // shell variable is an empty entry, so the CLI refuses it on every list flag.
   "empty entry in a list of strings": {
@@ -613,6 +629,59 @@ const differs = (name) => {
   assert.ok(STATED_DIFFERENCES[name], `undeclared difference class ${name}`);
   return Object.freeze({ differs: name });
 };
+// The classes whose rows are sent by both surfaces with a different JSON text.
+const TEXT_CLASSES = ["number spelling", "string escape", "object key order"];
+
+// JSON text with the members of every object sorted by key and nothing else
+// changed: each string and number keeps the characters it was written with.
+// Text with whitespace between tokens is refused; neither surface writes any.
+function sortKeys(text) {
+  let at = 0;
+  const scalar = /-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?|true|false|null/y;
+  const expect = (character) => {
+    if (text[at] !== character) throw new Error(`JSON text is not compact at offset ${at}`);
+    at++;
+  };
+  const string = () => {
+    const start = at;
+    expect('"');
+    while (text[at] !== '"') at += text[at] === "\\" ? 2 : 1;
+    at++;
+    return text.slice(start, at);
+  };
+  const list = (close, member) => {
+    at++;
+    const members = [];
+    while (text[at] !== close) {
+      if (members.length) expect(",");
+      members.push(member());
+    }
+    at++;
+    return members;
+  };
+  const value = () => {
+    if (text[at] === '"') return string();
+    if (text[at] === "[") return `[${list("]", value).join(",")}]`;
+    if (text[at] === "{") {
+      const members = list("}", () => {
+        const key = string();
+        expect(":");
+        return [key, value()];
+      });
+      const order = (key) => JSON.parse(key);
+      members.sort(([a], [b]) => order(a) < order(b) ? -1 : order(a) > order(b) ? 1 : 0);
+      return `{${members.map(([key, member]) => `${key}:${member}`).join(",")}}`;
+    }
+    scalar.lastIndex = at;
+    const token = scalar.exec(text);
+    if (!token) throw new Error(`JSON text is not compact at offset ${at}`);
+    at += token[0].length;
+    return token[0];
+  };
+  const sorted = value();
+  if (at !== text.length) throw new Error(`JSON text is not compact at offset ${at}`);
+  return sorted;
+}
 const EXACT_ONLY_IN_CLI = differs("exact ID above 2^53 - 1");
 // A number in a position that is not an ID: the value of one field.
 const spelled = (literal) => {
@@ -807,6 +876,10 @@ const BODY_PROBES = [
   jsonBody("createItem", "subscribedTeamIds 5", '{"title":"x","subscribedTeamIds":5}', "reject"),
 ];
 
+// JSON escapes written out, so that this file states them without holding one.
+const escapes = (...units) => units.map((unit) => "\\" + "u" + unit).join("");
+const lineSeparators = String.fromCodePoint(0x2028, 0x2029);
+
 // What reading the JSON text decides in the CLI, beside what MCP does with the
 // value its client parsed from the same text.
 const TEXT_PROBES = [
@@ -823,6 +896,22 @@ const TEXT_PROBES = [
   fieldValue("1.5 as a JSON number", '{"value":1.5}', "accept", { wireText: '{"value":1.5}' }),
   fieldValue("100 as a JSON number", '{"value":100}', "accept", { wireText: '{"value":100}' }),
   fieldValue("1e-7 as a JSON number", '{"value":1e-7}', "accept", { wireText: '{"value":1e-7}' }),
+  // What a JSON encoder may write in more than one way: five characters are
+  // written as escapes by the CLI alone, and every other one the same by both.
+  fieldValue("a string with <, >, & and the line separators", JSON.stringify({ value: `<b>&</b> ${lineSeparators}` }), differs("string escape"), {
+    wireText: {
+      mcp: `{"value":"<b>&</b> ${lineSeparators}"}`,
+      cli: `{"value":"${escapes("003c")}b${escapes("003e", "0026", "003c")}/b${escapes("003e")} ${escapes("2028", "2029")}"}`,
+    },
+  }),
+  fieldValue("a string with a quote, a backslash, a tab, U+007F and U+00A0", JSON.stringify({ value: `"\\\t${String.fromCodePoint(0x7f, 0xa0)}` }), "accept",
+    { wireText: `{"value":"\\"\\\\\\t${String.fromCodePoint(0x7f, 0xa0)}"}` }),
+  // Whitespace between tokens is written by neither, and the CLI sorts keys.
+  fieldValue("keys out of order, written with whitespace", '{ "value" : { "b" : 1 , "a" : [ 2 , 3 ] , "": null } }', differs("object key order"),
+    { wireText: { mcp: '{"value":{"b":1,"a":[2,3],"":null}}', cli: '{"value":{"":null,"a":[2,3],"b":1}}' } }),
+  jsonBody("updateItemFields", "fields out of order", '{"string-2":"b","string-1":"a","10":"c","2":"d"}', differs("object key order"),
+    { wireText: { mcp: '{"2":"d","10":"c","string-2":"b","string-1":"a"}', cli: '{"10":"c","2":"d","string-1":"a","string-2":"b"}' } }),
+  fieldValue("keys already in sorted order", '{"value":{"a":1,"b":{"c":2,"d":3}}}', "accept", { wireText: '{"value":{"a":1,"b":{"c":2,"d":3}}}' }),
   spelled("1.0"),
   spelled("1E2"),
   spelled("100.00"),
@@ -860,7 +949,6 @@ const NON_CANONICAL_INTEGERS = ["0x10", "0b1", "0o7", "1_0", "010", "+1", "-0", 
 // request. The CLI receives the escape as JSON text; MCP receives the string a
 // JSON client decodes from it, which holds the unpaired surrogate itself. Text
 // that is well formed is sent with the same JSON text by both.
-const escapes = (...units) => units.map((unit) => "\\" + "u" + unit).join("");
 const loneHigh = escapes("d800");
 const loneLow = escapes("dc00");
 const replacementCharacter = String.fromCodePoint(0xfffd);
@@ -962,6 +1050,7 @@ test("every stated difference between raw CLI and raw MCP belongs to a declared 
     }
     const stated = STATED_DIFFERENCES[probe.expect.differs];
     assert.ok(stated, `${probe.name} names no declared class`);
+    assert.equal(typeof probe.wireText === "object", TEXT_CLASSES.includes(probe.expect.differs), `${probe.name} states two texts exactly when its class is a text class`);
     assert.ok(stated.holds(probe), `${probe.name} is not a case of "${probe.expect.differs}"`);
     rows[probe.expect.differs].push(probe.name);
   }
@@ -986,6 +1075,11 @@ test("every stated difference between raw CLI and raw MCP belongs to a declared 
       "updateItemField value -0 as a JSON number",
       "updateItemField value 1.50 as a JSON number",
       "updateItemField value [1.0,2.50] as a JSON number",
+    ],
+    "string escape": ["updateItemField a string with <, >, & and the line separators"],
+    "object key order": [
+      "updateItemField keys out of order, written with whitespace",
+      "updateItemFields fields out of order",
     ],
     "empty entry in a list of strings": ["listUsers emails with one empty entry"],
   });
@@ -1053,7 +1147,17 @@ describe("raw CLI and raw MCP reach the same decision", () => {
           `${surface} ${result.decision} with ${result.requests.length} upstream requests`);
       }
       if (cli.decision === "reject") assert.equal(cli.exitCode, 1, "a CLI validation failure exits 1");
-      if (cli.decision === "accept" && mcp.decision === "accept") assert.deepEqual(sent(cli.requests[0]), sent(mcp.requests[0]));
+      if (cli.decision === "accept" && mcp.decision === "accept") {
+        assert.deepEqual(sent(cli.requests[0]), sent(mcp.requests[0]));
+        // Parsed JSON hides spelling, escapes and whitespace, so the text of a
+        // JSON body is compared too, with the keys of each object sorted (the
+        // "object key order" class), on every row but those of a class that
+        // states a text for each surface.
+        if (cli.texts[0] !== undefined || mcp.texts[0] !== undefined) {
+          if (TEXT_CLASSES.includes(probe.expect.differs)) assert.equal(typeof probe.wireText, "object", "a row of a text class states both texts");
+          else assert.equal(sortKeys(cli.texts[0]), sortKeys(mcp.texts[0]), "the two surfaces send different JSON text for the same value");
+        }
+      }
       if (probe.wire !== undefined) {
         for (const result of [mcp, cli]) {
           if (result.decision === "accept") assert.deepEqual(result.requests[0].body, probe.wire);
