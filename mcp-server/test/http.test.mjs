@@ -410,7 +410,12 @@ test("a JSON number that overflows to Infinity is refused unattempted, never pla
   assert.match((await call("plaky_list_items", { ...board, page: "1e999" })).content[0].text, /expected number, received Infinity/);
   assert.deepEqual(writes, []);
 
-  for (const [literal, body] of [["1e308", '{"value":1e+308}'], ["null", '{"value":null}']]) {
+  // A finite integer-valued double beyond 2^53 is refused too: JSON cannot have carried it exactly.
+  const unsafe = (await call("plaky_update_item_field", field, "1e308")).structuredContent.error;
+  assert.deepEqual(unsafe.receipts.map(receipt => [receipt.status, receipt.attempted, receipt.mayHaveCommitted]), [["failed", false, false]]);
+  assert.deepEqual(writes, []);
+
+  for (const [literal, body] of [["1.5e3", '{"value":1500}'], ["0.25", '{"value":0.25}'], ["null", '{"value":null}']]) {
     assert.equal((await call("plaky_update_item_field", field, literal)).structuredContent.receipts[0].status, "completed");
     assert.equal(writes.pop(), `PATCH /v1/public/spaces/1/boards/2/items/3/fields/number-1 ${body}`);
   }
