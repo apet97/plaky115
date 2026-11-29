@@ -162,6 +162,19 @@ test("every surface probes field, comment and reaction writes on its run-owned i
   assert.match(liveSweep, /result\.isError !== true \|\| failure\?\.status !== 400 \|\| failure\.retryable !== false \|\| failure\.attempted !== true/);
 });
 
+test("the MCP write probe reads through raw tools and keeps one direct read for an oversize board", () => {
+  const section = liveSweep.slice(liveSweep.indexOf("async function mcpItemWriteSweep("), liveSweep.indexOf("async function mcpItemFileSweep("));
+  assert.match(section, /"plaky_get_board", \{ spaceId, boardId, includeRaw: true \}/);
+  assert.match(section, /"plaky_get_item", \{ \.\.\.item, includeRaw: true \}/);
+  assert.match(section, /invokeMcpTool\(client, tool, \{ \.\.\.item, \.\.\.input, includeRaw: true \}\)/);
+  assert.match(section, /invokeMcpTool\(client, tool, \{ \.\.\.comment, body: \{ text \}, includeRaw: true \}\)/);
+  assert.match(section, /"plaky_list_item_comments", \{ \.\.\.item, includeRaw: true \}/);
+  // The fake fixture cannot tell a tool read from a direct one, so the source pins the single fallback.
+  assert.equal(section.split("api(").length, 2);
+  assert.match(section, /if \(board\?\.rawOmitted === true\) \{[\s\S]{0,260}?\{ rawOmitted: true \}, SKIP_UNSUPPORTED\);\s*return \(await api\("GET", boardPath\)\)\?\.fields;/);
+  assert.ok(!liveSweep.includes("observesCommentUpdatedAt"));
+});
+
 test("SDK, CLI and MCP follow a curated dry run with exactly one explicit execution", () => {
   assert.match(liveSweep, /if \(String\(method\)\.toUpperCase\(\) !== "GET"\) writeDispatches\+\+;/);
   assert.match(liveSweep, /preview: \(body\) => bulkUpdate\(body, true, "planned", 0\)/);

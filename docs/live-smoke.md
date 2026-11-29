@@ -58,9 +58,20 @@ item or comment ID and a read-back after every write:
   throw `PlakyApiError` with status 400, the CLI must exit non-zero with a
   `--json` error envelope, and MCP must return an `isError` result whose
   receipt is `failed`, attempted, not retryable, and `mayHaveCommitted: false`.
-- The comment update must change `content` and set `updatedAt` in the thread.
-  Reactions are replaced with one `1f44d` entry and then with an empty list.
-  The deleted comment must be absent from the thread.
+- The comment update must change `content` and set `updatedAt` in the thread,
+  on every surface; each section reports the second check as
+  `updateItemComment.updatedAt`. Reactions are replaced with one `1f44d` entry
+  and then with an empty list. The deleted comment must be absent from the
+  thread.
+- The MCP section makes these checks through the raw tools with
+  `includeRaw: true`, because their default results are compact. It selects
+  the field from `plaky_get_board` (`tool plaky_get_board fields`), reads the
+  item back with `plaky_get_item` (`tool plaky_get_item fields`), requires
+  `plaky_update_item_field` to return the stored value and
+  `plaky_update_item_fields` to return the item's fields, requires
+  `plaky_update_item_comment` to return `updatedAt`, and reads the thread from
+  `plaky_list_item_comments`. `plaky_find` with `includeRaw` must show the same
+  value as the raw read (`tool plaky_find item fields`).
 - SDK, CLI, and MCP then prove a curated dry run followed by one explicit
   execution on the same item: `bulkUpdateItems` with `dryRun: true` then
   `false`; `items-bulk-update --file` with and without `--dry-run`; and
@@ -78,19 +89,20 @@ section must select the same field as the first one, so a surface that reads
 the board differently fails the run instead of skipping.
 
 `SKIP_UNSUPPORTED` marks a check that the sweep cannot make through a surface,
-so it is not counted as a pass. A passing run always reports these entries:
+so it is not counted as a pass. A passing run always reports three such
+entries: `deleteItemComment.emptyBody` on SDK, CLI, and MCP, each with
+`surfaceDiscardsVoidBody: true`. The SDK resolves a void operation to
+`undefined`, and the CLI and MCP print an `ok` receipt, so none of them hands
+the response body to its caller. Only the direct API section asserts that the
+comment delete returned an empty body.
 
-- `tool plaky_get_board fields` and `updateItemComment.updatedAt` on MCP. The
-  sweep selects the MCP field from a direct API board read and checks only the
-  comment `content`, because the compact MCP board and comment results carry a
-  field count and no `updatedAt`.
-- `deleteItemComment.emptyBody` on SDK, CLI, and MCP. Their void results are
-  `undefined` or an `ok` receipt, so only the direct API section asserts that
-  the comment delete returned an empty body.
+Two more can appear on MCP, depending on the board:
 
-MCP reads item field values through `plaky_find` with `includeRaw`. When that
-payload carries no field values, `tool plaky_find item fields` is also reported
-as `SKIP_UNSUPPORTED` and the read-back uses a direct API read.
+- `tool plaky_get_board fields` with `rawOmitted: true`, when the board payload
+  is over the 128 KiB raw bound. The sweep then selects the field from a direct
+  API board read.
+- `tool plaky_find item fields`, when the `plaky_find` payload carries no field
+  values. The read-back through `plaky_get_item` is still made.
 
 Preflight validates the key presence, numeric space/board IDs, archive
 acknowledgement, and every enabled SDK/CLI/MCP build before the first API

@@ -83,8 +83,9 @@ export function createFakePlaky({ spaceId = "1", boardId = "2", fields = DEFAULT
       if (childId !== undefined) {
         const field = fieldOf(item, decodeURIComponent(childId));
         if (!field) return json({ errorCode: 40010003, errorLabel: "UNKNOWN_ATTRIBUTE", status: 400 }, 400);
+        const before = itemView(item);
         if (!faulty("field-update-ignored", item)) field.value = body.value ?? null;
-        return json(itemView(item));
+        return json(faulty("field-update-unreported", item) ? before : itemView(item));
       }
       const unknown = Object.keys(body).some(name => !fieldOf(item, name));
       if (!unknown || faulty("rejected-update-applied", item)) {
@@ -143,7 +144,10 @@ export function createFakePlaky({ spaceId = "1", boardId = "2", fields = DEFAULT
       return json({ reactions: comment.reactionMap });
     }
     if (leaf === undefined && method === "PUT") {
-      if (!faulty("comment-update-ignored", item)) Object.assign(comment, { content: body.text, updatedAt: new Date().toISOString() });
+      if (!faulty("comment-update-ignored", item)) {
+        comment.content = body.text;
+        if (!faulty("comment-updated-at-missing", item)) comment.updatedAt = new Date().toISOString();
+      }
       return json(comment);
     }
     if (leaf === undefined && method === "DELETE") {

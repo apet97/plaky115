@@ -251,8 +251,7 @@ async function probeItemWrites(surface, itemId, commentId, adapter) {
   ]) {
     if (typeof adapter[hook] !== "function") throw new Error(`${surface} item write probe is missing ${hook}`);
   }
-  if (typeof adapter.observesCommentUpdatedAt !== "boolean" || typeof adapter.observesEmptyDeleteBody !== "boolean"
-    || (surface !== "api" && !adapter.curated)) {
+  if (typeof adapter.observesEmptyDeleteBody !== "boolean" || (surface !== "api" && !adapter.curated)) {
     throw new Error(`${surface} item write probe is incomplete`);
   }
   assertRunOwned(surface, "items", itemId);
@@ -309,11 +308,11 @@ async function probeItemWrites(surface, itemId, commentId, adapter) {
   await attemptProbeMutation("updateItemComment", commentId, () => adapter.updateComment(text));
   const updated = await findComment();
   if (updated?.content !== text) throw new Error(`${surface} updateItemComment was not reflected by the thread`);
-  if (adapter.observesCommentUpdatedAt && (typeof updated.updatedAt !== "string" || updated.updatedAt === "")) {
+  if (typeof updated.updatedAt !== "string" || updated.updatedAt === "") {
     throw new Error(`${surface} updateItemComment did not set updatedAt`);
   }
   record(surface, "updateItemComment", { commentId });
-  if (!adapter.observesCommentUpdatedAt) record(surface, "updateItemComment.updatedAt", { commentId }, SKIP_UNSUPPORTED);
+  record(surface, "updateItemComment.updatedAt", { commentId });
 
   const reactionMap = (response) => {
     const reactions = response?.reactions;
@@ -338,7 +337,11 @@ async function probeItemWrites(surface, itemId, commentId, adapter) {
   if (await findComment()) throw new Error(`${surface} deleted comment is still in the thread`);
   forgetArtifact("comments", commentId);
   record(surface, "deleteItemComment", { commentId });
-  if (!adapter.observesEmptyDeleteBody) record(surface, "deleteItemComment.emptyBody", { commentId }, SKIP_UNSUPPORTED);
+  // The SDK resolves a void operation to undefined, and the CLI and MCP print an ok receipt:
+  // none of them hands the response body to its caller, so only the direct API can assert it is empty.
+  if (!adapter.observesEmptyDeleteBody) {
+    record(surface, "deleteItemComment.emptyBody", { commentId, surfaceDiscardsVoidBody: true }, SKIP_UNSUPPORTED);
+  }
 }
 
 async function deleteItemGroupWithVerification(itemGroupId, remove) {
@@ -460,7 +463,6 @@ async function directAPIItemWriteSweep(itemId, commentId) {
   const itemPath = `${boardPath}/items/${itemId}`;
   const commentPath = `${itemPath}/comments/${commentId}`;
   await probeItemWrites("api", itemId, commentId, {
-    observesCommentUpdatedAt: true,
     observesEmptyDeleteBody: true,
     readBoardFields: async () => (await api("GET", boardPath))?.fields,
     readItem: () => api("GET", itemPath),
@@ -621,7 +623,6 @@ async function sdkItemWriteSweep(client, sdk, itemId, commentId) {
     return { receipts: receipts.length, writes };
   };
   await probeItemWrites("sdk", itemId, commentId, {
-    observesCommentUpdatedAt: true,
     observesEmptyDeleteBody: false,
     readBoardFields: async () => (await client.boards.get(scope)).fields,
     readItem: () => client.items.get(item),
@@ -775,7 +776,6 @@ async function cliItemWriteSweep(bin, env, itemId, commentId) {
   };
   try {
     await probeItemWrites("cli", itemId, commentId, {
-      observesCommentUpdatedAt: true,
       observesEmptyDeleteBody: false,
       readBoardFields: async () => (await runCLIParsed(bin, ["raw", "get-board", ...base], env))?.fields,
       readItem: () => runCLIParsed(bin, ["raw", "get-item", ...item], env),
@@ -1033,14 +1033,42 @@ async function mcpItemWriteSweep(client, itemId, itemTitle, commentId) {
   };
   let plannedInput;
   let findsItemFields;
+  let readsItemFields = false;
+  // Raw tools are compact by default; includeRaw adds the payload that the checks below read.
+  const rawOf = (result, tool) => {
+    if (!result?.raw || typeof result.raw !== "object") throw new Error(`mcp ${tool} with includeRaw did not return its payload`);
+    return result.raw;
+  };
+  const storedFields = (result, tool) => {
+    const { fields } = rawOf(result, tool);
+    if (!Array.isArray(fields)) throw new Error(`mcp ${tool} with includeRaw did not return the item's fields`);
+    return fields;
+  };
+  const updateStored = async (tool, input, expected) => {
+    const fields = storedFields(await invokeMcpTool(client, tool, { ...item, ...input, includeRaw: true }), tool);
+    for (const [key, value] of Object.entries(expected)) {
+      if (!Object.is(fields.find(entry => entry?.key === key)?.value, value)) {
+        throw new Error(`mcp ${tool} did not return the stored field value`);
+      }
+    }
+  };
   await probeItemWrites("mcp", itemId, commentId, {
-    observesCommentUpdatedAt: false,
     observesEmptyDeleteBody: false,
     readBoardFields: async () => {
-      record("mcp", "tool plaky_get_board fields", {}, SKIP_UNSUPPORTED);
-      return (await api("GET", boardPath))?.fields;
+      const board = await invokeMcpTool(client, "plaky_get_board", { spaceId, boardId, includeRaw: true });
+      if (board?.rawOmitted === true) {
+        // A board payload over the raw size bound is not returned, so the tool cannot show the field definitions.
+        record("mcp", "tool plaky_get_board fields", { rawOmitted: true }, SKIP_UNSUPPORTED);
+        return (await api("GET", boardPath))?.fields;
+      }
+      const { fields } = rawOf(board, "plaky_get_board");
+      record("mcp", "tool plaky_get_board fields", { count: Array.isArray(fields) ? fields.length : 0 });
+      return fields;
     },
     readItem: async () => {
+      const fields = storedFields(await invokeMcpTool(client, "plaky_get_item", { ...item, includeRaw: true }), "plaky_get_item");
+      if (!readsItemFields) record("mcp", "tool plaky_get_item fields", { count: fields.length });
+      readsItemFields = true;
       if (findsItemFields !== false) {
         const found = await invokeMcpTool(client, "plaky_find", {
           type: "item", spaceId, boardId, query: itemTitle, limit: 1000, includeRaw: true,
@@ -1049,12 +1077,17 @@ async function mcpItemWriteSweep(client, itemId, itemTitle, commentId) {
         const available = Array.isArray(raw?.fields);
         if (findsItemFields === undefined) record("mcp", "tool plaky_find item fields", {}, available ? undefined : SKIP_UNSUPPORTED);
         findsItemFields = available;
-        if (available) return raw;
+        // The curated search must show the same stored value as the raw read.
+        const value = (list) => list.find(entry => entry?.key === probeField.key)?.value;
+        if (available && !Object.is(value(raw.fields), value(fields))) {
+          throw new Error("mcp plaky_find and plaky_get_item disagree on the probe field value");
+        }
       }
-      return api("GET", `${boardPath}/items/${itemId}`);
+      return { fields };
     },
-    updateField: (key, body) => invokeMcpTool(client, "plaky_update_item_field", { ...item, itemFieldKey: key, body }),
-    updateFields: (body) => invokeMcpTool(client, "plaky_update_item_fields", { ...item, body }),
+    updateField: (key, body) => updateStored("plaky_update_item_field", { itemFieldKey: key, body }, { [key]: body.value }),
+    // The multi-field response is only known to carry the item; the read-back checks its value.
+    updateFields: (body) => updateStored("plaky_update_item_fields", { body }, {}),
     rejectFields: async (body) => {
       assertDispatchAllowed();
       const result = await client.callTool({ name: "plaky_update_item_fields", arguments: { ...item, body } });
@@ -1066,8 +1099,12 @@ async function mcpItemWriteSweep(client, itemId, itemTitle, commentId) {
         throw new Error("mcp did not report the rejected field update as a failed, attempted, non-retryable receipt");
       }
     },
-    updateComment: (text) => invokeMcpTool(client, "plaky_update_item_comment", { ...comment, body: { text } }),
-    readComments: async () => (await invokeMcpTool(client, "plaky_list_item_comments", item))?.data,
+    updateComment: async (text) => {
+      const tool = "plaky_update_item_comment";
+      const { updatedAt } = rawOf(await invokeMcpTool(client, tool, { ...comment, body: { text }, includeRaw: true }), tool);
+      if (typeof updatedAt !== "string" || updatedAt === "") throw new Error(`mcp ${tool} did not return updatedAt`);
+    },
+    readComments: async () => rawOf(await invokeMcpTool(client, "plaky_list_item_comments", { ...item, includeRaw: true }), "plaky_list_item_comments"),
     replaceReactions: (reactions) => invokeMcpTool(client, "plaky_replace_comment_reactions", { ...comment, body: { reactions } }),
     deleteComment: async () => {
       assertOkReceipt(await invokeMcpTool(client, "plaky_delete_item_comment", comment), "mcp comment delete");
