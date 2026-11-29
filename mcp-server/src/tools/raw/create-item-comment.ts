@@ -12,7 +12,7 @@ const args = z.strictObject({
   body: exactJson(z.looseObject({ text: z.string().min(1) })).describe("JSON request body for Create item comment."),
   includeRaw: z.boolean().describe("Also return the original API payload as raw. When it exceeds the raw size bound, rawOmitted: true is returned instead.").optional(),
 });
-const rawOutput = z.looseObject({ id: z.unknown(), reactions: z.array(z.unknown()).optional(), replies: z.array(z.unknown()).optional() });
+const rawOutput = z.looseObject({ id: z.unknown(), reactions: z.array(z.unknown()).nullish(), replies: z.array(z.unknown()).nullish() });
 const output = rawOutput.extend({ receipts: z.array(z.unknown()) });
 
 export const createItemCommentTool: McpToolDefinition = {

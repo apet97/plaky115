@@ -9,7 +9,7 @@ const args = z.strictObject({
   expand: z.array(z.enum(["board"])).describe("Comma-separated list of relationships to be expanded into full objects.").optional(),
   includeRaw: z.boolean().describe("Also return the original API payload as raw. When it exceeds the raw size bound, rawOmitted: true is returned instead.").optional(),
 });
-const rawOutput = z.looseObject({ boards: z.array(z.unknown()).optional() });
+const rawOutput = z.looseObject({ boards: z.array(z.unknown()).nullish() });
 const output = rawOutput;
 
 export const getSpaceTool: McpToolDefinition = {

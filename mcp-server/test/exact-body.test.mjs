@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { z } from "zod";
 import metadata from "../../openapi/plaky115-operation-metadata.json" with { type: "json" };
 import { createPlakyHttpHandler } from "../esm/server/index.js";
+import { rawTools } from "../esm/tools/raw/index.js";
 import { MUTATION_WORKFLOW_IDS } from "../esm/tools/curated/workflow-schemas.js";
 
 const token = "exact-body-bearer-fixture-value";
@@ -137,3 +139,72 @@ test("a body number the server cannot have read exactly is refused, and every ex
   assert.deepEqual(upstream, exact.map((literal) => `PATCH /v1/public/spaces/1/boards/2/items/3/fields/number-1 {"value":${JSON.stringify(JSON.parse(literal))}}`));
 });
 
+test("a completed write whose response has null in an optional array stays completed and keeps its created ID", async (t) => {
+  const replies = {
+    plaky_create_item: () => Response.json({ id: 31, title: "t", fields: null }, { status: 201 }),
+    plaky_create_item_comment: () => Response.json({ id: 32, content: "c", reactions: null, replies: null }),
+    plaky_update_item_field: () => Response.json({ id: 3, title: "t", fields: null }),
+    plaky_update_item_fields: () => Response.json({ id: 3, title: "t", fields: null }),
+    plaky_update_item_comment: () => Response.json({ id: 32, content: "c", reactions: null, replies: null }),
+  };
+  let current;
+  const { call, upstream } = await harness(t, () => replies[current]());
+  const item = { ...board, itemId: "3" };
+  const comment = { ...item, itemCommentId: "32" };
+  for (const [name, args, targetIds] of [
+    ["plaky_create_item", { ...board, body: { title: "t" } }, { spaceId: "1", boardId: "2", itemId: "31" }],
+    ["plaky_create_item_comment", { ...item, body: { text: "c" } }, { spaceId: "1", boardId: "2", itemId: "3", itemCommentId: "32" }],
+    ["plaky_update_item_field", { ...item, itemFieldKey: "f", body: { value: "x" } }, { spaceId: "1", boardId: "2", itemId: "3" }],
+    ["plaky_update_item_fields", { ...item, body: { f: "x" } }, { spaceId: "1", boardId: "2", itemId: "3" }],
+    ["plaky_update_item_comment", { ...comment, body: { text: "c" } }, { spaceId: "1", boardId: "2", itemId: "3", itemCommentId: "32" }],
+  ]) {
+    current = name;
+    for (const includeRaw of [false, true]) {
+      const result = await call(name, { ...args, includeRaw });
+      assert.equal(result.isError, undefined, `${name} ${JSON.stringify(result.structuredContent)}`);
+      assert.deepEqual(result.structuredContent.receipts.map((receipt) => [receipt.status, receipt.attempted, receipt.mayHaveCommitted, receipt.targetIds]),
+        [["completed", true, false, targetIds]], name);
+    }
+  }
+  assert.equal(upstream.length, 10);
+});
+
+test("every operation that declares an optional response array accepts null there, in validation and in its published schema", async (t) => {
+  const declaring = metadata.operations.filter((operation) => operation.success.optionalArrayProperties?.length > 0);
+  assert.deepEqual(declaring.map((operation) => operation.operationId).sort(), [
+    "createItem", "createItemComment", "getBoard", "getItem", "getSpace", "getSubscriptions", "getTeam",
+    "moveItemToGroup", "updateItemComment", "updateItemField", "updateItemFields",
+  ]);
+  let current;
+  const { call } = await harness(t, () => Response.json(
+    { id: 7, ...Object.fromEntries(current.success.optionalArrayProperties.map((name) => [name, null])) },
+    { status: current.success.status },
+  ));
+  const bodies = { createItem: { title: "t" }, createItemComment: { text: "c" }, updateItemComment: { text: "c" },
+    updateItemField: { value: "x" }, updateItemFields: { f: "x" }, moveItemToGroup: { itemGroupId: "9" } };
+  for (const operation of declaring) {
+    current = operation;
+    const args = rawArguments(operation, bodies[operation.operationId]);
+    if (args.body === undefined) delete args.body;
+    const result = await call(operation.mcpName, args);
+    assert.equal(result.isError, undefined, `${operation.mcpName} ${JSON.stringify(result.structuredContent ?? result.content)}`);
+    const published = z.toJSONSchema(rawTools.find((tool) => tool.name === operation.mcpName).outputSchema, { io: "output" });
+    for (const name of operation.success.optionalArrayProperties) {
+      assert.deepEqual(published.properties[name], { anyOf: [{ type: "array", items: {} }, { type: "null" }] }, `${operation.mcpName} ${name}`);
+      assert.ok(!(published.required ?? []).includes(name), `${operation.mcpName} ${name}`);
+    }
+  }
+});
+
+test("a write response without its created ID, or with a non-array in an array position, is still ambiguous", async (t) => {
+  let reply;
+  const { call } = await harness(t, () => reply);
+  for (const body of [{ title: "t", fields: null }, { id: 31, fields: "not-an-array" }, { id: 31.5, fields: null }]) {
+    reply = Response.json(body, { status: 201 });
+    const result = await call("plaky_create_item", { ...board, body: { title: "t" } });
+    assert.equal(result.isError, true, JSON.stringify(body));
+    const [receipt] = result.structuredContent.error.receipts;
+    assert.deepEqual([receipt.status, receipt.attempted, receipt.mayHaveCommitted, receipt.targetIds.itemId],
+      ["ambiguous", true, true, undefined], JSON.stringify(body));
+  }
+});

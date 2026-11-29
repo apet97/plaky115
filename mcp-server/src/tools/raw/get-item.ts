@@ -11,7 +11,7 @@ const args = z.strictObject({
   expand: z.array(z.enum(["space","board","group","createdBy","parent","subscriptions","fields"])).describe("Comma-separated list of relationships to expand into full objects instead of IDs.").optional(),
   includeRaw: z.boolean().describe("Also return the original API payload as raw. When it exceeds the raw size bound, rawOmitted: true is returned instead.").optional(),
 });
-const rawOutput = z.looseObject({ fields: z.array(z.unknown()).optional() });
+const rawOutput = z.looseObject({ fields: z.array(z.unknown()).nullish() });
 const output = rawOutput;
 
 export const getItemTool: McpToolDefinition = {

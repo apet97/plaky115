@@ -9,7 +9,7 @@ const args = z.strictObject({
   boardId: int64Id.describe("Represents unique board identifier across the system."),
   includeRaw: z.boolean().describe("Also return the original API payload as raw. When it exceeds the raw size bound, rawOmitted: true is returned instead.").optional(),
 });
-const rawOutput = z.looseObject({ fields: z.array(z.unknown()).optional(), groups: z.array(z.unknown()).optional() });
+const rawOutput = z.looseObject({ fields: z.array(z.unknown()).nullish(), groups: z.array(z.unknown()).nullish() });
 const output = rawOutput;
 
 export const getBoardTool: McpToolDefinition = {

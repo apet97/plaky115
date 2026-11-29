@@ -13,7 +13,7 @@ const args = z.strictObject({
   body: exactJson(z.looseObject({ value: z.unknown().nonoptional() })).describe("JSON request body for Update one item field."),
   includeRaw: z.boolean().describe("Also return the original API payload as raw. When it exceeds the raw size bound, rawOmitted: true is returned instead.").optional(),
 });
-const rawOutput = z.looseObject({ fields: z.array(z.unknown()).optional() });
+const rawOutput = z.looseObject({ fields: z.array(z.unknown()).nullish() });
 const output = rawOutput.extend({ receipts: z.array(z.unknown()) });
 
 export const updateItemFieldTool: McpToolDefinition = {

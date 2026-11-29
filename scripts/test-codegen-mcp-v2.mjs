@@ -346,6 +346,26 @@ test("every raw tool with a JSON body checks the caller's own body before any sc
   ]);
 });
 
+test("an optional response array accepts null, and a required property and the created ID stay as they were", () => {
+  const source = buildRawToolModule(operation({
+    // createItem is one of the four operations with a receipt key for its created ID.
+    operationId: "createItem", method: "POST", path: "/v1/widgets",
+    request: { kind: "json", required: true, mediaType: "application/json", requiredProperties: [] },
+    success: {
+      status: 201, kind: "json-object", mediaType: "application/json", rootKind: "object", requiredProperties: ["owner"],
+      optionalArrayProperties: ["fields", "tags"], createdIdPointer: "$.id",
+    },
+    scopes: ["write"], readOnly: false, idempotent: false, mutation: true, bodyRequired: true,
+  }));
+  assert.match(source, /^const rawOutput = z\.looseObject\(\{ owner: z\.unknown\(\), id: z\.unknown\(\), fields: z\.array\(z\.unknown\(\)\)\.nullish\(\), tags: z\.array\(z\.unknown\(\)\)\.nullish\(\) \}\);$/m);
+  assert.match(source, /^ {10}requireCreatedId: true,$/m);
+  // The validator still runs inside the attempt, after the response and before the receipt is completed.
+  assert.match(source, /\}, ctx\.requestOptions\);\n {8}rawOutput\.parse\(result\);\n {8}return result;\n {6}\},\n {4}\}\);/);
+  for (const entry of metadataOperations) {
+    assert.ok(!/z\.array\(z\.unknown\(\)\)\.optional\(\)/.test(buildRawToolModule(entry)), entry.operationId);
+  }
+});
+
 test("the SDK body serializer names exactly the body ID properties that the metadata declares", () => {
   // The SDK writes each named property as exact JSON integers and takes a name ending in "Ids" as an array.
   const sdk = readFileSync(join(root, "sdk/src/runtime/internal/request-builders.ts"), "utf8");

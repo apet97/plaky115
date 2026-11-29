@@ -7,7 +7,7 @@ import type { McpToolDefinition } from "../../runtime/types.js";
 const args = z.strictObject({
   teamId: int64Id.describe("Represents unique team identifier across the system."),
 });
-const rawOutput = z.looseObject({ members: z.array(z.unknown()).optional() });
+const rawOutput = z.looseObject({ members: z.array(z.unknown()).nullish() });
 const output = rawOutput;
 
 export const getTeamTool: McpToolDefinition = {

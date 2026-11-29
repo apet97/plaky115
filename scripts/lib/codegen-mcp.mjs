@@ -281,7 +281,9 @@ function responseObjectSchema(descriptor) {
     }
     return `${propertyKey(property)}: z.unknown()`;
   });
-  for (const name of descriptor.optionalArrayProperties) fields.push(`${propertyKey(name)}: z.array(z.unknown()).optional()`);
+  // The API spells an absent optional value as null in several places, so null is accepted where absence is:
+  // a completed write must not turn ambiguous over a property the receipt does not depend on.
+  for (const name of descriptor.optionalArrayProperties) fields.push(`${propertyKey(name)}: z.array(z.unknown()).nullish()`);
   if (descriptor.sensitiveLink) fields.push("expiresInSeconds: z.union([z.string(), z.number()]).refine(value => int64Id.safeParse(value).success).optional()");
   const properties = fields.length === 0 ? "" : ` ${fields.join(", ")} `;
   return `z.looseObject({${properties}})`;
