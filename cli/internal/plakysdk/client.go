@@ -221,6 +221,21 @@ func validateResponseShape(operationID, kind string, value any, requiredProperti
 	return nil
 }
 
+// ValidateOptionalArrays checks that each named property of a decoded response
+// object is an array when it is present. A failure is a response-contract
+// failure, like one from ValidateResponseShape.
+func ValidateOptionalArrays(operationID string, value any, properties ...string) error {
+	record, _ := value.(map[string]any)
+	for _, property := range properties {
+		if entry, present := record[property]; present {
+			if _, ok := entry.([]any); !ok {
+				return &responseFailure{fmt.Errorf("%s: %s must be an array", operationID, property)}
+			}
+		}
+	}
+	return nil
+}
+
 func canonicalResponseInt(value any) bool {
 	var raw string
 	switch v := value.(type) {

@@ -95,10 +95,9 @@ export function buildGoOperations(ops) {
   const hasPath = descriptors.some(({ pathParameters }) => pathParameters.length > 0);
   lines.push(`import (`);
   if (ops.length) lines.push(`\t"context"`);
-  const validatesPathOrResponse = descriptors.some(({ pathParameters, optionalArrayProperties }) =>
-    pathParameters.some(parameter => !isInt64(parameter)) || optionalArrayProperties.length > 0);
+  const validatesPath = descriptors.some(({ pathParameters }) => pathParameters.some(parameter => !isInt64(parameter)));
   const formatsQuery = queries.some(({ schema }) => schema.enum || schema.uniqueItems || schema.items?.enum || ["integer", "boolean", "number"].includes(schema.type));
-  if (validatesPathOrResponse || formatsQuery) lines.push(`\t"fmt"`);
+  if (validatesPath || formatsQuery) lines.push(`\t"fmt"`);
   if (hasPath || queries.length) lines.push(`\t"net/url"`);
   if (hasPath || queries.some((p) => p.schema.type === "array" && p.explode === false)) lines.push(`\t"strings"`);
   lines.push(`)`);
@@ -150,10 +149,9 @@ export function buildGoOperations(ops) {
       lines.push(`\t\treturn nil, err`);
       lines.push(`\t}`);
       if (descriptor.optionalArrayProperties.length) {
-        lines.push(`  for _, key := range ${goStringSlice(descriptor.optionalArrayProperties)} {`,
-          "    if value, present := out.(map[string]any)[key]; present {",
-          `      if _, ok := value.([]any); !ok { return nil, fmt.Errorf("${op.operationId}: %s must be an array", key) }`,
-          "    }", "  }");
+        lines.push(`\tif err := ValidateOptionalArrays(${JSON.stringify(op.operationId)}, out${goStringArguments(descriptor.optionalArrayProperties)}); err != nil {`);
+        lines.push(`\t\treturn nil, err`);
+        lines.push(`\t}`);
       }
       lines.push(`\treturn out, nil`);
     }

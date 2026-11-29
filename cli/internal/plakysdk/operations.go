@@ -86,12 +86,8 @@ func (c *Client) GetSpace(ctx context.Context, opts GetSpaceOptions) (any, error
 	if err := ValidateResponseShape("getSpace", "json-object", out, []string{}, false, false); err != nil {
 		return nil, err
 	}
-	for _, key := range []string{"boards"} {
-		if value, present := out.(map[string]any)[key]; present {
-			if _, ok := value.([]any); !ok {
-				return nil, fmt.Errorf("getSpace: %s must be an array", key)
-			}
-		}
+	if err := ValidateOptionalArrays("getSpace", out, "boards"); err != nil {
+		return nil, err
 	}
 	return out, nil
 }
@@ -159,12 +155,8 @@ func (c *Client) GetBoard(ctx context.Context, opts GetBoardOptions) (any, error
 	if err := ValidateResponseShape("getBoard", "json-object", out, []string{}, false, false); err != nil {
 		return nil, err
 	}
-	for _, key := range []string{"fields", "groups"} {
-		if value, present := out.(map[string]any)[key]; present {
-			if _, ok := value.([]any); !ok {
-				return nil, fmt.Errorf("getBoard: %s must be an array", key)
-			}
-		}
+	if err := ValidateOptionalArrays("getBoard", out, "fields", "groups"); err != nil {
+		return nil, err
 	}
 	return out, nil
 }
@@ -456,12 +448,8 @@ func (c *Client) CreateItem(ctx context.Context, opts CreateItemOptions) (any, e
 	if err := ValidateResponseShape("createItem", "json-object", out, []string{}, true, false); err != nil {
 		return nil, err
 	}
-	for _, key := range []string{"fields"} {
-		if value, present := out.(map[string]any)[key]; present {
-			if _, ok := value.([]any); !ok {
-				return nil, fmt.Errorf("createItem: %s must be an array", key)
-			}
-		}
+	if err := ValidateOptionalArrays("createItem", out, "fields"); err != nil {
+		return nil, err
 	}
 	return out, nil
 }
@@ -527,12 +515,8 @@ func (c *Client) GetItem(ctx context.Context, opts GetItemOptions) (any, error) 
 	if err := ValidateResponseShape("getItem", "json-object", out, []string{}, false, false); err != nil {
 		return nil, err
 	}
-	for _, key := range []string{"fields"} {
-		if value, present := out.(map[string]any)[key]; present {
-			if _, ok := value.([]any); !ok {
-				return nil, fmt.Errorf("getItem: %s must be an array", key)
-			}
-		}
+	if err := ValidateOptionalArrays("getItem", out, "fields"); err != nil {
+		return nil, err
 	}
 	return out, nil
 }
@@ -597,12 +581,8 @@ func (c *Client) CreateItemComment(ctx context.Context, opts CreateItemCommentOp
 	if err := ValidateResponseShape("createItemComment", "json-object", out, []string{}, true, false); err != nil {
 		return nil, err
 	}
-	for _, key := range []string{"reactions", "replies"} {
-		if value, present := out.(map[string]any)[key]; present {
-			if _, ok := value.([]any); !ok {
-				return nil, fmt.Errorf("createItemComment: %s must be an array", key)
-			}
-		}
+	if err := ValidateOptionalArrays("createItemComment", out, "reactions", "replies"); err != nil {
+		return nil, err
 	}
 	return out, nil
 }
@@ -668,12 +648,8 @@ func (c *Client) UpdateItemComment(ctx context.Context, opts UpdateItemCommentOp
 	if err := ValidateResponseShape("updateItemComment", "json-object", out, []string{}, false, false); err != nil {
 		return nil, err
 	}
-	for _, key := range []string{"reactions", "replies"} {
-		if value, present := out.(map[string]any)[key]; present {
-			if _, ok := value.([]any); !ok {
-				return nil, fmt.Errorf("updateItemComment: %s must be an array", key)
-			}
-		}
+	if err := ValidateOptionalArrays("updateItemComment", out, "reactions", "replies"); err != nil {
+		return nil, err
 	}
 	return out, nil
 }
@@ -752,12 +728,8 @@ func (c *Client) UpdateItemFields(ctx context.Context, opts UpdateItemFieldsOpti
 	if err := ValidateResponseShape("updateItemFields", "json-object", out, []string{}, false, false); err != nil {
 		return nil, err
 	}
-	for _, key := range []string{"fields"} {
-		if value, present := out.(map[string]any)[key]; present {
-			if _, ok := value.([]any); !ok {
-				return nil, fmt.Errorf("updateItemFields: %s must be an array", key)
-			}
-		}
+	if err := ValidateOptionalArrays("updateItemFields", out, "fields"); err != nil {
+		return nil, err
 	}
 	return out, nil
 }
@@ -799,12 +771,8 @@ func (c *Client) UpdateItemField(ctx context.Context, opts UpdateItemFieldOption
 	if err := ValidateResponseShape("updateItemField", "json-object", out, []string{}, false, false); err != nil {
 		return nil, err
 	}
-	for _, key := range []string{"fields"} {
-		if value, present := out.(map[string]any)[key]; present {
-			if _, ok := value.([]any); !ok {
-				return nil, fmt.Errorf("updateItemField: %s must be an array", key)
-			}
-		}
+	if err := ValidateOptionalArrays("updateItemField", out, "fields"); err != nil {
+		return nil, err
 	}
 	return out, nil
 }
@@ -1032,12 +1000,8 @@ func (c *Client) MoveItemToGroup(ctx context.Context, opts MoveItemToGroupOption
 	if err := ValidateResponseShape("moveItemToGroup", "json-object", out, []string{}, false, false); err != nil {
 		return nil, err
 	}
-	for _, key := range []string{"fields"} {
-		if value, present := out.(map[string]any)[key]; present {
-			if _, ok := value.([]any); !ok {
-				return nil, fmt.Errorf("moveItemToGroup: %s must be an array", key)
-			}
-		}
+	if err := ValidateOptionalArrays("moveItemToGroup", out, "fields"); err != nil {
+		return nil, err
 	}
 	return out, nil
 }
@@ -1132,12 +1096,8 @@ func (c *Client) GetSubscriptions(ctx context.Context, opts GetSubscriptionsOpti
 	if err := ValidateResponseShape("getSubscriptions", "json-object", out, []string{}, false, false); err != nil {
 		return nil, err
 	}
-	for _, key := range []string{"teams", "users"} {
-		if value, present := out.(map[string]any)[key]; present {
-			if _, ok := value.([]any); !ok {
-				return nil, fmt.Errorf("getSubscriptions: %s must be an array", key)
-			}
-		}
+	if err := ValidateOptionalArrays("getSubscriptions", out, "teams", "users"); err != nil {
+		return nil, err
 	}
 	return out, nil
 }
@@ -1228,12 +1188,8 @@ func (c *Client) GetTeam(ctx context.Context, opts GetTeamOptions) (any, error) 
 	if err := ValidateResponseShape("getTeam", "json-object", out, []string{}, false, false); err != nil {
 		return nil, err
 	}
-	for _, key := range []string{"members"} {
-		if value, present := out.(map[string]any)[key]; present {
-			if _, ok := value.([]any); !ok {
-				return nil, fmt.Errorf("getTeam: %s must be an array", key)
-			}
-		}
+	if err := ValidateOptionalArrays("getTeam", out, "members"); err != nil {
+		return nil, err
 	}
 	return out, nil
 }

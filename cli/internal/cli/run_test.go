@@ -290,6 +290,64 @@ func TestRunExitCodesSeparateLocalAPIAndUncertainWriteFailures(t *testing.T) {
 	}
 }
 
+// Every generated per-field response check: a read that fails one is a failed
+// API exchange (3), and a write that fails one was already sent (4).
+func TestRunExitStatusOfGeneratedResponseFieldChecks(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/items") {
+			w.WriteHeader(http.StatusCreated)
+		}
+		_, _ = w.Write([]byte(`{"id":1,"boards":5,"fields":5,"groups":5,"reactions":5,"replies":5,"teams":5,"users":5,"members":5}`))
+	}))
+	defer server.Close()
+	t.Setenv("PLAKY115_API_KEY", "from-env")
+	t.Setenv("PLAKY115_API_KEY_AUTH", "")
+
+	item := []string{"--space-id", "1", "--board-id", "2", "--item-id", "3"}
+	with := func(command string, flags ...string) []string {
+		return append(append([]string{"raw", command}, item...), flags...)
+	}
+	for _, test := range []struct {
+		args    []string
+		code    int
+		message string
+	}{
+		{[]string{"raw", "get-space", "--space-id", "1"}, ExitAPI, "getSpace: boards must be an array"},
+		{[]string{"raw", "get-board", "--space-id", "1", "--board-id", "2"}, ExitAPI, "getBoard: fields must be an array"},
+		{with("get-item"), ExitAPI, "getItem: fields must be an array"},
+		{with("get-subscriptions"), ExitAPI, "getSubscriptions: teams must be an array"},
+		{[]string{"raw", "get-team", "--team-id", "7"}, ExitAPI, "getTeam: members must be an array"},
+		{[]string{"raw", "create-item", "--space-id", "1", "--board-id", "2", "--body", `{"title":"x"}`}, ExitUncertainWrite, "createItem: fields must be an array"},
+		{with("create-item-comment", "--body", `{"text":"x"}`), ExitUncertainWrite, "createItemComment: reactions must be an array"},
+		{with("update-item-comment", "--item-comment-id", "4", "--body", `{"text":"x"}`), ExitUncertainWrite, "updateItemComment: reactions must be an array"},
+		{with("update-item-fields", "--body", `{}`), ExitUncertainWrite, "updateItemFields: fields must be an array"},
+		{with("update-item-field", "--item-field-key", "F1", "--body", `{"value":1}`), ExitUncertainWrite, "updateItemField: fields must be an array"},
+		{with("move-item-to-group", "--body", `{"itemGroupId":5}`), ExitUncertainWrite, "moveItemToGroup: fields must be an array"},
+	} {
+		t.Run(test.args[1], func(t *testing.T) {
+			var stdout, stderr bytes.Buffer
+			code := Run(append([]string{"--json", "--max-retries", "0", "--server-url", server.URL}, test.args...), &stdout, &stderr)
+			var envelope struct {
+				Error struct {
+					Message          string `json:"message"`
+					Attempted        *bool  `json:"attempted"`
+					MayHaveCommitted *bool  `json:"mayHaveCommitted"`
+				} `json:"error"`
+			}
+			if err := json.Unmarshal(stderr.Bytes(), &envelope); err != nil {
+				t.Fatalf("decode %v: %q", err, &stderr)
+			}
+			sent := test.code == ExitUncertainWrite
+			got := envelope.Error
+			if code != test.code || got.Message != test.message || stdout.Len() != 0 ||
+				(got.Attempted != nil) != sent || (got.MayHaveCommitted != nil) != sent || (sent && !(*got.Attempted && *got.MayHaveCommitted)) {
+				t.Fatalf("exit %d, want %d; stdout %q, stderr %q", code, test.code, &stdout, &stderr)
+			}
+		})
+	}
+}
+
 func TestRunRejectsUnknownRawSubcommand(t *testing.T) {
 	var stdout, stderr bytes.Buffer
 	code := Run([]string{"raw", "get-curent-user"}, &stdout, &stderr)

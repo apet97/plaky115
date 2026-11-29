@@ -156,6 +156,14 @@ test("Go generators enforce and advertise array item enums for both array serial
   assert.match(buildCobraCommand(metadata), /StringArray\("expand", nil, "Relationships to expand\. Allowed values: board, group\."\)/);
 });
 
+test("generated per-field response checks are response-contract failures", () => {
+  const read = operation({ operationId: "getWidget", success: { status: 200, kind: "json-object", optionalArrayProperties: ["fields", "tags"] } });
+  const operations = buildGoOperations([read]);
+  assert.match(operations, /if err := ValidateOptionalArrays\("getWidget", out, "fields", "tags"\); err != nil \{\n\t\treturn nil, err\n\t\}/);
+  assert.doesNotMatch(operations, /must be an array/);
+  assertGofmt(operations);
+});
+
 test("generated raw root rejects an unknown subcommand and prints help when bare", () => {
   const generated = buildRawRoot(cases.map(([, metadata]) => metadata));
   assert.match(generated, /root := &cobra\.Command\{\n\t\tUse:\s+"raw",\n\t\tShort:[^\n]+\n\t\tArgs:\s+cobra\.NoArgs,\n\t\tRunE:\s+func\(cmd \*cobra\.Command, _ \[\]string\) error \{ return cmd\.Help\(\) \},\n\t\}/);
