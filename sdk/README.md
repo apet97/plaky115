@@ -117,7 +117,9 @@ JSON cannot carry `NaN` or `Infinity`, and `JSON.stringify` writes `null` in
 their place, which would clear a value. Any JSON request body or dry-run plan
 that contains one, at any depth, is rejected with a `TypeError` before any
 request. `bulkUpdateItems` reports that update as `failed` with
-`attempted: false`.
+`attempted: false`. A body nested too deeply to check, several thousand levels
+depending on the runtime's stack, is rejected with a `RangeError`, also before
+any request.
 
 Item Groups are paged and expose typed helpers for all six public operations:
 

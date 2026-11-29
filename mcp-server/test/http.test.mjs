@@ -364,6 +364,58 @@ test("the default HTTP body limit rejects a larger base64 upload before dispatch
   assert.equal(calls.length, 0);
 });
 
+test("a JSON number that overflows to Infinity is refused unattempted, never planned or sent as null", async t => {
+  const writes = [];
+  t.mock.method(globalThis, "fetch", async (input, init) => {
+    if (init.method !== "GET") writes.push(`${init.method} ${new URL(input).pathname} ${init.body}`);
+    return Response.json({ id: 3, name: "Entity", title: "Entity", groups: [], fields: [{ key: "number-1", title: "Estimate", type: "number" }] },
+      { status: init.method === "POST" ? 201 : 200 });
+  });
+  const handler = createPlakyHttpHandler({ ...options, mode: "all" });
+  t.after(handler.close);
+  // JSON.parse reads the literal 1e999 as Infinity, so no client-side serializer is involved.
+  const call = async (name, args, literal = "1e999") => {
+    const { headers, body } = rpc("tools/call", { name, arguments: args });
+    const sent = body.replaceAll('"1e999"', literal);
+    assert.notEqual(sent, body);
+    const response = await handler.fetch(post(headers, sent));
+    assert.equal(response.status, 200);
+    return JSON.parse(await response.text()).result;
+  };
+  const board = { spaceId: "1", boardId: "2" };
+  const updates = { ...board, updates: [{ itemId: "3", body: { Estimate: 1 } }, { itemId: "4", body: { Estimate: { nested: ["1e999"] } } }] };
+  const create = { ...board, body: { title: "t", fields: { Estimate: "1e999" } } };
+  const field = { ...board, itemId: "3", itemFieldKey: "number-1", body: { value: "1e999" } };
+  const refused = /NaN or Infinity/;
+
+  for (const [workflowId, input] of [["items.updateFields", updates], ["items.bulkUpdate", updates], ["items.create", create]]) {
+    const plan = await call("plaky_plan_mutation", { workflowId, input });
+    assert.equal(plan.isError, true, workflowId);
+    assert.equal(plan.structuredContent, undefined, workflowId);
+    assert.match(plan.content[0].text, refused, workflowId);
+    for (const dryRun of [true, false]) {
+      const { error } = (await call("plaky_execute_mutation_workflow", { workflowId, input, dryRun })).structuredContent;
+      assert.match(error.message, refused, workflowId);
+      assert.deepEqual([error.attempted, error.mayHaveCommitted, error.phase, error.receipts.map(receipt => receipt.attempted)],
+        [false, false, "preflight", [false]], workflowId);
+    }
+  }
+  for (const [name, args] of [["plaky_update_item_field", field],
+    ["plaky_update_item_fields", { ...board, itemId: "3", body: { "number-1": "1e999" } }],
+    ["plaky_create_item", { ...board, body: { title: "t", fields: { "number-1": "1e999" } } }]]) {
+    const { error } = (await call(name, args)).structuredContent;
+    assert.match(error.message, refused, name);
+    assert.deepEqual(error.receipts.map(receipt => [receipt.status, receipt.attempted, receipt.mayHaveCommitted]), [["failed", false, false]], name);
+  }
+  assert.match((await call("plaky_list_items", { ...board, page: "1e999" })).content[0].text, /expected number, received Infinity/);
+  assert.deepEqual(writes, []);
+
+  for (const [literal, body] of [["1e308", '{"value":1e+308}'], ["null", '{"value":null}']]) {
+    assert.equal((await call("plaky_update_item_field", field, literal)).structuredContent.receipts[0].status, "completed");
+    assert.equal(writes.pop(), `PATCH /v1/public/spaces/1/boards/2/items/3/fields/number-1 ${body}`);
+  }
+});
+
 test("a client disconnect during target resolution aborts the read and dispatches no write", { timeout: 5000 }, async t => {
   const server = await startPlakyHttpServer({ ...options, host: "127.0.0.1", port: 0 });
   t.after(server.close);

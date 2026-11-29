@@ -594,6 +594,15 @@ test("a JSON body with a non-finite number is refused before any request", async
   assert.deepEqual(seen, { fetch: [], interceptor: 0, dispatch: 0 });
 });
 
+test("a body nested too deeply to check for non-finite numbers is refused before any request", async () => {
+  const { client, seen, options } = countingClient();
+  let value = 1;
+  for (let depth = 0; depth < 20_000; depth++) value = depth % 2 ? [value] : { a: value };
+  await assert.rejects(client.items.updateField({ ...scope, itemFieldKey: "f", body: { value } }, options), RangeError);
+  await assert.rejects(client.request({ method: "POST", path: "/v1/public/echo", body: { value } }, options), RangeError);
+  assert.deepEqual(seen, { fetch: [], interceptor: 0, dispatch: 0 });
+});
+
 test("finite numbers and exact ID strings reach the wire byte for byte", async () => {
   const { client, seen, options } = countingClient();
   const sent = [
