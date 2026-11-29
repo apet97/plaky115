@@ -1,6 +1,9 @@
 import { PlakyResponseContractError, redactRecord, utf8ByteLength } from "plaky115";
 import { assertPagedResult } from "plaky115/runtime/pagination.js";
-import type { CompactKind, McpRespondOptions } from "./types.js";
+import type { MutationErrorSummary, MutationPhase, MutationReceipt, MutationReceiptStatus } from "plaky115";
+import type {
+  CompactKind, McpRespondOptions, McpScope, McpToolError, McpToolErrorCategory, McpToolErrorEnvelope, McpToolErrorViolation,
+} from "./types.js";
 
 type Record_ = Record<string, unknown>;
 
@@ -192,11 +195,63 @@ function withoutRaw(options: McpRespondOptions): McpRespondOptions {
   return options.includeRaw === true ? { ...options, includeRaw: false } : options;
 }
 
+// The words the server itself writes in a result: the property names and enum
+// values of its envelope. A configured key that equals one of them, or occurs
+// inside one, would otherwise rename `receipts` or replace a receipt's
+// `status`, and the outcome of a completed write could not be read. A string
+// that is exactly one of these words in its own position is the server's
+// constant and says nothing about the key, so it is left as it is. Everything
+// else is redacted as before: free text, an ID equal to the key, and a listed
+// word in the other position.
+//
+// The compiler holds the receipt and error words to their types: a new field
+// or enum value fails the build until it is listed. test/redaction.test.mjs
+// holds the rest to every tool's output schema.
+const present = true;
+const errorEnvelope = { error: present } satisfies Record<keyof McpToolErrorEnvelope, true>;
+const toolError = {
+  category: present, name: present, message: present, retryable: present, status: present, code: present, label: present,
+  violations: present, path: present, requestId: present, retryAfterMs: present, attempted: present, mayHaveCommitted: present,
+  phase: present, receipts: present,
+} satisfies Record<keyof McpToolError, true>;
+const violation = { fieldName: present, message: present } satisfies Record<keyof McpToolErrorViolation, true>;
+const receipt = {
+  operation: present, index: present, status: present, attempted: present, mayHaveCommitted: present, phase: present,
+  targetIds: present, error: present,
+} satisfies Record<keyof MutationReceipt, true>;
+const errorSummary = { name: present, message: present } satisfies Record<keyof MutationErrorSummary, true>;
+const receiptStatus = {
+  planned: present, "request-started": present, completed: present, failed: present, ambiguous: present,
+} satisfies Record<MutationReceiptStatus, true>;
+const mutationPhase = { preflight: present, request: present, response: present, completed: present } satisfies Record<MutationPhase, true>;
+const errorCategory = {
+  api: present, timeout: present, connection: present, decode: present, abort: present, validation: present, usage: present, plaky: present,
+} satisfies Record<McpToolErrorCategory, true>;
+const scope = { read: present, write: present, destructive: present } satisfies Record<McpScope, true>;
+
+export const MCP_ENVELOPE_NAMES: ReadonlySet<string> = new Set([
+  ...[errorEnvelope, toolError, violation, receipt, errorSummary].flatMap((words) => Object.keys(words)),
+  // Declared by a tool output schema, or written beside the receipts by a mutation workflow.
+  "boards", "complete", "continuation", "data", "destructive", "dryRun", "expiresInSeconds", "fields", "groups", "hasMore", "hits",
+  "id", "input", "kind", "matched", "members", "nextPage", "note", "ok", "page", "preview", "raw", "rawOmitted", "reactions",
+  "replies", "requiredScopes", "result", "scanned", "score", "teams", "text", "title", "truncated", "url", "users", "workflowId",
+  "writeCount",
+]);
+
+export const MCP_ENVELOPE_VALUES: ReadonlySet<string> = new Set([
+  ...[receiptStatus, mutationPhase, errorCategory, scope].flatMap((words) => Object.keys(words)),
+  // The mutation workflow IDs a plan echoes.
+  "comments.add", "itemFiles.update", "itemFiles.upload", "itemGroups.create", "itemGroups.update", "items.bulkUpdate", "items.create",
+  "items.moveToGroup", "items.overrideSubscriptions", "items.updateFields",
+]);
+
+const ENVELOPE_WORDS = { keepNames: MCP_ENVELOPE_NAMES, keepValues: MCP_ENVELOPE_VALUES };
+
 // The value is redacted as decoded data and serialized afterwards. Redacting
 // the serialized text instead lets a configured key match inside a number or
 // across JSON syntax, which corrupts the result of a write that completed.
 export function serializeForMcp(value: unknown): string {
-  const serialized = JSON.stringify(redactRecord(value ?? null));
+  const serialized = JSON.stringify(redactRecord(value ?? null, ENVELOPE_WORDS));
   if (utf8ByteLength(serialized) > MAX_MCP_STRUCTURED_BYTES) throw new McpResponseLimitError();
   return serialized;
 }

@@ -3,8 +3,11 @@ import { createServer } from "node:http";
 import { after, before, test } from "node:test";
 import { serveStdio } from "@modelcontextprotocol/server/stdio";
 import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
+import { z } from "zod";
 import { buildServer } from "../esm/server/index.js";
-import { MAX_MCP_RAW_BYTES, MAX_MCP_STRUCTURED_BYTES, McpResponseLimitError, serializeForMcp, structuredForMcp } from "../esm/runtime/compaction.js";
+import * as compaction from "../esm/runtime/compaction.js";
+
+const { MAX_MCP_RAW_BYTES, MAX_MCP_STRUCTURED_BYTES, MCP_ENVELOPE_NAMES, MCP_ENVELOPE_VALUES, McpResponseLimitError, serializeForMcp, structuredForMcp } = compaction;
 
 const MARKER = "[REDACTED_PLAKY_API_KEY]";
 const apiKey = ["opaque", "mcp", "credential", "0123456789abcdef"].join("-");
@@ -16,6 +19,7 @@ let serverURL;
 let mode = "json";
 let created = {};
 let posts = 0;
+let postStatus = 201;
 let patches = 0;
 
 before(async () => {
@@ -24,8 +28,8 @@ before(async () => {
     if (req.method === "POST") {
       posts++;
       req.resume().on("end", () => {
-        res.writeHead(201, { "content-type": "application/json" });
-        res.end(JSON.stringify(created));
+        res.writeHead(postStatus, { "content-type": "application/json" });
+        res.end(JSON.stringify(postStatus === 201 ? created : { errorCode: 1, errorLabel: "INTERNAL", message: "The server failed.", status: postStatus }));
       });
     } else if (mode === "entity") {
       if (req.method !== "GET") patches++;
@@ -178,4 +182,142 @@ test("the structured size limit is measured on the redacted output", async () =>
   assert.throws(() => serializeForMcp(growsPastLimit), McpResponseLimitError);
   const fits = { values: growsPastLimit.values.slice(0, leaves / 2) };
   assert.equal(structuredForMcp(fits).values.every((value) => value === MARKER), true);
+});
+
+// Each of these equals, or occurs inside, a word the server itself writes in
+// every result. They run last: a configured key is remembered for the life of
+// the process.
+const envelopeKeys = [
+  "receipts", "completed", "attempted", "preflight", "mayHaveCommitted", "targetIds",
+  "ambiguous", "response", "validation", "Committed", "targetId",
+];
+
+function toolNamed(name, toolMode) {
+  return buildServer({ apiKey, serverURL, mode: toolMode, scopes: ["read", "write", "destructive"] }).tools.find((tool) => tool.name === name);
+}
+
+function assertEnvelopeNames(record, label) {
+  for (const name of Object.keys(record)) assert.ok(MCP_ENVELOPE_NAMES.has(name), `${label}: ${name} is not in the envelope vocabulary`);
+}
+
+test("the outcome of a write stays readable when the configured key is a word of the result envelope", async () => {
+  const createItem = toolNamed("plaky_create_item", "generated");
+  const executeWorkflow = toolNamed("plaky_execute_mutation_workflow", "curated");
+  const targets = { spaceId: "1", boardId: "2" };
+  for (const key of envelopeKeys) {
+    const options = { apiKey: key, scopes: ["read", "write"] };
+    const create = (args = {}) => callTool(options, "plaky_create_item", { spaceId: 1, boardId: 2, body: { title: "Report" }, ...args });
+    const text = (result) => `${key}: ${JSON.stringify(result.structuredContent)}`;
+    mode = "entity";
+    posts = 0;
+    patches = 0;
+
+    // A write that completed. The upstream repeats the key in free text and as a whole value.
+    postStatus = 201;
+    created = { id: createdId, title: `Report for ${key}`, group: key };
+    const completed = await create();
+    assert.equal(posts, 1, key);
+    assert.notEqual(completed.isError, true, text(completed));
+    assert.equal(createItem.outputSchema.safeParse(completed.structuredContent).success, true, text(completed));
+    assert.deepEqual(completed.structuredContent, {
+      id: createdId,
+      title: `Report for ${MARKER}`,
+      group: MCP_ENVELOPE_VALUES.has(key) ? key : MARKER,
+      receipts: [{
+        operation: "createItem", index: 0, status: "completed", attempted: true, mayHaveCommitted: false, phase: "completed",
+        targetIds: { ...targets, itemId: String(createdId) },
+      }],
+    });
+    assert.deepEqual(JSON.parse(completed.content[0].text), completed.structuredContent);
+    assertEnvelopeNames(completed.structuredContent.receipts[0], key);
+
+    // A call refused before any request.
+    const refused = await create({ spaceId: -1 });
+    assert.equal(posts, 1, key);
+    assert.equal(refused.isError, true, text(refused));
+    const { message: refusedMessage, ...refusal } = refused.structuredContent.error;
+    assert.equal(typeof refusedMessage, "string", text(refused));
+    assert.deepEqual(refusal, {
+      category: "validation", name: "ZodError", retryable: false, attempted: false, mayHaveCommitted: false, phase: "preflight",
+      receipts: [{ operation: "createItem", index: 0, status: "failed", attempted: false, mayHaveCommitted: false, phase: "preflight", targetIds: {} }],
+    }, key);
+    assert.deepEqual(JSON.parse(refused.content[0].text), refused.structuredContent);
+    assertEnvelopeNames(refused.structuredContent, key);
+    assertEnvelopeNames(refused.structuredContent.error, key);
+
+    // A write the server may or may not have applied.
+    postStatus = 500;
+    const unknown = await create();
+    assert.equal(posts, 2, key);
+    assert.equal(unknown.isError, true, text(unknown));
+    const { error } = unknown.structuredContent;
+    assert.deepEqual(
+      [error.category, error.status, error.attempted, error.mayHaveCommitted, error.phase],
+      ["api", 500, true, true, "response"], text(unknown));
+    const [{ error: summary, ...receipt }, ...others] = error.receipts;
+    assert.deepEqual(others, [], key);
+    assert.deepEqual(receipt, {
+      operation: "createItem", index: 0, status: "ambiguous", attempted: true, mayHaveCommitted: true, phase: "response", targetIds: targets,
+    }, key);
+    assertEnvelopeNames(error, key);
+    assertEnvelopeNames(error.receipts[0], key);
+    assertEnvelopeNames(summary, key);
+
+    // A curated workflow that completed.
+    const executed = await callTool({ ...options, mode: "curated" }, "plaky_execute_mutation_workflow", {
+      workflowId: "items.updateFields", dryRun: false,
+      input: { spaceId: 1, boardId: 2, updates: [{ itemId: "7", body: { Estimate: 3 } }] },
+    });
+    assert.equal(patches, 1, key);
+    assert.notEqual(executed.isError, true, text(executed));
+    assert.equal(executeWorkflow.outputSchema.safeParse(executed.structuredContent).success, true, text(executed));
+    const { result: _result, ...workflow } = executed.structuredContent;
+    assert.deepEqual(workflow, {
+      workflowId: "items.updateFields",
+      status: "completed",
+      targetIds: targets,
+      receipts: [{
+        operation: "items.updateFields", index: 0, status: "completed", attempted: true, mayHaveCommitted: false, phase: "completed",
+        targetIds: { ...targets, itemId: "7" },
+      }],
+    }, text(executed));
+    assertEnvelopeNames(executed.structuredContent, key);
+  }
+  postStatus = 201;
+});
+
+test("only an exact envelope word is exempt: free text, other positions and an ID equal to the key are still redacted", () => {
+  // The loop above configured each of these keys.
+  assert.deepEqual(
+    structuredForMcp({ receipts: "receipts", note: "see receipts below", list: ["receipts", "completed"], completed: "completed" }),
+    { receipts: MARKER, note: `see ${MARKER} below`, list: [MARKER, "completed"], [MARKER]: "completed" },
+  );
+  assert.deepEqual(structuredForMcp({ mayHaveCommitted: true, mayHaveCommittedTwice: "Committed", wasCommitted: "mayHaveCommitted" }),
+    { mayHaveCommitted: true, [`${MARKER}Twice`]: MARKER, [`was${MARKER}`]: MARKER });
+  assert.deepEqual(structuredForMcp({ status: "completed.", phase: " preflight" }), { status: `${MARKER}.`, phase: ` ${MARKER}` });
+  assert.deepEqual(structuredForMcp({ id: Number(digitsKey), targetIds: { itemId: digitsKey } }), { id: MARKER, targetIds: { itemId: MARKER } });
+});
+
+test("the envelope vocabulary holds every property name and enum value the tool output schemas declare", () => {
+  const names = new Set();
+  const values = new Set();
+  const collect = (node) => {
+    if (node === null || typeof node !== "object") return;
+    if (Array.isArray(node)) return node.forEach(collect);
+    for (const name of Object.keys(node.properties ?? {})) names.add(name);
+    for (const value of [...(node.enum ?? []), node.const]) if (typeof value === "string") values.add(value);
+    Object.values(node).forEach(collect);
+  };
+  const tools = new Map();
+  for (const toolMode of ["curated", "generated", "all"]) {
+    for (const tool of buildServer({ apiKey, serverURL, mode: toolMode, scopes: ["read", "write", "destructive"] }).tools) tools.set(tool.name, tool);
+  }
+  assert.ok(tools.size >= 41, String(tools.size));
+  for (const tool of tools.values()) {
+    assert.notEqual(tool.outputSchema, undefined, tool.name);
+    collect(z.toJSONSchema(tool.outputSchema, { io: "output", unrepresentable: "any" }));
+  }
+  assert.ok(names.has("receipts") && names.has("rawOmitted") && values.has("items.updateFields"), "the schema walk found nothing");
+  assert.deepEqual([...names].filter((name) => !MCP_ENVELOPE_NAMES.has(name)), []);
+  assert.deepEqual([...values].filter((value) => !MCP_ENVELOPE_VALUES.has(value)), []);
 });
