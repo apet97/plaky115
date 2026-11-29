@@ -7,6 +7,7 @@ import {
   RateLimitSink,
   bulkUpdateItems,
   normalizeCommentPlan,
+  resolveSpaceAndBoard,
   searchItemsDetailed,
   withRetries,
   type BoardShape,
@@ -95,6 +96,7 @@ declare const flag: boolean | undefined;
 declare const id: ExactId | undefined;
 declare const ids: ExactId[] | undefined;
 declare const signal: AbortSignal | undefined;
+declare const statuses: readonly number[] | undefined;
 const scope = { spaceId: 1, boardId: 2, itemId: 3 };
 
 await client.boards.list({ spaceId: 1, page: count, pageSize: count });
@@ -123,6 +125,8 @@ await client.itemGroups.create({ spaceId: 1, boardId: 2, body: { title: "Backlog
 await client.itemFiles.update({ ...scope, itemFileId: 5, body: { name: "report.txt", description: text } });
 await bulkUpdateItems(client, { space: 1, board: 2, updates: [], dryRun: flag, throwOnError: flag, signal, onProgress: undefined });
 await searchItemsDetailed(client, { space: 1, board: 2, query: "", limit: count, signal, onProgress: undefined });
+await resolveSpaceAndBoard(client, { space: 1, board: 2, loadBoardFields: flag });
+await client.request({ method: "GET", path: "/v1/public/users/me", expectedStatuses: statuses, sensitiveOutput: flag, requireCreatedId: flag });
 await withRetries(async () => "ok", { maxRetries: 1, baseDelayMs: count, isRetryable: undefined });
 normalizeCommentPlan({ ...scope, itemCommentId: id, operationId: undefined, body: { text: "hello" } });
 new PlakyClient({ apiKey: "key", interceptors: { request: undefined, response: undefined } });

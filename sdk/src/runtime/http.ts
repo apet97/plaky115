@@ -14,9 +14,9 @@ export type RawRequest = {
   method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
   path: string;
   query?: QueryParams | undefined;
-  sensitiveOutput?: boolean;
-  requireCreatedId?: boolean;
-  expectedStatuses?: readonly number[];
+  sensitiveOutput?: boolean | undefined;
+  requireCreatedId?: boolean | undefined;
+  expectedStatuses?: readonly number[] | undefined;
   queryArrayFormat?: Readonly<Record<string, "comma" | "repeat">> | undefined;
   body?: unknown;
   operationId?: string | undefined;
