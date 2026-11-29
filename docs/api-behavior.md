@@ -463,6 +463,18 @@ attribute values are not supported via the public API". `[unsupported]`
 field definition carries `{linkedAttributeKey, mode}`; the one observed named a
 `TIMELINE` field with `mode: "STRICT"`. `[documented]` `[live 2026-11-29]`
 
+`NaN` and `Infinity` are never sent. JSON has no spelling for them and
+`JSON.stringify` writes `null` in their place, which the API reads as a request
+to clear the value. The SDK therefore rejects a JSON request body or a dry-run
+plan that contains one, at any depth, with a `TypeError` before any request.
+A JSON number too large for a double, such as `1e999`, is parsed as `Infinity`
+by the MCP server, and the MCP write tools refuse it the same way: the
+mutation plan is an error, the mutation workflow reports `attempted: false`,
+and the raw `plaky_update_item_field`, `plaky_update_item_fields` and
+`plaky_create_item` return a failed receipt with `attempted: false`. No write
+request is made. `[toolkit]` (`sdk/test/client.test.mjs`,
+`mcp-server/test/http.test.mjs`)
+
 ## CSV export
 
 `[toolkit]` for this whole section (`sdk/test/workflows.test.mjs`,
