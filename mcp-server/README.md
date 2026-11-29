@@ -193,6 +193,11 @@ JSON-RPC errors.
    `MCP-Protocol-Version`, `Mcp-Method` and `Mcp-Name` headers matching the
    body (`400`).
 
+A connection serves one request at a time. A request that arrives before the
+previous response on its connection has finished (HTTP/1.1 pipelining) is
+refused ahead of these checks with `400` and `Connection: close`, and nothing
+is dispatched for it.
+
 Every response carries `Cache-Control: no-store`,
 `X-Content-Type-Options: nosniff` and `Referrer-Policy: no-referrer`. No CORS
 headers are sent and a preflight `OPTIONS` without the token gets `401`, so
@@ -232,6 +237,12 @@ npx --yes plaky115-mcp --transport http --host 0.0.0.0 \
 - **Timeouts.** Request headers must arrive within 15 seconds and the whole
   request within 120 seconds. Idle keep-alive connections close after 5
   seconds.
+- **Pipelining.** Keep-alive reuse works when each request follows the
+  previous response. A pipelined request is refused and its body discarded;
+  the connection closes after the earlier response, so a dispatched write
+  still returns its receipt. A malformed request behind an unfinished response
+  gets no answer and closes the connection the same way. A pipelined `CONNECT`
+  drops the connection at once and counts as a cancellation.
 - **Cancellation.** Closing the connection before the response completes
   cancels that request. An in-flight Plaky read is aborted and a write that
   has not been dispatched is not sent. A write that was already dispatched

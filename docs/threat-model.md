@@ -72,7 +72,11 @@ size or its timing.
   is no connection cap.
 - Lost receipts: shutdown drains in-flight requests for up to 10 seconds. A
   client disconnect after dispatch, or a write that outlives the grace period,
-  leaves an outcome the caller must read back.
+  leaves an outcome the caller must read back. A connection serves one request
+  at a time: a pipelined request is refused undispatched, so it can neither
+  run behind a response that closes the connection nor close it under an
+  earlier write's receipt. A pipelined `CONNECT` still drops the connection
+  and counts as a disconnect.
 - Residual risk: any local process that can read the token and reach the port
   acts with the startup scopes.
 
