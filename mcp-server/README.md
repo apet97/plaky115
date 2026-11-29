@@ -78,6 +78,12 @@ completed writes carry exact target IDs, oversized HTTP 400 responses classify
 as definite rejections, and unexpected 2xx statuses (such as HTTP 202) or
 post-dispatch transport uncertainties report ambiguous, non-retryable receipts.
 
+A tool argument string or property name that is not well-formed Unicode is
+refused before any Plaky request; JSON can carry such an unpaired surrogate as
+an escape like `"\ud800"`. A raw or curated mutation fails in preflight with
+`attempted: false` and a `failed` receipt, `plaky_plan_mutation` returns an
+error instead of a plan, and a read returns an error.
+
 When the client supplies a progress token, bounded item scans and bulk updates
 emit throttled progress notifications. Cancellation aborts in-flight reads and
 prevents later writes from being scheduled; completed writes are never retried.
@@ -160,6 +166,13 @@ traversal or path separators, and content is size-checked before decoding.
 A rename through `plaky_update_item_file` follows the same file-name rule: a
 dot segment, a slash or backslash, a control character, or a `name` over 255
 UTF-8 bytes is rejected before any request.
+`contentType` must be a media type (`type/subtype` with optional
+`;name=value` parameters) in printable ASCII, U+0020 to U+007E, once
+whitespace around it is trimmed. Any other character, such as the `é` in
+`text/plain; name="café"`, is refused in preflight as an invalid media type
+(`code: "invalid-media-type"`, `path: "contentType"`, `attempted: false`)
+instead of being uploaded as `application/octet-stream`; the `itemFiles.upload`
+workflow applies the same rule.
 The limit is configurable only up to the 25 MiB hard ceiling. File listing
 returns the documented structured `data` envelope.
 The download tool returns a short-lived signed URL only in the requested result;

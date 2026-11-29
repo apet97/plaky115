@@ -1027,6 +1027,35 @@ test("upload plans bind execution to the original bytes without disclosing them"
   assert.deepEqual(writes, [["/v1/public/spaces/1/boards/2/items/3/files", "POST", "hi"]]);
 });
 
+test("an upload media type with a character outside printable ASCII is refused in preflight, never sent as octet-stream", async t => {
+  const sent = [];
+  const client = await session(t, async (_url, init) => {
+    sent.push(init.body.get("file").type);
+    return Response.json({ id: 7 }, { status: 201 });
+  });
+  const upload = { ...item, fileName: "note.txt", fileBase64: "aGk=" };
+  const refusal = ["validation", "invalid-media-type", "contentType", false, false, "preflight", ["failed"]];
+  const summary = ({ error }) => [error.category, error.code, error.path, error.attempted, error.mayHaveCommitted, error.phase,
+    error.receipts.map(receipt => receipt.status)];
+  for (const contentType of ['text/plain; name="café"', "téxt/plain", 'text/plain; name="a\ud800"', "text/plain\u0085"]) {
+    const label = JSON.stringify(contentType);
+    const raw = await client.callTool({ name: "plaky_upload_item_file", arguments: { ...upload, contentType } });
+    assert.deepEqual(summary(raw.structuredContent), refusal, label);
+    const planned = await workflow(client, plan, "itemFiles.upload", { ...upload, contentType });
+    assert.equal(planned.isError, true, label);
+    assert.deepEqual([planned.structuredContent.error.code, planned.structuredContent.error.path, planned.structuredContent.input],
+      ["invalid-media-type", "contentType", undefined], label);
+    for (const dryRun of [true, false]) {
+      assert.deepEqual(summary((await workflow(client, execute, "itemFiles.upload", { ...upload, contentType }, { dryRun })).structuredContent), refusal, label);
+    }
+  }
+  assert.deepEqual(sent, []);
+  // Whitespace around the value is trimmed, and the printable ASCII media type is sent as normalized.
+  const accepted = await client.callTool({ name: "plaky_upload_item_file", arguments: { ...upload, contentType: " Text/Plain; Charset=UTF-8 " } });
+  assert.equal(accepted.structuredContent.receipts[0].status, "completed");
+  assert.deepEqual(sent, ["text/plain;charset=utf-8"]);
+});
+
 test("subscription reads and previews preserve absent arrays and reject invalid values", async t => {
   let payload;
   const client = await session(t, () => Response.json(payload));
