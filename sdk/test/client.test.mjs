@@ -136,7 +136,7 @@ test("resource methods preserve exact int64 IDs and reject lossy IDs before fetc
   assert.match(captured[0], /\/spaces\/9223372036854775807$/);
 
   for (const id of ["9223372036854775808", "01", "-9223372036854775808", -1, 9_007_199_254_740_992]) {
-    assert.throws(() => client.spaces.get(SpaceId(id)), /ID|IDs/);
+    await assert.rejects(client.spaces.get(SpaceId(id)), /ID|IDs/);
   }
   assert.equal(captured.length, 1);
 });

@@ -22,7 +22,7 @@ export class TeamsResource {
     return assertPagedResult<TeamShape>(response, "listTeams");
   }
 
-  get(teamId: TeamId | string | number, options?: ResourceRequestOverrides): Promise<TeamShape> {
+  async get(teamId: TeamId | string | number, options?: ResourceRequestOverrides): Promise<TeamShape> {
     return requestObject<TeamShape>(
       this.client,
       {

@@ -82,7 +82,7 @@ export class ItemGroupsResource {
     return groups;
   }
 
-  get(params: ItemGroupGetParams, options?: ResourceRequestOverrides): Promise<ItemGroupShape> {
+  async get(params: ItemGroupGetParams, options?: ResourceRequestOverrides): Promise<ItemGroupShape> {
     return requestObject<ItemGroupShape>(
       this.client,
       {
@@ -95,7 +95,7 @@ export class ItemGroupsResource {
     );
   }
 
-  create(params: ItemGroupCreateParams, options?: ResourceRequestOverrides): Promise<ItemGroupShape> {
+  async create(params: ItemGroupCreateParams, options?: ResourceRequestOverrides): Promise<ItemGroupShape> {
     const normalized = normalizeItemGroupCreatePlan(params);
     const idempotencyKey = resolveExplicitIdempotencyKey(params, options);
     return requestObject<ItemGroupShape>(
@@ -112,7 +112,7 @@ export class ItemGroupsResource {
     );
   }
 
-  update(params: ItemGroupUpdateParams, options?: ResourceRequestOverrides): Promise<ItemGroupShape> {
+  async update(params: ItemGroupUpdateParams, options?: ResourceRequestOverrides): Promise<ItemGroupShape> {
     const normalized = normalizeItemGroupUpdatePlan(params);
     const idempotencyKey = resolveExplicitIdempotencyKey(params, options);
     return requestObject<ItemGroupShape>(

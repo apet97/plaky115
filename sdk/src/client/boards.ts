@@ -23,7 +23,7 @@ export class BoardsResource {
     return assertPagedResult<BoardShape>(response, "listBoards");
   }
 
-  get(params: { spaceId: SpaceId | string | number; boardId: BoardId | string | number }, options?: ResourceRequestOverrides): Promise<BoardShape> {
+  async get(params: { spaceId: SpaceId | string | number; boardId: BoardId | string | number }, options?: ResourceRequestOverrides): Promise<BoardShape> {
     return requestObject<BoardShape>(
       this.client,
       {

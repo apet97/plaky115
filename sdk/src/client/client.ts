@@ -113,11 +113,11 @@ export class PlakyClient {
     });
   }
 
-  request<T>(req: RawRequest, options?: PlakyRequestOverrides): Promise<T> {
+  async request<T>(req: RawRequest, options?: PlakyRequestOverrides): Promise<T> {
     return runtimeRequest<T>(req, this.requestOptions(options));
   }
 
-  requestWithResponse<T>(req: RawRequest, options?: PlakyRequestOverrides): Promise<PlakyApiResponse<T>> {
+  async requestWithResponse<T>(req: RawRequest, options?: PlakyRequestOverrides): Promise<PlakyApiResponse<T>> {
     return runtimeRequestWithResponse<T>(req, this.requestOptions(options));
   }
 

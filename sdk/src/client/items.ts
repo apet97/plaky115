@@ -136,7 +136,7 @@ export class ItemsResource {
     return assertPagedResult<ItemShape>(response, "listItems");
   }
 
-  get(params: ItemGetParams, options?: ResourceRequestOverrides): Promise<ItemShape> {
+  async get(params: ItemGetParams, options?: ResourceRequestOverrides): Promise<ItemShape> {
     const { spaceId, boardId, itemId, ...query } = params;
     return requestObject<ItemShape>(
       this.client,
@@ -152,7 +152,7 @@ export class ItemsResource {
     );
   }
 
-  listSubitems(
+  async listSubitems(
     params: ItemListSubitemsParams,
     options?: ResourceRequestOverrides,
   ): Promise<StrictPagedResult<ItemShape>> {

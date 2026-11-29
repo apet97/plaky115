@@ -41,7 +41,7 @@ export class UsersResource {
     return assertPagedResult<UserShape>(response, "listUsers");
   }
 
-  me(options?: ResourceRequestOverrides): Promise<UserShape> {
+  async me(options?: ResourceRequestOverrides): Promise<UserShape> {
     return requestObject<UserShape>(
       this.client,
       {

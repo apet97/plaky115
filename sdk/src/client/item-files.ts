@@ -77,7 +77,7 @@ export class ItemFilesResource {
     );
   }
 
-  get(params: ItemFileGetParams, options?: ResourceRequestOverrides): Promise<ItemFileShape> {
+  async get(params: ItemFileGetParams, options?: ResourceRequestOverrides): Promise<ItemFileShape> {
     return requestObject<ItemFileShape>(
       this.client,
       {
@@ -121,7 +121,7 @@ export class ItemFilesResource {
     };
   }
 
-  update(params: ItemFileUpdateParams, options?: ResourceRequestOverrides): Promise<ItemFileShape> {
+  async update(params: ItemFileUpdateParams, options?: ResourceRequestOverrides): Promise<ItemFileShape> {
     const normalized = normalizeItemFileUpdatePlan(params);
     const idempotencyKey = resolveExplicitIdempotencyKey(params, options);
     return requestObject<ItemFileShape>(
