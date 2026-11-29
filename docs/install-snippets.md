@@ -49,6 +49,23 @@ This example explicitly enables all 41 tools for a host that needs writes.
 }
 ```
 
+## Local HTTP endpoint
+
+For a host that connects to a URL instead of starting a process. The listener
+binds `127.0.0.1:3115` and refuses every request without the bearer token.
+
+```bash
+export PLAKY115_API_KEY=...
+export PLAKY115_MCP_HTTP_TOKEN="$(openssl rand -hex 32)"
+npx --yes plaky115-mcp --transport http
+```
+
+Point the host at `http://127.0.0.1:3115/mcp` with the header
+`Authorization: Bearer <token>`. Every caller holding the token acts with the
+one API key and scope set the process started with. Read
+[HTTP transport](../mcp-server/README.md#http-transport) before changing the
+bind address.
+
 ## Local CLI
 
 ```bash
