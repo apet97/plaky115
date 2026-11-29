@@ -22,7 +22,7 @@ export const updateItemFieldTool: McpToolDefinition = {
   sensitiveOutput: false,
   annotations: {
     readOnlyHint: false,
-    destructiveHint: false,
+    destructiveHint: true,
     idempotentHint: true,
     openWorldHint: true,
   },

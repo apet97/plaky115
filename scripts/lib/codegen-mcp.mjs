@@ -10,6 +10,8 @@ export function buildRawToolModule(op) {
   const isArray = descriptor.isArray;
   const isMutation = descriptor.mutation;
   const camelOp = op.operationId;
+  // A missing hint must not fall back to false, which MCP defines as "only additive updates".
+  if (typeof op.destructiveHint !== "boolean") throw new Error(`${camelOp}: destructiveHint must be a boolean`);
   const targetParameters = pathParameters.filter((parameter) => parameter.name.endsWith("Id"));
   const createdIdKey = descriptor.createdIdPointer !== undefined ? createdIdKeyFor(camelOp) : undefined;
   const { bodyTargetIds } = descriptor;
@@ -54,7 +56,7 @@ export function buildRawToolModule(op) {
   lines.push(`  sensitiveOutput: ${op.sensitiveOutput === true},`);
   lines.push(`  annotations: {`);
   lines.push(`    readOnlyHint: ${op.readOnly === true},`);
-  lines.push(`    destructiveHint: ${op.destructive === true},`);
+  lines.push(`    destructiveHint: ${op.destructiveHint},`);
   lines.push(`    idempotentHint: ${op.idempotent === true},`);
   lines.push(`    openWorldHint: ${op.openWorld === true},`);
   lines.push(`  },`);

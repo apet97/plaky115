@@ -92,11 +92,27 @@ The MCP server can also listen on HTTP for a single operator; see
 
 ## MCP destructive model
 
-The server enforces the configured scopes. Replacing item subscribers requires
-destructive scope because it can remove every user and team. The curated
-plan shows additions and removals before execution. Tool annotations tell the
-host which calls warrant confirmation. CLI destructive commands require
-`--confirm`.
+Two separate facts describe a write.
+
+- **Scope, enforced by the server.** Six operations mount only with
+  `--scope destructive` in addition to `--scope write`: the four deletes
+  (item, comment, item group, item file), archiving an item group and replacing
+  item subscribers. The raw CLI requires `--confirm` for the same six.
+  Replacing subscribers is in this class because it can remove every user and
+  team; the curated plan shows additions and removals before execution.
+- **`destructiveHint`, advice to the host.** MCP defines the annotation as
+  "may perform destructive updates" when `true` and "performs only additive
+  updates" when `false`. It is `false` only for the four tools that add a
+  record: creating an item, a comment or an item group, and uploading a file.
+  Every other write carries `true`, including the seven that need only
+  `--scope write` because they overwrite or move existing data: updating one
+  field or several fields, an item group, a comment or a file, replacing
+  comment reactions and moving an item to another group.
+
+The server does not prompt. A host that confirms calls should use
+`destructiveHint`; an operator who wants deletes, archives and subscriber
+replacement to be impossible should withhold the destructive scope.
+Annotations are hints and are not an access control.
 
 Plaky enforces field permissions for the credential used on every surface.
 Hidden fields are omitted from board metadata and item reads. See the

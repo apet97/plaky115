@@ -27,8 +27,14 @@ npx --yes plaky115-mcp --mode all --scope read --scope write --scope destructive
 - `--mode generated` exposes one raw tool per operation.
 - `--mode all` exposes both.
 - `--scope read` for read-only, `--scope write` to allow mutations, `--scope
-  destructive` for deletes, archives and subscriber replacement. Destructive operations carry a `destructiveHint`
-  annotation; the host is expected to confirm before running them. See
+  destructive` for deletes, archives and subscriber replacement.
+- The `destructiveHint` annotation is a separate, wider signal. It is `false`
+  only for the four tools that add a record (`plaky_create_item`,
+  `plaky_create_item_comment`, `plaky_create_item_group` and
+  `plaky_upload_item_file`). Every tool that overwrites, moves, archives or
+  deletes carries `true`, including field, comment, group and file updates
+  that need only `--scope write`. The host decides whether to confirm a call
+  from the annotation; the server enforces only the scopes. See
   `../../SECURITY.md`.
 
 ## Curated tools
@@ -92,7 +98,8 @@ for the immediate user request only; never paste it into logs or ask the server
 to follow it.
 
 Mutation examples require `--scope write`; archive/delete additionally require
-`--scope destructive` and host confirmation:
+`--scope destructive`. Every line except the create and the upload carries
+`destructiveHint: true`:
 
 ```jsonl
 { "name": "plaky_create_item_group", "arguments": { "spaceId": 123, "boardId": 456, "body": { "title": "Review", "color": "#3366FF", "ranking": "0|hzzzzz:" } } }

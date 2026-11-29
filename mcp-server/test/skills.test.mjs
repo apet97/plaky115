@@ -91,9 +91,12 @@ test("skills are served only with the curated tools they name and agree with sco
     assert.deepEqual(workflow.scopes, workflow.id === "items.overrideSubscriptions" ? ["read", "write", "destructive"] : ["read", "write"]);
   }
   assert.match(text, /Archive and delete exist only as raw tools in generated or all mode and require write and destructive scopes\./);
-  const destructive = rawTools.filter(tool => tool.annotations.destructiveHint);
+  const destructive = rawTools.filter(tool => tool.scopes.includes("destructive"));
   assert.ok(destructive.filter(tool => /_(?:archive|delete)_/.test(tool.name)).length >= 5);
-  for (const tool of destructive) assert.deepEqual(tool.scopes, ["write", "destructive"], tool.name);
+  for (const tool of destructive) {
+    assert.deepEqual(tool.scopes, ["write", "destructive"], tool.name);
+    assert.equal(tool.annotations.destructiveHint, true, tool.name);
+  }
 
   const expand = z.toJSONSchema(rawTools.find(tool => tool.name === "plaky_list_items").inputSchema, { io: "input" }).properties.expand.items.enum;
   assert.ok(text.includes(`ItemExpand accepts ${expand.slice(0, -1).join(", ")} and ${expand.at(-1)}.`));

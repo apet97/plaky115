@@ -23,8 +23,22 @@ generated surface:
 - `readOnlyHint` is true exactly for `GET` operations.
 - A read-only operation has exactly the `read` scope. A mutation has the
   `write` scope and never the `read` scope.
-- A `DELETE` is destructive, and the `destructive` scope requires
-  `destructiveHint`.
+- `destructiveHint` and the `destructive` scope are two facts. The hint is the
+  MCP annotation: `false` promises that a tool "performs only additive
+  updates", so it is `false` for the four creates and `true` for every write
+  that overwrites, moves, archives or deletes. The scope is the narrower class
+  that an operator must mount explicitly and that the raw CLI guards with
+  `--confirm`.
+- The `destructive` scope and `x-plaky115-confirmation: destructive` are
+  declared together, and the scope requires `destructiveHint`. The hint alone
+  requires neither.
+- A `DELETE` carries the hint and the scope. A read-only operation has
+  `destructiveHint: false`.
+
+Metadata records them as `destructiveHint` (the annotation) and `destructive`
+(the scope and confirmation class). The MCP generator reads only
+`destructiveHint` for the annotation and fails on an operation that does not
+state it.
 
 A parameter documented as `format: int32` gets the `int32` range as explicit
 `minimum` and `maximum` in metadata wherever its schema states no narrower

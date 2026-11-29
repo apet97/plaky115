@@ -1835,7 +1835,7 @@
         "scopes":
           - "write"
         "readOnlyHint": false
-        "destructiveHint": false
+        "destructiveHint": true
         "idempotentHint": true
         "openWorldHint": true
   "/v1/public/spaces/{spaceId}/boards/{boardId}/item-groups/{itemGroupId}/archive":
@@ -2528,7 +2528,7 @@
         "scopes":
           - "write"
         "readOnlyHint": false
-        "destructiveHint": false
+        "destructiveHint": true
         "idempotentHint": true
         "openWorldHint": true
   "/v1/public/spaces/{spaceId}/boards/{boardId}/items/{itemId}/comments/{itemCommentId}/reactions":
@@ -2612,7 +2612,7 @@
         "scopes":
           - "write"
         "readOnlyHint": false
-        "destructiveHint": false
+        "destructiveHint": true
         "idempotentHint": true
         "openWorldHint": true
   "/v1/public/spaces/{spaceId}/boards/{boardId}/items/{itemId}/fields":
@@ -2697,7 +2697,7 @@
         "scopes":
           - "write"
         "readOnlyHint": false
-        "destructiveHint": false
+        "destructiveHint": true
         "idempotentHint": true
         "openWorldHint": true
   "/v1/public/spaces/{spaceId}/boards/{boardId}/items/{itemId}/fields/{itemFieldKey}":
@@ -2781,7 +2781,7 @@
         "scopes":
           - "write"
         "readOnlyHint": false
-        "destructiveHint": false
+        "destructiveHint": true
         "idempotentHint": true
         "openWorldHint": true
   "/v1/public/spaces/{spaceId}/boards/{boardId}/items/{itemId}/files":
@@ -3168,7 +3168,7 @@
         "scopes":
           - "write"
         "readOnlyHint": false
-        "destructiveHint": false
+        "destructiveHint": true
         "idempotentHint": true
         "openWorldHint": true
   "/v1/public/spaces/{spaceId}/boards/{boardId}/items/{itemId}/files/{itemFileId}/download":
@@ -3306,8 +3306,8 @@
         "scopes":
           - "write"
         "readOnlyHint": false
-        "destructiveHint": false
-        "idempotentHint": false
+        "destructiveHint": true
+        "idempotentHint": true
         "openWorldHint": true
   "/v1/public/spaces/{spaceId}/boards/{boardId}/items/{itemId}/sub-items":
     "get":

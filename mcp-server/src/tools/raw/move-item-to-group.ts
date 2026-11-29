@@ -21,8 +21,8 @@ export const moveItemToGroupTool: McpToolDefinition = {
   sensitiveOutput: false,
   annotations: {
     readOnlyHint: false,
-    destructiveHint: false,
-    idempotentHint: false,
+    destructiveHint: true,
+    idempotentHint: true,
     openWorldHint: true,
   },
   inputSchema: args,

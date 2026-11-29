@@ -137,7 +137,11 @@ end
 
 # Scope and read-only annotations select the MCP mount scope and the receipt
 # path, so they must agree with the HTTP method instead of being trusted alone.
-def validate_method_semantics!(method, read_only, destructive, scopes)
+#
+# destructiveHint is the MCP annotation, where false promises only additive
+# updates. The destructive scope is the narrower class that also requires
+# confirmation, so the scope implies the hint and never the reverse.
+def validate_method_semantics!(method, read_only, destructive_hint, scopes)
   unknown = scopes - MCP_SCOPES
   raise ArgumentError, "unknown MCP scope #{unknown.first}" unless unknown.empty?
   raise ArgumentError, "MCP readOnlyHint must be true exactly for GET operations" if read_only != (method == "get")
@@ -147,8 +151,10 @@ def validate_method_semantics!(method, read_only, destructive, scopes)
   if !read_only && (!scopes.include?("write") || scopes.include?("read"))
     raise ArgumentError, "mutation requires the write scope without the read scope"
   end
-  raise ArgumentError, "destructive scope requires destructiveHint" if scopes.include?("destructive") && !destructive
-  raise ArgumentError, "DELETE operation must be destructive" if method == "delete" && !destructive
+  raise ArgumentError, "destructiveHint must be false for a read-only operation" if read_only && destructive_hint
+  guarded = scopes.include?("destructive")
+  raise ArgumentError, "destructive scope requires destructiveHint" if guarded && !destructive_hint
+  raise ArgumentError, "DELETE operation must be destructive" if method == "delete" && !(destructive_hint && guarded)
 end
 
 def operation_semantics(operation, method)
@@ -159,6 +165,7 @@ def operation_semantics(operation, method)
     "scopes" => [],
     "readOnly" => false,
     "destructive" => false,
+    "destructiveHint" => false,
     "idempotent" => false,
     "openWorld" => true,
     "confirmation" => nil,
@@ -189,14 +196,13 @@ def operation_semantics(operation, method)
     raise ArgumentError, "sensitive output must be boolean"
   end
 
-  destructive = mcp.fetch("destructiveHint")
-  if destructive && (!scopes.include?("destructive") || confirmation != "destructive")
-    raise ArgumentError, "destructive operation requires destructive scope and confirmation"
+  destructive_hint = mcp.fetch("destructiveHint")
+  validate_method_semantics!(method, mcp.fetch("readOnlyHint"), destructive_hint, scopes)
+  # "destructive" is the scope and confirmation class, one fact declared twice.
+  destructive = scopes.include?("destructive")
+  if destructive != (confirmation == "destructive")
+    raise ArgumentError, "destructive scope and destructive confirmation must be declared together"
   end
-  if !destructive && confirmation != "none"
-    raise ArgumentError, "non-destructive operation requires confirmation none"
-  end
-  validate_method_semantics!(method, mcp.fetch("readOnlyHint"), destructive, scopes)
 
   {
     "mcpName" => name,
@@ -204,6 +210,7 @@ def operation_semantics(operation, method)
     "scopes" => scopes,
     "readOnly" => mcp.fetch("readOnlyHint"),
     "destructive" => destructive,
+    "destructiveHint" => destructive_hint,
     "idempotent" => mcp.fetch("idempotentHint"),
     "openWorld" => mcp.fetch("openWorldHint"),
     "confirmation" => confirmation,
@@ -475,6 +482,7 @@ def generate_metadata(source, source_label = nil)
         "scopes" => semantics.fetch("scopes"),
         "readOnly" => semantics.fetch("readOnly"),
         "destructive" => semantics.fetch("destructive"),
+        "destructiveHint" => semantics.fetch("destructiveHint"),
         "idempotent" => semantics.fetch("idempotent"),
         "openWorld" => semantics.fetch("openWorld"),
         "list" => list_operation?(operation, success, spec),

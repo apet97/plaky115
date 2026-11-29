@@ -63,6 +63,7 @@ const cases = [
     scopes: ["write", "destructive"],
     readOnly: false,
     destructive: true,
+    destructiveHint: true,
     idempotent: true,
     confirmation: "destructive",
     mutation: true,
@@ -155,6 +156,21 @@ test("MCP generator emits descriptor-driven request and success guards", () => {
   assert.match(source, /rawOutput\.parse\(result\)/);
 });
 
+test("MCP generator takes destructiveHint from its own metadata fact, not from the scope class", () => {
+  const overwrite = buildRawToolModule(operation({
+    operationId: "renameWidget", method: "PUT", scopes: ["write"], readOnly: false, mutation: true,
+    destructive: false, destructiveHint: true, confirmation: "none",
+  }));
+  assert.match(overwrite, /\n {2}scopes: \["write"\],\n/);
+  assert.match(overwrite, /\n {4}destructiveHint: true,\n/);
+  const additive = buildRawToolModule(operation({
+    operationId: "createWidget", method: "POST", scopes: ["write"], readOnly: false, mutation: true,
+  }));
+  assert.match(additive, /\n {4}destructiveHint: false,\n/);
+  const { destructiveHint: _hint, ...unstated } = operation();
+  assert.throws(() => buildRawToolModule(unstated), /getWidget: destructiveHint must be a boolean/);
+});
+
 function operation(overrides = {}) {
   const operationId = overrides.operationId ?? "getWidget";
   return {
@@ -172,6 +188,7 @@ function operation(overrides = {}) {
     scopes: ["read"],
     readOnly: true,
     destructive: false,
+    destructiveHint: false,
     idempotent: true,
     openWorld: true,
     confirmation: "none",

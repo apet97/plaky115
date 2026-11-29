@@ -40,12 +40,16 @@ class OperationMetadataV2Test < Minitest::Test
       "getItemFileDownload" => "downloadLink", "moveItemToGroup" => "item",
     }
     destructive = %w[deleteItem deleteItemComment deleteItemGroup archiveItemGroup deleteItemFile overrideSubscriptions]
+    additive = %w[createItem createItemComment createItemGroup uploadItemFile]
     operations.each do |operation|
       id = operation.fetch("operationId")
       assert operation.key?("request"), "#{id} request"
       assert operation.key?("success"), "#{id} success"
       assert_equal expected_compact.fetch(id, "raw"), operation.fetch("compactKind"), id
       assert_equal destructive.include?(id) ? "destructive" : "none", operation.fetch("confirmation"), id
+      assert_equal destructive.include?(id), operation.fetch("destructive"), id
+      assert_equal destructive.include?(id), operation.fetch("scopes").include?("destructive"), id
+      assert_equal operation.fetch("mutation") && !additive.include?(id), operation.fetch("destructiveHint"), id
       assert_equal id == "getItemFileDownload", operation.fetch("sensitiveOutput"), id
       refute operation.key?("bodyRequired"), id
       assert_match(/\Aplaky_[a-z0-9_]+\z/, operation.fetch("mcpName"), id)
@@ -83,13 +87,22 @@ class OperationMetadataV2Test < Minitest::Test
     spec = semantic_fixture
     operation = spec.dig("paths", "/fixture/widgets/{widgetId}", "post")
     operation.fetch("x-plaky115-mcp")["destructiveHint"] = true
-    _stdout, stderr, status = run_generator_document(spec)
-    refute status.success?
-    assert_match(/destructive operation requires destructive scope and confirmation/, stderr)
+    overwrite = generate_document(spec).dig("operations", 0)
+    assert_equal [true, false, ["write"], "none"],
+                 overwrite.values_at("destructiveHint", "destructive", "scopes", "confirmation")
 
     operation.fetch("x-plaky115-mcp")["scopes"] << "destructive"
+    _stdout, stderr, status = run_generator_document(spec)
+    refute status.success?
+    assert_match(/destructive scope and destructive confirmation must be declared together/, stderr)
+
     operation["x-plaky115-confirmation"] = "destructive"
-    assert_equal true, generate_document(spec).dig("operations", 0, "destructive")
+    assert_equal [true, true], generate_document(spec).dig("operations", 0).values_at("destructiveHint", "destructive")
+
+    operation.fetch("x-plaky115-mcp")["scopes"].delete("destructive")
+    _stdout, stderr, status = run_generator_document(spec)
+    refute status.success?
+    assert_match(/destructive scope and destructive confirmation must be declared together/, stderr)
   end
 
   def test_semantics_bind_read_only_and_scopes_to_the_http_method
@@ -119,6 +132,14 @@ class OperationMetadataV2Test < Minitest::Test
         "delete", {}, {},
         /DELETE operation must be destructive/,
       ],
+      "DELETE with the hint but without the destructive scope" => [
+        "delete", { "destructiveHint" => true }, {},
+        /DELETE operation must be destructive/,
+      ],
+      "read annotated as destructive" => [
+        "get", { "readOnlyHint" => true, "destructiveHint" => true, "idempotentHint" => true, "scopes" => ["read"] }, {},
+        /destructiveHint must be false for a read-only operation/,
+      ],
       "destructive scope without the destructive hint" => [
         "post", { "scopes" => %w[write destructive] }, {},
         /destructive scope requires destructiveHint/,
@@ -140,7 +161,8 @@ class OperationMetadataV2Test < Minitest::Test
       "delete", { "destructiveHint" => true, "idempotentHint" => true, "scopes" => %w[write destructive] },
       { "x-plaky115-confirmation" => "destructive" },
     ))
-    assert_equal [false, true, true], delete.dig("operations", 0).values_at("readOnly", "mutation", "destructive")
+    assert_equal [false, true, true, true],
+                 delete.dig("operations", 0).values_at("readOnly", "mutation", "destructive", "destructiveHint")
   end
 
   def test_semantics_reject_duplicate_mcp_names_and_operation_ids

@@ -289,7 +289,7 @@ actions:
         description: Update a single field value on one Plaky item.
         scopes: [write]
         readOnlyHint: false
-        destructiveHint: false
+        destructiveHint: true
         idempotentHint: true
         openWorldHint: true
 
@@ -321,7 +321,7 @@ actions:
         description: Update multiple field values on one Plaky item.
         scopes: [write]
         readOnlyHint: false
-        destructiveHint: false
+        destructiveHint: true
         idempotentHint: true
         openWorldHint: true
 
@@ -511,7 +511,7 @@ actions:
         description: Replace the text of one Plaky item comment.
         scopes: [write]
         readOnlyHint: false
-        destructiveHint: false
+        destructiveHint: true
         idempotentHint: true
         openWorldHint: true
 
@@ -563,7 +563,7 @@ actions:
         description: Replace the current user's reactions on one Plaky item comment.
         scopes: [write]
         readOnlyHint: false
-        destructiveHint: false
+        destructiveHint: true
         idempotentHint: true
         openWorldHint: true
 
@@ -687,7 +687,7 @@ actions:
         description: Replace the editable fields of one Plaky item group.
         scopes: [write]
         readOnlyHint: false
-        destructiveHint: false
+        destructiveHint: true
         idempotentHint: true
         openWorldHint: true
 
@@ -885,7 +885,7 @@ actions:
         description: Replace the editable metadata of one Plaky item file.
         scopes: [write]
         readOnlyHint: false
-        destructiveHint: false
+        destructiveHint: true
         idempotentHint: true
         openWorldHint: true
 
@@ -929,8 +929,8 @@ actions:
         description: Move an item to the specified destination group.
         scopes: [write]
         readOnlyHint: false
-        destructiveHint: false
-        idempotentHint: false
+        destructiveHint: true
+        idempotentHint: true
         openWorldHint: true
 
   - target: $.paths["/v1/public/spaces/{spaceId}/boards/{boardId}/items/{itemId}/subscriptions"].get
