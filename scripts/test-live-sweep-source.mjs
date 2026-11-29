@@ -131,6 +131,51 @@ test("all surfaces move and replace subscribers on run-owned items before group 
   assert.match(liveSweep, /"plaky_execute_read_workflow", \{ workflowId: "items.getSubscriptions"/);
 });
 
+test("every surface probes field, comment and reaction writes on its run-owned item before deleting it", () => {
+  for (const [surface, section] of [["api", "directAPI"], ["sdk", "sdk"], ["cli", "cli"], ["mcp", "mcp"]]) {
+    assert.equal(liveSweep.split(`await probeItemWrites("${surface}", itemId, commentId, {`).length, 2, surface);
+    const writes = liveSweep.indexOf(`await ${section}ItemWriteSweep(`);
+    const deletion = liveSweep.indexOf(`await ${section}ItemGroupSweep(`);
+    assert.ok(writes >= 0 && writes < deletion, surface);
+  }
+  for (const [family, id] of [
+    ["updateItemField", "itemId"], ["updateItemFields", "itemId"], ["updateItemFieldsRejected", "itemId"],
+    ["updateItemFieldsCurated", "itemId"], ["updateItemComment", "commentId"],
+    ["replaceCommentReactionsSet", "commentId"], ["replaceCommentReactionsClear", "commentId"], ["comments", "commentId"],
+  ]) {
+    assert.match(liveSweep, new RegExp(`attemptProbeMutation\\(\\s*"${family}", ${id},`), family);
+  }
+  for (const operation of [
+    "updateItemField", "updateItemFields", "updateItemFields.rejected",
+    "updateItemComment", "replaceCommentReactions", "deleteItemComment",
+  ]) {
+    assert.ok(liveSweep.includes(`record(surface, "${operation}", {`), operation);
+  }
+  assert.match(liveSweep, /for \(const type of \["NUMBER", "STRING", "RICH_TEXT"\]\)/);
+  assert.match(liveSweep, /adapter\.updateField\(field\.key, \{ value: first \}\)/);
+  assert.match(liveSweep, /record\(surface, operation, \{\}, SKIP_PREREQUISITE\)/);
+  assert.match(liveSweep, /adapter\.replaceReactions\(\[\{ value: "1f44d" \}\]\)/);
+  assert.match(liveSweep, /adapter\.replaceReactions\(\[\]\)/);
+  assert.match(liveSweep, /error instanceof sdk\.PlakyApiError && error\.status === 400/);
+  assert.match(liveSweep, /result\.status === 0 \|\| failure\?\.category !== "api" \|\| failure\.status !== 400/);
+  assert.match(liveSweep, /result\.isError !== true \|\| failure\?\.status !== 400 \|\| failure\.retryable !== false \|\| failure\.attempted !== true/);
+});
+
+test("SDK, CLI and MCP follow a curated dry run with exactly one explicit execution", () => {
+  assert.match(liveSweep, /if \(String\(method\)\.toUpperCase\(\) !== "GET"\) writeDispatches\+\+;/);
+  assert.match(liveSweep, /preview: \(body\) => bulkUpdate\(body, true, "planned", 0\)/);
+  assert.match(liveSweep, /execute: \(body\) => bulkUpdate\(body, false, "completed", 1\)/);
+  assert.match(liveSweep, /return bulkUpdate\(\["--dry-run"\], "dry-run", false\)/);
+  assert.match(liveSweep, /execute: \(\) => bulkUpdate\(\[\], "completed", true\)/);
+  assert.match(liveSweep, /\["comments-add", "--space-id", spaceId, "--board-id", boardId, "--item-id", String\(itemId\), "--text", content\]/);
+  assert.match(liveSweep, /\["reactions-replace", \.\.\.item, "--comment-id", String\(commentId\), "--body", body\]/);
+  assert.match(liveSweep, /"plaky_plan_mutation", \{\s*workflowId, input: \{ spaceId, boardId, updates: \[\{ itemId, body \}\] \},/);
+  assert.match(liveSweep, /"plaky_execute_mutation_workflow", \{ workflowId, input: plannedInput \}/);
+  assert.match(liveSweep, /if \(writes !== 0\) throw new Error\("mcp items\.updateFields dry run dispatched a write"\)/);
+  assert.match(liveSweep, /workflowId, input: plannedInput, dryRun: false,/);
+  assert.match(liveSweep, /mode: "all", scopes: \["read", "write", "destructive"\] \}/);
+});
+
 test("archive probes create groups with the live-required color and ranking", () => {
   assert.match(
     liveSweep,
