@@ -84,6 +84,29 @@ an escape like `"\ud800"`. A raw or curated mutation fails in preflight with
 `attempted: false` and a `failed` receipt, `plaky_plan_mutation` returns an
 error instead of a plan, and a read returns an error.
 
+A tool also refuses a JSON value that this server could not send as it was
+written. The check covers the `body` of every raw tool that takes a JSON body
+and the `input` of `plaky_plan_mutation`, `plaky_execute_read_workflow` and
+`plaky_execute_mutation_workflow`, at any depth:
+
+- An own property named `__proto__`. Copying a parsed object drops that key,
+  so the body would be sent without it. `constructor`, `toString` and other
+  ordinary names are sent as given.
+- An integer outside the safe-integer range, that is, beyond
+  `9007199254740991` in magnitude. The JSON parser has already rounded it, so
+  the digits the caller wrote are gone. Every double at or beyond 2^53 is
+  integer-valued, so `1e21` is refused too. The error says the integer cannot
+  be carried exactly through JSON in this server and to send it as a decimal
+  string where the API accepts one. A safe integer, a fraction and a decimal
+  string are sent as given.
+
+Each finding is a validation error that names its path, such as
+`body.__proto__` or `input.updates.0.body.Estimate`. The outcome is the same
+as for an unpaired surrogate: a mutation fails in preflight with
+`attempted: false` and a `failed` receipt, `plaky_plan_mutation` returns an
+error instead of a plan, a read workflow returns an error, and no Plaky
+request is made.
+
 When the client supplies a progress token, bounded item scans and bulk updates
 emit throttled progress notifications. Cancellation aborts in-flight reads and
 prevents later writes from being scheduled; completed writes are never retried.
@@ -125,6 +148,19 @@ operation metadata and keep the API-shaped request payloads. Prefer curated
 tools for discovery, planning, and agent workflows; use raw tools for exact API
 coverage. Raw tools also register conservative `outputSchema` definitions; void
 delete operations return `{ "ok": true }` receipts.
+
+Where the API contract declares an optional array in a response, the raw tool
+accepts `null` there as it accepts absence, and its `outputSchema` publishes
+the property as an array or `null`. Eleven raw tools have such a property:
+`fields` on `plaky_create_item`, `plaky_get_item`, `plaky_update_item_field`,
+`plaky_update_item_fields` and `plaky_move_item_to_group`; `reactions` and
+`replies` on `plaky_create_item_comment` and `plaky_update_item_comment`;
+`fields` and `groups` on `plaky_get_board`; `boards` on `plaky_get_space`;
+`members` on `plaky_get_team`; and `users` and `teams` on
+`plaky_get_subscriptions`. A write whose response has `null` in one of them is
+reported `completed` with its target IDs, not as an ambiguous receipt. A
+response without its created ID, or with a value there that is neither an
+array nor `null`, is still reported `ambiguous`.
 
 Raw results are compact by default. An item carries `id`, `title`, `group`,
 `archived` and `deleted`, a board carries field and group counts, and a comment
@@ -238,7 +274,8 @@ JSON-RPC errors.
 3. A declared `Content-Length` above the body limit returns `413`. `TRACE`
    returns `405`. `GET` or `HEAD` with a body returns `400`. For the `413`,
    checks 4 to 6 still run on the headers, without reading the body, and decide
-   only whether the rest of the upload is discarded (see the body limit below).
+   only whether the rest of the upload is discarded (see refusals during an
+   upload below).
 4. `Host` must name an allowed hostname, otherwise `403`. This is the
    DNS-rebinding defense.
 5. `Origin`, when present, must be a serialized `http` or `https` origin
@@ -254,7 +291,10 @@ JSON-RPC errors.
    `Content-Type: application/json` (`415`), a body within the limit (`413`),
    valid JSON (`400`), protocol revision `2026-07-28` (`400`) and the
    `MCP-Protocol-Version`, `Mcp-Method` and `Mcp-Name` headers matching the
-   body (`400`).
+   body (`400`). The `405` and the `415` are decided from the headers, before
+   any of the body is read, and the `413` as soon as the body passes the
+   limit. Every other answer of this step comes after the whole body has
+   arrived.
 
 A connection serves one request at a time. A request that arrives before the
 previous response on its connection has finished (HTTP/1.1 pipelining) is
@@ -294,21 +334,34 @@ npx --yes plaky115-mcp --transport http --host 0.0.0.0 \
   1 byte to 35 MiB (`36700160`). The limit is enforced while the body arrives,
   before anything is parsed or dispatched; an oversized chunked body returns
   `413` and no Plaky request.
-- **Over-limit uploads.** The `413` is sent at once with `Connection: close`,
-  usually while the caller is still uploading. For a request that passed the
-  `Host`, `Origin` and authentication checks, the listener keeps the
-  connection open and reads and drops the rest of the body, without buffering
-  it, so the caller can read the response. It closes the connection when the
-  body ends or the caller closes, after dropping 64 MiB (`67108864` bytes), or
-  after 30 seconds, whichever comes first. Within those bounds a client reads
-  the `413` whether the body was declared or chunked. Beyond them the
-  connection closes under the upload: a client that reads while it sends
-  already has the `413`, and one that reads only after sending sees a broken
-  pipe or a connection reset. A request that fails the `Host`, `Origin` or
-  authentication check gets no such wait under any status: none of its body is
-  read, the connection closes at once, and a client still uploading may see a
-  reset instead of the response. A programmatic `tokenVerifier` is called for
-  a request with a declared over-limit body, to make this decision.
+- **Refusals during an upload.** A refusal that does not need the body is
+  sent at once with `Connection: close`, usually while the caller is still
+  uploading. For a request that passed the `Host`, `Origin` and authentication
+  checks these are the `413` for a body over the limit, the `415` for a media
+  type other than JSON and the `405` for a method other than `POST`. The
+  listener then keeps the connection open and reads and drops the rest of the
+  body, without buffering it, so the caller can read the response. It closes
+  the connection when the body ends or the caller closes, after dropping
+  64 MiB (`67108864` bytes), or after 30 seconds, whichever comes first.
+  Within those bounds a client reads the status whether the body was declared
+  or chunked. Beyond them the connection closes under the upload: a client
+  that reads while it sends already has the response, and one that reads only
+  after sending sees a broken pipe or a connection reset.
+- **What a refused caller can still cost.** After such a refusal an admitted
+  caller can make the listener read and drop at most 64 MiB, for at most 30
+  seconds, on that one connection. Nothing in those bytes is parsed, buffered
+  or dispatched, and a request pipelined behind the body is refused. With the
+  static token or a `tokenVerifier` an admitted caller is one that presented
+  an accepted bearer. In the programmatic unauthenticated loopback mode it is
+  any caller with an allowed `Host` and `Origin`. A request refused before it
+  is authenticated gets no such wait under any status: the `404`, the `403`
+  and the `401` of checks 1 to 6, the `405` for `TRACE`, the `400` for a `GET`
+  or `HEAD` with a body, the `417` for an unsupported `Expect`, and the `413`
+  of a caller that fails the `Host`, `Origin` or authentication check. None of
+  its body is read, the connection closes at once, and a client still
+  uploading may see a reset instead of the response. A programmatic
+  `tokenVerifier` is called for a request with a declared over-limit body, to
+  make this decision.
 - **Uploads.** Base64 grows content by one third, so the 4 MiB default admits
   a decoded upload of about 3 MiB. Raise the limit for larger files: a 25 MiB
   upload is `34952536` base64 characters plus the JSON-RPC envelope, which
@@ -359,7 +412,7 @@ and applies every check and limit above. `createPlakyHttpHandler(options)`
 returns `{ fetch, close }`, a `(request: Request) => Promise<Response>` handler
 for a listener you run yourself. The handler validates the `Host` header it is
 given but cannot see the bind address, the transport timeouts, the discard of
-an over-limit upload or shutdown, so those remain the caller's responsibility.
+a refused upload or shutdown, so those remain the caller's responsibility.
 
 | Option | Applies to | Meaning |
 | --- | --- | --- |
@@ -379,6 +432,13 @@ it returns neither narrow nor widen the tools: every accepted bearer gets the
 startup `scopes`. Unauthenticated mode relies on the `Host` check, which stops
 a browser but not a direct client that forges the header, so use it only on a
 listener bound to loopback.
+
+The listener sets no deadline of its own for `tokenVerifier`. While it is
+pending the caller gets no answer and nothing is dispatched. `request.signal`
+aborts when the caller disconnects, and from then on the verifier's answer is
+no longer awaited: the request ends refused and is not held until shutdown. A
+request that has fully arrived stays open until the verifier settles or the
+caller disconnects, so a verifier should always settle.
 
 `DEFAULT_MCP_HTTP_MAX_BODY_BYTES`, `MAX_MCP_HTTP_BODY_BYTES` and
 `MCP_HTTP_SHUTDOWN_GRACE_MS` export the limits above.
