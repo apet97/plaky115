@@ -200,7 +200,9 @@ function validParameterValue(value: string): boolean {
   if (value.length < 2 || value[0] !== '"' || value[value.length - 1] !== '"') return false;
   for (let index = 1; index < value.length - 1; index++) {
     const code = value.charCodeAt(index);
-    if (code < 0x20 || (code >= 0x7f && code <= 0x9f)) {
+    // A Blob drops a type with any character outside U+0020 to U+007E, and the
+    // part would then be sent as application/octet-stream.
+    if (code < 0x20 || code >= 0x7f) {
       if (code !== 0x09) return false;
     }
     if (value[index] === '"' && value[index - 1] !== "\\") return false;

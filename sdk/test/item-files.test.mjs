@@ -247,3 +247,16 @@ test("an upload ignores a Content-Type inherited from client or request headers"
   await client.itemFiles.upload(params, { headers: { "content-type": "text/plain" } });
   assert.deepEqual(sent, [null, null]);
 });
+
+test("a media type the multipart part cannot carry is refused instead of being replaced by the default", () => {
+  // A Blob keeps a type only when every character is in U+0020 to U+007E; otherwise the part is sent as application/octet-stream.
+  for (const contentType of ['text/plain; x="a\ud800b"', 'text/plain; x="café"', 'text/plain; x="\u{1f600}"', 'text/plain; x="�"']) {
+    assert.equal(new Blob(["x"], { type: contentType }).type, "");
+    assert.throws(() => normalizeUploadMediaType(contentType),
+      error => error.name === "UploadValidationError" && error.code === "invalid-media-type" && !error.message.includes("\ud800"));
+  }
+  for (const contentType of ["text/plain; charset=utf-8", 'text/plain; x="a ~ quoted \\" value"', "application/vnd.fixture+json"]) {
+    const mediaType = normalizeUploadMediaType(contentType);
+    assert.equal(new Blob(["x"], { type: mediaType }).type, mediaType);
+  }
+});
