@@ -9,7 +9,64 @@ const idempotencyKeyHelp = "Forwarded as the Idempotency-Key header. Printable A
 // a request descriptor key this generator does not classify stops all of them.
 function describeForCli(op) {
   assertRequestDescriptorKeys(op, "cli");
-  return describeOperation(op);
+  const descriptor = describeOperation(op);
+  for (const parameter of [...descriptor.pathParameters, ...descriptor.queryParameters]) assertParameter(op, parameter);
+  return descriptor;
+}
+
+// The parameter keys the generated Go reads, and per type the schema keywords
+// it applies in full. Raw MCP builds a Zod rule from more keywords than these
+// (pattern, lengths, exclusive bounds, multipleOf, item counts, an enum that
+// is not a list of strings, bounds on a number), so a keyword the Go code
+// would drop stops generation, as goBodySchema does for a request body.
+const parameterKeys = new Set(["name", "in", "required", "description", "schema", "style", "explode"]);
+// Neither generator sends a default: the API applies it when the parameter is absent.
+const ignoredSchemaKeywords = ["default"];
+
+function enforcedSchemaKeywords(parameter) {
+  const { schema } = parameter;
+  if (parameter.in === "path") return schema.type === "integer" ? ["format"] : [];
+  switch (schema.type) {
+    case "string": return ["enum"];
+    case "integer": return schema.format === "int64" ? ["format"] : ["format", "minimum", "maximum"];
+    // The uniqueness check compares flag values, which a comma-joined array has not split.
+    case "array": return parameter.explode === false ? ["items"] : ["items", "uniqueItems"];
+    default: return [];
+  }
+}
+
+function assertParameter(op, parameter) {
+  const fail = (reason) => {
+    throw new Error(`${op.operationId}: ${parameter.in} parameter ${parameter.name} ${reason}`);
+  };
+  const unenforced = (what) => fail(`${what}, which the generated Go does not enforce; implement it in scripts/lib/codegen-cli.mjs before generating`);
+  const stringList = (values) => Array.isArray(values) && values.length > 0 && new Set(values).size === values.length
+    && values.every((value) => typeof value === "string");
+  for (const key of Object.keys(parameter)) {
+    if (!parameterKeys.has(key)) unenforced(`has the key ${key}`);
+  }
+  const schema = parameter.schema ?? {};
+  const allowed = new Set(["type", ...enforcedSchemaKeywords(parameter), ...ignoredSchemaKeywords]);
+  for (const key of Object.keys(schema)) {
+    if (!allowed.has(key)) unenforced(`uses the schema keyword ${key}`);
+  }
+  if (parameter.in === "path") {
+    if (schema.type !== "string" && !isInt64(parameter)) fail("is neither a string nor an int64");
+    if (parameter.required !== true) fail("is not required");
+    return;
+  }
+  if (schema.type === "integer" && !["int32", "int64", undefined].includes(schema.format)) fail(`has the integer format ${schema.format}`);
+  for (const bound of ["minimum", "maximum"]) {
+    if (schema[bound] !== undefined && !Number.isSafeInteger(schema[bound])) fail(`has a ${bound} that is not an integer`);
+  }
+  if (schema.uniqueItems !== undefined && typeof schema.uniqueItems !== "boolean") fail("has a uniqueItems that is not a boolean");
+  if (schema.type === "array") {
+    for (const key of Object.keys(schema.items ?? {})) {
+      if (key !== "type" && key !== "enum") unenforced(`uses the items keyword ${key}`);
+    }
+  }
+  const values = schema.enum ?? schema.items?.enum;
+  if (values !== undefined && !stringList(values)) fail("has an enum that is not a list of distinct strings");
 }
 
 export function buildCobraCommand(op) {
@@ -113,7 +170,7 @@ export function buildGoOperations(ops) {
   lines.push(`import (`);
   if (ops.length) lines.push(`\t"context"`);
   const validatesPath = descriptors.some(({ pathParameters }) => pathParameters.some(parameter => !isInt64(parameter)));
-  const formatsQuery = queries.some(({ schema }) => schema.enum || schema.uniqueItems || schema.items?.enum || ["integer", "boolean", "number"].includes(schema.type));
+  const formatsQuery = queries.some(({ schema, required }) => schema.enum || schema.uniqueItems || schema.items?.enum || ["integer", "boolean", "number"].includes(schema.type) || required && schema.type === "array");
   if (validatesPath || formatsQuery) lines.push(`\t"fmt"`);
   if (hasPath || queries.length) lines.push(`\t"net/url"`);
   if (hasPath || queries.some((p) => p.schema.type === "array" && p.explode === false)) lines.push(`\t"strings"`);
@@ -140,6 +197,7 @@ export function buildGoOperations(ops) {
       lines.push(`  switch ${field} { case "", ".", "..": ${goErrorReturn(descriptor, `fmt.Errorf("invalid ${parameter.name} path segment")`)} }`);
     }
     for (const parameter of queryParameters) {
+      lines.push(...goRequiredQueryLines(op, descriptor, parameter));
       lines.push(...queryValidation(parameter, `opts.${cap(parameter.name)}`, descriptor));
       lines.push(...goIntegerBoundsLines(op, descriptor, parameter));
     }
@@ -200,7 +258,7 @@ export function buildGoRunners(ops) {
   lines.push(`import (`);
   lines.push(`\t"context"`);
   const runnerQueries = ops.flatMap(op => describeForCli(op).queryParameters);
-  if (runnerQueries.some(needsQueryValidation)) lines.push(`\t"fmt"`);
+  if (runnerQueries.some((parameter) => needsQueryValidation(parameter) || parameter.required)) lines.push(`\t"fmt"`);
   if (runnerQueries.some(splitsItemEnum)) lines.push(`\t"strings"`);
   lines.push(``);
   lines.push(`\t"github.com/apet97/plaky115-cli/internal/plakysdk"`);
@@ -225,6 +283,10 @@ function goRunnerLines(op) {
     lines.push(...runnerFlagRead(parameter, true));
   }
   for (const parameter of descriptor.queryParameters) {
+    if (parameter.required) {
+      const flag = flagFor(parameter.name);
+      lines.push(`\tif !cmd.Flags().Changed(${JSON.stringify(flag)}) {`, `\t\treturn fmt.Errorf(${JSON.stringify(`--${flag} is required`)})`, `\t}`);
+    }
     lines.push(...runnerFlagRead(parameter, false));
     if (needsQueryValidation(parameter)) {
       lines.push(`  if cmd.Flags().Changed(${JSON.stringify(flagFor(parameter.name))}) {`);
@@ -298,14 +360,32 @@ function formatGoPath(path, params) {
   return expr;
 }
 
+// An optional parameter is left out of the request at its zero value. A
+// required one is always sent: the string and the int32 as they are, since ""
+// and 0 are values the caller gave, and the others once they are present.
+function goRequiredQueryLines(op, descriptor, parameter) {
+  if (!parameter.required) return [];
+  const field = `opts.${cap(parameter.name)}`;
+  const isArray = parameter.schema.type === "array";
+  const isPointer = isInt64(parameter) || parameter.schema.type === "number" || parameter.schema.type === "boolean";
+  if (!isArray && !isPointer) return [];
+  return [
+    `\tif ${isArray ? `len(${field}) == 0` : `${field} == nil`} {`,
+    `\t\t${goErrorReturn(descriptor, `fmt.Errorf(${JSON.stringify(`${op.operationId}: ${parameter.name} is required`)})`)}`,
+    `\t}`,
+  ];
+}
+
 function goQueryLines(parameter) {
   const field = `opts.${cap(parameter.name)}`;
   const name = JSON.stringify(parameter.name);
   switch (parameter.schema.type) {
     case "string":
+      if (parameter.required) return [`\tquery.Set(${name}, ${field})`];
       return [`\tif ${field} != "" {`, `\t\tquery.Set(${name}, ${field})`, `\t}`];
     case "integer":
       if (isInt64(parameter)) return [`\tif ${field} != nil {`, `\t\tquery.Set(${name}, fmt.Sprintf("%d", *${field}))`, `\t}`];
+      if (parameter.required) return [`\tquery.Set(${name}, fmt.Sprintf("%d", ${field}))`];
       return [`\tif ${field} != 0 {`, `\t\tquery.Set(${name}, fmt.Sprintf("%d", ${field}))`, `\t}`];
     case "number":
       return [`\tif ${field} != nil {`, `\t\tquery.Set(${name}, fmt.Sprintf("%g", *${field}))`, `\t}`];
@@ -374,7 +454,7 @@ function goIntegerBoundsLines(op, descriptor, parameter) {
   const lines = [];
   const errorReturn = (message) => `\t\t${goErrorReturn(descriptor, `fmt.Errorf(${JSON.stringify(message)})`)}`;
   if (bounds.minimum !== undefined) {
-    lines.push(`\tif ${field} != 0 && ${field} < ${goNumberLiteral(bounds.minimum)} {`);
+    lines.push(`\tif ${parameter.required ? "" : `${field} != 0 && `}${field} < ${goNumberLiteral(bounds.minimum)} {`);
     lines.push(errorReturn(`${op.operationId}: ${parameter.name} must be at least ${bounds.minimum}`));
     lines.push(`\t}`);
   }

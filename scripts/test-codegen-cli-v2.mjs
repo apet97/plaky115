@@ -6,7 +6,8 @@ import { spawnSync } from "node:child_process";
 import { test } from "node:test";
 
 import { buildCobraCommand, buildGoOperations, buildGoRunners, buildRawRoot } from "./lib/codegen-cli.mjs";
-import { assertRequestDescriptorKeys, requestDescriptorKeys } from "./lib/codegen-common.mjs";
+import { assertRequestDescriptorKeys, describeOperation, requestDescriptorKeys } from "./lib/codegen-common.mjs";
+import { buildRawToolModule } from "./lib/codegen-mcp.mjs";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 
@@ -350,6 +351,186 @@ test("both generators refuse a request descriptor key that is not classified for
   for (const entry of metadata) {
     for (const generator of ["cli", "mcp"]) assert.doesNotThrow(() => assertRequestDescriptorKeys(entry, generator), entry.operationId);
   }
+});
+
+const cliBuilders = { buildCobraCommand, buildGoOperations: (op) => buildGoOperations([op]), buildGoRunners: (op) => buildGoRunners([op]) };
+
+test("the CLI generator refuses a parameter keyword the generated Go would not enforce", () => {
+  const widgets = (value, location = "query") => operation({
+    operationId: "listWidgets",
+    path: location === "path" ? "/v1/widgets/{value}" : "/v1/widgets",
+    parameters: [value],
+  });
+  const one = (schema, location = "query", explode = true) => parameter("value", location, schema, location === "path", "A value.", explode);
+  const strings = { type: "array", items: { type: "string" } };
+
+  // Every shape the generated Go applies in full, `default` among them: neither generator sends a default.
+  for (const [schema, location, explode] of [
+    [{ type: "string" }], [{ type: "string", enum: ["OPEN", "DONE"], default: "OPEN" }],
+    [{ type: "integer" }], [{ type: "integer", format: "int32", minimum: 1, maximum: 2147483647, default: 50 }], [{ type: "integer", format: "int64" }],
+    [{ type: "number" }], [{ type: "boolean" }],
+    [strings], [{ ...strings, uniqueItems: true }], [{ type: "array", items: { type: "string", enum: ["board", "group"] } }, "query", false],
+    [{ type: "string" }, "path"], [{ type: "integer", format: "int64" }, "path"],
+  ]) {
+    const metadata = widgets(one(schema, location, explode), location);
+    for (const [name, build] of Object.entries(cliBuilders)) assert.doesNotThrow(() => build(metadata), `${name} ${JSON.stringify(schema)}`);
+  }
+
+  // Raw MCP turns each of these into a Zod rule, or would: the Go output was the same with and without them.
+  for (const [schema, keyword, location, explode] of [
+    [{ type: "string", pattern: "^[a-z]+$" }, "schema keyword pattern"],
+    [{ type: "string", maxLength: 10 }, "schema keyword maxLength"],
+    [{ type: "string", minLength: 1 }, "schema keyword minLength"],
+    [{ type: "string", format: "date-time" }, "schema keyword format"],
+    [{ type: "integer", exclusiveMaximum: 1001 }, "schema keyword exclusiveMaximum"],
+    [{ type: "integer", minimum: 0, exclusiveMinimum: true }, "schema keyword exclusiveMinimum"],
+    [{ type: "integer", multipleOf: 5 }, "schema keyword multipleOf"],
+    [{ type: "integer", enum: [1, 2] }, "schema keyword enum"],
+    [{ type: "integer", format: "int64", minimum: 1 }, "schema keyword minimum"],
+    [{ type: "integer", format: "int64", maximum: 9 }, "schema keyword maximum"],
+    [{ type: "number", minimum: 0 }, "schema keyword minimum"],
+    [{ type: "number", maximum: 1 }, "schema keyword maximum"],
+    [{ type: "number", multipleOf: 0.5 }, "schema keyword multipleOf"],
+    [{ type: "boolean", enum: [true] }, "schema keyword enum"],
+    [{ ...strings, maxItems: 3 }, "schema keyword maxItems"],
+    [{ ...strings, minItems: 1 }, "schema keyword minItems"],
+    [{ ...strings, enum: [["a"]] }, "schema keyword enum"],
+    [{ ...strings, uniqueItems: true }, "schema keyword uniqueItems", "query", false],
+    [{ type: "array", items: { type: "string", maxLength: 10 } }, "items keyword maxLength"],
+    [{ type: "array", items: { type: "string", minLength: 1 } }, "items keyword minLength"],
+    [{ type: "array", items: { type: "string", pattern: "^x" } }, "items keyword pattern"],
+    [{ type: "string", pattern: "^[0-9a-f]+$" }, "schema keyword pattern", "path"],
+    [{ type: "string", maxLength: 36 }, "schema keyword maxLength", "path"],
+    [{ type: "integer", format: "int64", minimum: 1 }, "schema keyword minimum", "path"],
+  ]) {
+    const metadata = widgets(one(schema, location, explode), location);
+    const refusal = `listWidgets: ${location ?? "query"} parameter value uses the ${keyword}, which the generated Go does not enforce; implement it in scripts/lib/codegen-cli.mjs before generating`;
+    for (const [name, build] of Object.entries(cliBuilders)) {
+      assert.throws(() => build(metadata), (error) => error.message === refusal, `${name} ${JSON.stringify(schema)} ${location ?? "query"}`);
+    }
+  }
+
+  // A value the generated Go cannot state, and a key beside the schema.
+  for (const [value, reason] of [
+    [one({ type: "string", enum: [] }), /query parameter value has an enum that is not a list of distinct strings/],
+    [one({ type: "string", enum: ["a", 1] }), /query parameter value has an enum that is not a list of distinct strings/],
+    [one({ type: "array", items: { type: "string", enum: ["a", "a"] } }), /query parameter value has an enum that is not a list of distinct strings/],
+    [one({ type: "integer", minimum: 1.5 }), /query parameter value has a minimum that is not an integer/],
+    [one({ type: "integer", maximum: "10" }), /query parameter value has a maximum that is not an integer/],
+    [one({ type: "integer", format: "uint8" }), /query parameter value has the integer format uint8/],
+    [one({ ...strings, uniqueItems: "yes" }), /query parameter value has a uniqueItems that is not a boolean/],
+    [{ ...one({ type: "string" }), allowReserved: true }, /query parameter value has the key allowReserved, which the generated Go does not enforce/],
+    [{ ...one({ type: "string" }), allowEmptyValue: true }, /query parameter value has the key allowEmptyValue, which the generated Go does not enforce/],
+    [one({ type: "integer" }, "path"), /path parameter value is neither a string nor an int64/],
+    [{ ...one({ type: "string" }, "path"), required: false }, /path parameter value is not required/],
+  ]) {
+    for (const [name, build] of Object.entries(cliBuilders)) assert.throws(() => build(widgets(value, value.in)), reason, `${name} ${JSON.stringify(value)}`);
+  }
+
+  // The tracked metadata uses nothing the generated Go drops.
+  const tracked = JSON.parse(readFileSync(join(root, "openapi/plaky115-operation-metadata.json"), "utf8")).operations;
+  for (const entry of tracked) assert.doesNotThrow(() => buildCobraCommand(entry), entry.operationId);
+});
+
+test("the CLI generator enforces a required query parameter", () => {
+  const metadata = operation({
+    operationId: "searchWidgets",
+    parameters: [
+      parameter("term", "query", { type: "string" }, true, "Search term."),
+      parameter("limit", "query", { type: "integer", format: "int32", minimum: 0, maximum: 100 }, true, "Result limit."),
+      parameter("after", "query", { type: "integer", format: "int64" }, true, "Cursor."),
+      parameter("score", "query", { type: "number" }, true, "Score."),
+      parameter("open", "query", { type: "boolean" }, true, "Open only."),
+      parameter("labels", "query", { type: "array", items: { type: "string" } }, true, "Labels."),
+      parameter("kinds", "query", { type: "array", items: { type: "string", enum: ["a", "b"] } }, true, "Kinds.", false),
+      parameter("note", "query", { type: "string" }, false, "Optional note."),
+      parameter("page", "query", { type: "integer", format: "int32", minimum: 1, maximum: 10 }, false, "Optional page."),
+    ],
+  });
+  const runners = buildGoRunners([metadata]);
+  const operations = buildGoOperations([metadata]);
+  const command = buildCobraCommand(metadata);
+  assertGofmt(runners);
+  assertGofmt(operations);
+
+  // The command refuses to run without the flag, whatever its type.
+  for (const flag of ["term", "limit", "after", "score", "open", "labels", "kinds"]) {
+    assert.ok(runners.includes(`\tif !cmd.Flags().Changed("${flag}") {\n\t\treturn fmt.Errorf("--${flag} is required")\n\t}\n`), `runner requires --${flag}:\n${runners}`);
+    assert.match(command, new RegExp(`"${flag}", [^\\n]*\\(required\\)"\\)`));
+  }
+  for (const flag of ["note", "page"]) {
+    assert.ok(!runners.includes(`--${flag} is required`));
+    assert.doesNotMatch(command, new RegExp(`"${flag}", [^\\n]*\\(required\\)`));
+  }
+  assert.match(runners, /^\t"fmt"$/m);
+
+  // The request always carries it: a required string or integer is sent even when it is "" or 0.
+  assert.ok(operations.includes('\tquery.Set("term", opts.Term)\n'), operations);
+  assert.doesNotMatch(operations, /if opts\.Term != ""/);
+  assert.ok(operations.includes('\tquery.Set("limit", fmt.Sprintf("%d", opts.Limit))\n'));
+  assert.doesNotMatch(operations, /if opts\.Limit != 0/);
+  assert.ok(operations.includes("\tif opts.Limit < 0 {\n"), "a required integer has no zero that means unset");
+  for (const [field, name] of [["After", "after"], ["Score", "score"], ["Open", "open"]]) {
+    assert.ok(operations.includes(`\tif opts.${field} == nil {\n\t\treturn nil, fmt.Errorf("searchWidgets: ${name} is required")\n\t}\n`), `${name}:\n${operations}`);
+  }
+  for (const [field, name] of [["Labels", "labels"], ["Kinds", "kinds"]]) {
+    assert.ok(operations.includes(`\tif len(opts.${field}) == 0 {\n\t\treturn nil, fmt.Errorf("searchWidgets: ${name} is required")\n\t}\n`), `${name}:\n${operations}`);
+  }
+  // An optional parameter keeps its zero value as "not given".
+  assert.ok(operations.includes('\tif opts.Note != "" {\n\t\tquery.Set("note", opts.Note)\n\t}\n'));
+  assert.ok(operations.includes("\tif opts.Page != 0 && opts.Page < 1 {\n"));
+
+  // A required array of plain strings is the only fmt user in its file.
+  const labelsOnly = operation({ operationId: "labelWidgets", success: { status: 200, kind: "void" },
+    parameters: [parameter("labels", "query", { type: "array", items: { type: "string" } }, true, "Labels.")] });
+  assert.match(buildGoOperations([labelsOnly]), /^\t"fmt"$/m);
+  assert.match(buildGoOperations([labelsOnly]), /return fmt\.Errorf\("labelWidgets: labels is required"\)/);
+  assert.match(buildGoRunners([labelsOnly]), /^\t"fmt"$/m);
+});
+
+test("the shared normalization refuses a parameter serialization neither generator emits", () => {
+  const widgets = (overrides, location = "query") => operation({
+    operationId: "listWidgets",
+    // The raw MCP generator reads these two beside what the CLI generator reads.
+    mcpName: "plaky_list_widgets",
+    destructiveHint: false,
+    path: location === "path" ? "/v1/widgets/{value}" : "/v1/widgets",
+    parameters: [{ ...parameter("value", location, location === "path" ? { type: "string" } : { type: "array", items: { type: "string" } }, location === "path", "A value."), ...overrides }],
+  });
+  const builders = { describeOperation, ...cliBuilders, buildRawToolModule };
+
+  // Both generators write a query parameter in the form style, repeated or comma-joined, and a path parameter as one segment.
+  for (const [overrides, location] of [
+    [{ style: "form", explode: true }], [{ style: "form", explode: false }], [{ style: undefined, explode: undefined }], [{ style: undefined, explode: false }],
+    [{ style: "simple", explode: false }, "path"], [{ style: "simple", explode: true }, "path"], [{ style: undefined, explode: undefined }, "path"],
+  ]) {
+    for (const [name, build] of Object.entries(builders)) assert.doesNotThrow(() => build(widgets(overrides, location)), `${name} ${JSON.stringify(overrides)} ${location ?? "query"}`);
+  }
+  for (const [overrides, reason, location] of [
+    [{ style: "pipeDelimited", explode: false }, "listWidgets: query parameter value has style pipeDelimited; the generators emit only form"],
+    [{ style: "spaceDelimited", explode: false }, "listWidgets: query parameter value has style spaceDelimited; the generators emit only form"],
+    [{ style: "deepObject", explode: true }, "listWidgets: query parameter value has style deepObject; the generators emit only form"],
+    [{ style: "simple", explode: false }, "listWidgets: query parameter value has style simple; the generators emit only form"],
+    [{ style: "form", explode: "false" }, "listWidgets: query parameter value has an explode that is not a boolean"],
+    [{ style: "form", explode: 0 }, "listWidgets: query parameter value has an explode that is not a boolean"],
+    [{ style: "matrix", explode: false }, "listWidgets: path parameter value has style matrix; the generators emit only simple", "path"],
+    [{ style: "label", explode: false }, "listWidgets: path parameter value has style label; the generators emit only simple", "path"],
+    [{ style: "form", explode: false }, "listWidgets: path parameter value has style form; the generators emit only simple", "path"],
+    [{ in: "header", style: "simple", explode: false }, "listWidgets: parameter value is in header; the generators emit only path and query parameters"],
+    [{ in: "cookie", style: "form", explode: true }, "listWidgets: parameter value is in cookie; the generators emit only path and query parameters"],
+  ]) {
+    for (const [name, build] of Object.entries(builders)) {
+      assert.throws(() => build(widgets(overrides, location)), (error) => error.message === reason, `${name} ${JSON.stringify(overrides)} ${location ?? "query"}`);
+    }
+  }
+
+  // A pagination input is a query parameter like any other.
+  const paged = operation({ operationId: "listWidgets", pagination: { inputs: [{ ...parameter("page", "query", { type: "integer" }, false, "Page."), style: "pipeDelimited" }] } });
+  assert.throws(() => describeOperation(paged), /^Error: listWidgets: query parameter page has style pipeDelimited/);
+
+  // The tracked metadata states only what is emitted.
+  const tracked = JSON.parse(readFileSync(join(root, "openapi/plaky115-operation-metadata.json"), "utf8")).operations;
+  for (const entry of tracked) assert.doesNotThrow(() => describeOperation(entry), entry.operationId);
 });
 
 function assertGofmt(source) {

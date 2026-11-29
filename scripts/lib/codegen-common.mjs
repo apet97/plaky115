@@ -73,6 +73,7 @@ export function assertRequestDescriptorKeys(operation, generator, keys = request
 export function describeOperation(operation) {
   if (!operation?.operationId || !operation?.method || !operation?.path) throw new Error("operation metadata is incomplete");
   const parameters = operation.parameters ?? [];
+  for (const parameter of [...parameters, ...(operation.pagination?.inputs ?? [])]) assertSerialization(operation.operationId, parameter);
   const pathParameters = parameters.filter((parameter) => parameter.in === "path");
   const queryParameters = mergeParameters([
     ...parameters.filter((parameter) => parameter.in === "query"),
@@ -107,6 +108,27 @@ export function describeOperation(operation) {
     sensitiveLink: operation.success?.sensitiveLink === true,
     acceptsIdempotencyKey: operation.mutation === true && operation.request?.kind !== "none",
   });
+}
+
+// The one serialization each generator writes per location: a path parameter
+// as a single segment (`simple`, where `explode` changes nothing for a
+// primitive) and a query parameter in the `form` style, an array repeated
+// (`explode` true, the default) or comma-joined (`explode` false). Any other
+// location, style or `explode` value would be generated as one of those, so it
+// stops both generators. An absent `style` or `explode` is the OpenAPI default.
+const emittedStyle = { path: "simple", query: "form" };
+
+function assertSerialization(operationId, parameter) {
+  const style = emittedStyle[parameter.in];
+  if (!style) {
+    throw new Error(`${operationId}: parameter ${parameter.name} is in ${parameter.in}; the generators emit only path and query parameters`);
+  }
+  if (parameter.style !== undefined && parameter.style !== style) {
+    throw new Error(`${operationId}: ${parameter.in} parameter ${parameter.name} has style ${parameter.style}; the generators emit only ${style}`);
+  }
+  if (parameter.explode !== undefined && typeof parameter.explode !== "boolean") {
+    throw new Error(`${operationId}: ${parameter.in} parameter ${parameter.name} has an explode that is not a boolean`);
+  }
 }
 
 function mergeParameters(parameters, operationId) {
