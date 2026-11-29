@@ -93,12 +93,27 @@ func minInt(left, right int) int {
 	return right
 }
 
+// MaxErrorViolations bounds the violations kept from one error body.
+const MaxErrorViolations = 100
+
+// Violation is one entry of a validation error body.
+type Violation struct {
+	FieldName string `json:"fieldName"`
+	Message   string `json:"message"`
+}
+
+// APIError is an HTTP error status. Code, Label and Violations are the API's
+// numeric errorCode, its errorLabel and its violations when the body states
+// them. All text is redacted.
 type APIError struct {
 	Status       int
 	Message      string
 	RequestID    string
 	Body         []byte
 	RetryAfterMs *int64
+	Code         *int64
+	Label        string
+	Violations   []Violation
 	cause        error
 }
 
@@ -168,7 +183,47 @@ func formatStatusError(status int, requestID, message string) string {
 
 func (r Redactor) decodeError(status int, body []byte, header http.Header) *APIError {
 	redacted := r.Redact(string(body))
-	return &APIError{Status: status, Message: redacted, RequestID: r.Redact(header.Get("X-Request-ID")), RetryAfterMs: parseRetryAfter(header.Get("Retry-After"), time.Now()), Body: []byte(redacted)}
+	apiErr := &APIError{Status: status, Message: redacted, RequestID: r.Redact(header.Get("X-Request-ID")), RetryAfterMs: parseRetryAfter(header.Get("Retry-After"), time.Now()), Body: []byte(redacted)}
+	r.readProblem(body, apiErr)
+	return apiErr
+}
+
+// readProblem fills Code, Label and Violations from the two error bodies that
+// state them: the domain shape {errorCode, errorLabel, message, status} and the
+// validation shape {errorCode, errorLabel, violations}. An RFC 7807 body states
+// none. Each string is redacted after decoding, because a JSON escape can spell
+// a key the raw text does not show.
+func (r Redactor) readProblem(body []byte, apiErr *APIError) {
+	var members map[string]json.RawMessage
+	if json.Unmarshal(body, &members) != nil {
+		return
+	}
+	// The raw member is the number literal itself; a quoted or fractional
+	// code does not parse.
+	if code, err := strconv.ParseInt(string(members["errorCode"]), 10, 64); err == nil {
+		apiErr.Code = &code
+	}
+	var label string
+	if json.Unmarshal(members["errorLabel"], &label) == nil {
+		apiErr.Label = r.Redact(label)
+	}
+	var entries []json.RawMessage
+	if json.Unmarshal(members["violations"], &entries) != nil {
+		return
+	}
+	for _, entry := range entries[:min(len(entries), MaxErrorViolations)] {
+		var fields map[string]json.RawMessage
+		if json.Unmarshal(entry, &fields) != nil {
+			continue
+		}
+		// A member of another type leaves its string empty.
+		var violation Violation
+		_ = json.Unmarshal(fields["fieldName"], &violation.FieldName)
+		_ = json.Unmarshal(fields["message"], &violation.Message)
+		if violation != (Violation{}) {
+			apiErr.Violations = append(apiErr.Violations, Violation{FieldName: r.Redact(violation.FieldName), Message: r.Redact(violation.Message)})
+		}
+	}
 }
 
 func parseRetryAfter(raw string, now time.Time) *int64 {

@@ -46,6 +46,24 @@ func printErrorJSON(w io.Writer, err error, writeSent, uncertain bool) {
 		if apiErr.RequestID != "" {
 			envelope["requestId"] = plakysdk.SafeErrorText(apiErr.RequestID)
 		}
+		// The API's own error fields. The client has already removed the
+		// configured key from them.
+		if apiErr.Code != nil {
+			envelope["code"] = *apiErr.Code
+		}
+		if apiErr.Label != "" {
+			envelope["label"] = plakysdk.SafeErrorText(apiErr.Label)
+		}
+		if len(apiErr.Violations) > 0 {
+			violations := make([]plakysdk.Violation, len(apiErr.Violations))
+			for index, violation := range apiErr.Violations {
+				violations[index] = plakysdk.Violation{
+					FieldName: plakysdk.SafeErrorText(violation.FieldName),
+					Message:   plakysdk.SafeErrorText(violation.Message),
+				}
+			}
+			envelope["violations"] = violations
+		}
 	}
 	var decodeErr *plakysdk.DecodeError
 	if errors.As(err, &decodeErr) {

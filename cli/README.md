@@ -163,7 +163,11 @@ least 8 bytes long. Successful response data on stdout is printed as received.
 `{"error":{"message":"..."}}`. It adds `category`, `status`, `requestId`, and
 `retryAfterMs` when known, `continuation` for a truncated export, `incomplete`
 and `total` for a bulk update, and `attempted` with `mayHaveCommitted` once a
-write was started.
+write was started. When the API's error body states them, it also adds `code`
+(the numeric `errorCode`), `label` (the `errorLabel`), and `violations` (at
+most 100 entries of `{"fieldName":"...","message":"..."}`). A problem-details
+body (`detail`, `instance`, `status`, `title`) states none of the three, and a
+download-link failure never carries them.
 
 ## See Also
 

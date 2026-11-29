@@ -5,11 +5,13 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -184,6 +186,117 @@ func TestConfiguredAPIKeyIsRedactedByExactValue(t *testing.T) {
 					t.Fatalf("the key was not replaced by the marker:\n%s", output)
 				}
 			})
+		}
+	}
+}
+
+// The --json envelope states the API's numeric code, its label and its
+// violations as fields of their own for each of the three error bodies the API
+// returns, and keeps every earlier key.
+func TestErrorEnvelopeCarriesStructuredAPIErrorFields(t *testing.T) {
+	const key = "not-a-prefixed-fixture-value"
+	shaped := "pl" + "k_" + "ShapedFixture"
+	many := strings.Repeat(`{"fieldName":"f","message":"m"},`, 150)
+	for name, test := range map[string]struct {
+		status int
+		body   string
+		want   map[string]any
+	}{
+		"domain": {
+			status: 404,
+			body:   `{"errorCode":4040,"errorLabel":"ITEM_NOT_FOUND","message":"Item not found","status":404}`,
+			want:   map[string]any{"code": float64(4040), "label": "ITEM_NOT_FOUND"},
+		},
+		"validation": {
+			status: 400,
+			body:   `{"errorCode":4000,"errorLabel":"INVALID_ARGUMENT","violations":[{"fieldName":"title","message":"must not be blank"},{"fieldName":"color","message":"must match"}]}`,
+			want: map[string]any{"code": float64(4000), "label": "INVALID_ARGUMENT", "violations": []any{
+				map[string]any{"fieldName": "title", "message": "must not be blank"},
+				map[string]any{"fieldName": "color", "message": "must match"},
+			}},
+		},
+		"problem details": {
+			status: 400,
+			body:   `{"detail":"Failed to convert 'pageSize'","instance":"/v1/public/spaces","status":400,"title":"Bad Request"}`,
+			want:   map[string]any{},
+		},
+		"redacted": {
+			status: 400,
+			// The second violation spells the key with a JSON escape, which
+			// only the decoded string reveals.
+			body: `{"errorCode":4000,"errorLabel":"BAD ` + key + `","violations":[{"fieldName":"` + shaped + `","message":"saw ` + key + `"},{"fieldName":"x","message":"saw not-a-prefixed-fixture-value"}]}`,
+			want: map[string]any{"code": float64(4000), "label": "BAD [REDACTED_PLAKY_API_KEY]", "violations": []any{
+				map[string]any{"fieldName": "[REDACTED_PLAKY_API_KEY]", "message": "saw [REDACTED_PLAKY_API_KEY]"},
+				map[string]any{"fieldName": "x", "message": "saw [REDACTED_PLAKY_API_KEY]"},
+			}},
+		},
+		"malformed members": {
+			status: 400,
+			body:   `{"errorCode":"4000","errorLabel":7,"violations":["text",5,null,{},{"fieldName":9,"message":"kept"},{"fieldName":"only"}]}`,
+			want: map[string]any{"violations": []any{
+				map[string]any{"fieldName": "", "message": "kept"},
+				map[string]any{"fieldName": "only", "message": ""},
+			}},
+		},
+		"non-integer code": {status: 400, body: `{"errorCode":1.5,"violations":{}}`, want: map[string]any{}},
+		"oversized code":   {status: 400, body: `{"errorCode":9223372036854775808}`, want: map[string]any{}},
+		"not an object":    {status: 500, body: `["errorCode",1]`, want: map[string]any{}},
+		"not JSON":         {status: 502, body: `<html>errorCode</html>`, want: map[string]any{}},
+		"control text":     {status: 400, body: `{"errorLabel":"A\nB"}`, want: map[string]any{"label": `A\u000AB`}},
+		"bounded":          {status: 400, body: `{"violations":[` + many + `{"fieldName":"last","message":"m"}]}`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				w.Header().Set("X-Request-ID", "req-1")
+				w.Header().Set("Retry-After", "2")
+				w.WriteHeader(test.status)
+				_, _ = w.Write([]byte(test.body))
+			}))
+			defer server.Close()
+			var stdout, stderr bytes.Buffer
+			code := Run([]string{"--api-key", key, "--server-url", server.URL, "--max-retries", "0", "--json", "raw", "get-space", "--space-id", "1"}, &stdout, &stderr)
+			_, envelopeText, _ := strings.Cut(stderr.String(), "\n")
+			var envelope struct{ Error map[string]any }
+			if err := json.Unmarshal([]byte(envelopeText), &envelope); err != nil {
+				t.Fatalf("%v: %s", err, &stderr)
+			}
+			got := envelope.Error
+			if code != ExitAPI || stdout.Len() != 0 || strings.Contains(stderr.String(), key) || strings.Contains(stderr.String(), shaped) {
+				t.Fatalf("exit %d, stdout %q, stderr %s", code, &stdout, &stderr)
+			}
+			// Every key the envelope had before is still there with its meaning.
+			if got["category"] != "api" || got["status"] != float64(test.status) || got["requestId"] != "req-1" || got["retryAfterMs"] != float64(2000) ||
+				!strings.HasPrefix(got["message"].(string), "plaky API error (status=") {
+				t.Fatalf("earlier envelope keys changed: %v", got)
+			}
+			if name == "bounded" {
+				violations, _ := got["violations"].([]any)
+				if len(violations) != plakysdk.MaxErrorViolations || strings.Contains(fmt.Sprint(violations), "last") {
+					t.Fatalf("%d violations", len(violations))
+				}
+				return
+			}
+			for _, earlier := range []string{"category", "status", "requestId", "retryAfterMs", "message"} {
+				delete(got, earlier)
+			}
+			if !reflect.DeepEqual(got, test.want) {
+				t.Fatalf("structured fields = %v, want %v", got, test.want)
+			}
+		})
+	}
+
+	// A download-link failure states nothing from the response body.
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusForbidden)
+		_, _ = w.Write([]byte(`{"errorCode":4030,"errorLabel":"FORBIDDEN","violations":[{"fieldName":"f","message":"m"}]}`))
+	}))
+	defer server.Close()
+	var stdout, stderr bytes.Buffer
+	Run([]string{"--api-key", key, "--server-url", server.URL, "--json", "raw", "get-item-file-download", "--space-id", "1", "--board-id", "2", "--item-id", "3", "--item-file-id", "4"}, &stdout, &stderr)
+	for _, field := range []string{`"code"`, `"label"`, `"violations"`, "FORBIDDEN"} {
+		if strings.Contains(stderr.String(), field) {
+			t.Fatalf("a sensitive-output error stated %s: %s", field, &stderr)
 		}
 	}
 }
