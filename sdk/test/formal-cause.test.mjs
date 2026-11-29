@@ -13,6 +13,8 @@ const families = [PlakyApiError, PlakyDecodeError, PlakyConnectionError, PlakyTi
 
 // Each failure is produced twice: once with an ordinary detail and once with the configured key in its place.
 const failures = {
+  // The cause of the ordinary failure is kept as it is and the cause of the key-quoting one is replaced.
+  "connection failure with a plain cause": detail => () => { throw new TypeError("fetch failed for " + detail); },
   "connection failure with a cause chain and a request property": detail => () => {
     throw Object.assign(new TypeError("fetch failed for " + detail), {
       cause: new Error("connect refused: " + detail), request: { headers: { "x-api-key": detail } },
@@ -55,6 +57,7 @@ async function observe(write) {
 
 test("a failure that quotes the configured key keeps the error class, status and write receipt of one that does not", { timeout: 30_000 }, async () => {
   const expected = {
+    "connection failure with a plain cause": ["PlakyConnectionError", undefined, "ambiguous", true, true],
     "connection failure with a cause chain and a request property": ["PlakyConnectionError", undefined, "ambiguous", true, true],
     "success status with a body that is not JSON": ["PlakyDecodeError", 200, "ambiguous", true, true],
     "rejection with a body that is not JSON": ["PlakyApiError", 400, "failed", true, false],
@@ -66,6 +69,7 @@ test("a failure that quotes the configured key keeps the error class, status and
     const plain = await observe(failure("an ordinary detail"));
     const quoting = await observe(failure(apiKey));
     assert.deepEqual(quoting.facts, plain.facts, label);
+    assert.equal(quoting.facts.name, quoting.facts.class, label);
     assert.equal(quoting.text.includes(apiKey), false, label + ": the key reached the error or the receipt");
     const [receipt] = quoting.facts.receipts;
     assert.deepEqual([quoting.facts.families[0], quoting.facts.status, receipt[0], receipt[2], receipt[3]], expected[label], label);
