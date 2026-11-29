@@ -13,6 +13,7 @@ import { UsageError } from "./modes.js";
 
 export const DEFAULT_MCP_HTTP_MAX_BODY_BYTES = 4 * 1024 * 1024;
 export const MAX_MCP_HTTP_BODY_BYTES = 35 * 1024 * 1024;
+export const MCP_HTTP_SHUTDOWN_GRACE_MS = 10_000;
 
 export type HttpHandlerOptions = ServerOptions & {
   path?: string;
@@ -52,7 +53,10 @@ function hardened(response: Response): Response {
 function rejection(status: number, error: string): Response {
   return Response.json({ error }, {
     status,
-    headers: { ...securityHeaders, ...(status === 401 ? { "www-authenticate": "Bearer" } : {}) },
+    headers: {
+      ...securityHeaders,
+      ...(status === 401 ? { "www-authenticate": "Bearer" } : {}),
+    },
   });
 }
 
@@ -236,8 +240,14 @@ export async function startPlakyHttpServer(opts: HttpServerOptions): Promise<Pla
   }
   const limit = bodyLimit(opts.maxRequestBodySize);
   const handler = createPlakyHttpHandler(opts);
+  const draining = new Set<Promise<void>>();
   const server = createServer({ requireHostHeader: false, headersTimeout: 15_000, requestTimeout: 120_000, keepAliveTimeout: 5_000 },
-    (req, res) => { void serveRequest(req, res, handler, path, limit).catch(() => res.destroy()); });
+    (req, res) => {
+      const exchange = serveRequest(req, res, handler, path, limit).catch(() => { res.destroy(); });
+      if (req.headers["mcp-method"] === "subscriptions/listen") return;
+      draining.add(exchange);
+      void exchange.finally(() => draining.delete(exchange));
+    });
   server.on("checkExpectation", (_req, res) => {
     res.setHeader("connection", "close");
     void sendResponse(res, rejection(417, "Expectation failed")).catch(() => res.destroy());
@@ -260,14 +270,23 @@ export async function startPlakyHttpServer(opts: HttpServerOptions): Promise<Pla
   const address = server.address();
   if (!address || typeof address === "string") throw new Error("Missing MCP HTTP listening address.");
   const url = `http://${isIP(host) === 6 ? `[${host}]` : host}:${address.port}${path}`;
+  async function drain(): Promise<void> {
+    let timer: NodeJS.Timeout | undefined;
+    const deadline = new Promise<void>(resolve => { timer = setTimeout(resolve, MCP_HTTP_SHUTDOWN_GRACE_MS); });
+    const settled = async () => { while (draining.size > 0) await Promise.all(draining); };
+    await Promise.race([settled(), deadline]);
+    clearTimeout(timer);
+    await handler.close();
+    server.closeAllConnections();
+  }
   let closing: Promise<void> | undefined;
   function close(): Promise<void> {
     return closing ??= Promise.all([
       new Promise<void>((resolve, reject) => {
         server.close(error => error ? reject(error) : resolve());
-        server.closeAllConnections();
+        server.closeIdleConnections();
       }),
-      handler.close(),
+      drain(),
     ]).then(() => undefined);
   }
   return { host, port: address.port, path, url, close };

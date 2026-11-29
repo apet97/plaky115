@@ -310,5 +310,6 @@ export type { McpToolError, McpToolErrorEnvelope, Mode, McpScope, McpToolDefinit
 export { attachPlakySkills, plakySkillsCatalog } from "./skills.js";
 export {
   createPlakyHttpHandler, startPlakyHttpServer, DEFAULT_MCP_HTTP_MAX_BODY_BYTES, MAX_MCP_HTTP_BODY_BYTES,
+  MCP_HTTP_SHUTDOWN_GRACE_MS,
   type HttpHandlerOptions, type HttpServerOptions, type PlakyHttpHandler, type PlakyHttpServer,
 } from "./http.js";

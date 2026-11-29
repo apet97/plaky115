@@ -5,6 +5,7 @@ import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/cli
 import { SkillsClient } from "@modelcontextprotocol/client/ext/skills";
 import {
   createPlakyHttpHandler, startPlakyHttpServer, DEFAULT_MCP_HTTP_MAX_BODY_BYTES, MAX_MCP_HTTP_BODY_BYTES,
+  MCP_HTTP_SHUTDOWN_GRACE_MS,
 } from "../esm/server/index.js";
 
 const apiKey = "http-plaky-fixture-credential";
@@ -380,4 +381,73 @@ test("a client disconnect during target resolution aborts the read and dispatche
   await aborted.promise;
   await new Promise(resolve => setTimeout(resolve, 100));
   assert.deepEqual(calls.map(init => init.method), ["GET"]);
+});
+
+test("shutdown lets a dispatched write finish and delivers its receipt", { timeout: 5000 }, async t => {
+  const server = await startPlakyHttpServer({ ...options, host: "127.0.0.1", port: 0 });
+  t.after(server.close);
+  const direct = fetch;
+  const client = await connect(t, server.url, direct);
+  const dispatched = Promise.withResolvers();
+  const release = Promise.withResolvers();
+  let abortedInFlight;
+  const calls = mockUpstream(t, async init => {
+    dispatched.resolve();
+    await release.promise;
+    abortedInFlight = init.signal.aborted;
+    return Response.json({ id: "42" });
+  });
+  const pending = client.callTool(commentWrite);
+  await dispatched.promise;
+  const closing = server.close();
+  await new Promise(resolve => setTimeout(resolve, 100));
+  release.resolve();
+  const result = await pending;
+  assert.notEqual(result.isError, true, result.content[0].text);
+  assert.deepEqual([result.structuredContent.receipts[0].status, result.structuredContent.receipts[0].targetIds.commentId],
+    ["completed", "42"]);
+  assert.equal(abortedInFlight, false);
+  await closing;
+  assert.equal(calls.length, 1);
+  await assert.rejects(direct(server.url, { method: "POST" }), { name: "TypeError", message: "fetch failed" });
+});
+
+test("shutdown does not wait for a listen stream and aborts a hung write at the grace deadline", { timeout: 5000 }, async t => {
+  const server = await startPlakyHttpServer({ ...options, host: "127.0.0.1", port: 0 });
+  t.after(server.close);
+  const listen = rpc("subscriptions/listen", { notifications: {} });
+  const stream = Promise.withResolvers();
+  const listening = nodeRequest(server.url, { method: "POST", headers: listen.headers }, stream.resolve);
+  listening.on("error", () => undefined);
+  listening.end(listen.body);
+  const opened = await stream.promise;
+  opened.on("error", () => undefined);
+  assert.equal(opened.statusCode, 200);
+  assert.match(opened.headers["content-type"], /^text\/event-stream/);
+
+  const dispatched = Promise.withResolvers();
+  const calls = mockUpstream(t, init => new Promise((_, reject) => {
+    dispatched.resolve();
+    init.signal.addEventListener("abort", () => reject(init.signal.reason), { once: true });
+  }));
+  const { headers, body } = rpc("tools/call", commentWrite);
+  const disguised = await send(server, { headers: { ...headers, "mcp-method": "subscriptions/listen" }, chunks: [body] }).response;
+  assert.equal(disguised.status, 400);
+  assert.equal(calls.length, 0);
+  const outcome = send(server, { headers, chunks: [body] }).response.then(() => "response", () => "disconnected");
+  await dispatched.promise;
+
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  let closed = false;
+  const closing = server.close().then(() => { closed = true; });
+  t.mock.timers.tick(MCP_HTTP_SHUTDOWN_GRACE_MS - 1);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(closed, false);
+  assert.equal(calls[0].signal.aborted, false);
+  t.mock.timers.tick(1);
+  t.mock.timers.reset();
+  await closing;
+  assert.equal(calls[0].signal.aborted, true);
+  assert.equal(await outcome, "disconnected");
+  assert.equal(calls.length, 1);
 });
