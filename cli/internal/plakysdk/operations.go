@@ -782,7 +782,9 @@ type UpdateItemFieldsOptions struct {
 }
 
 // UpdateItemFieldBody states the request-body constraints of updateItemField.
-var UpdateItemFieldBody = BodySchema{Required: true}
+var UpdateItemFieldBody = BodySchema{Required: true, Fields: []BodyField{
+	{Name: "value", Required: true},
+}}
 
 func (c *Client) UpdateItemField(ctx context.Context, opts UpdateItemFieldOptions) (any, error) {
 	if _, err := CanonicalInt64ID(opts.SpaceId); err != nil {
@@ -1161,7 +1163,10 @@ type GetSubscriptionsOptions struct {
 }
 
 // OverrideSubscriptionsBody states the request-body constraints of overrideSubscriptions.
-var OverrideSubscriptionsBody = BodySchema{Required: true}
+var OverrideSubscriptionsBody = BodySchema{Required: true, Fields: []BodyField{
+	{Name: "userIds", Required: true},
+	{Name: "teamIds", Required: true},
+}}
 
 func (c *Client) OverrideSubscriptions(ctx context.Context, opts OverrideSubscriptionsOptions) error {
 	if _, err := CanonicalInt64ID(opts.SpaceId); err != nil {
