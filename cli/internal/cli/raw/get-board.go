@@ -10,6 +10,7 @@ func newGetBoardCmd(getClient ClientFactory) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "get-board",
 		Short: "Retrieve a board",
+		Long:  "Retrieve one Plaky board by space ID and board ID.",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ctx := cmd.Context()

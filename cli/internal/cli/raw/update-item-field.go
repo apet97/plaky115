@@ -10,6 +10,7 @@ func newUpdateItemFieldCmd(getClient ClientFactory) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:         "update-item-field",
 		Short:       "Update one item field",
+		Long:        "Replace the stored value of one field on one Plaky item. {\"value\": null} clears it, except that STATUS, LINK and TIMELINE fields reject null (HTTP 400). DEPENDENCY field values are read-only (HTTP 400 ILLEGAL_ATTRIBUTE_VALUE).",
 		Annotations: map[string]string{"plaky115.stdin-consumer": "body"},
 		Args:        cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {

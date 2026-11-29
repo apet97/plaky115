@@ -10,6 +10,7 @@ func newGetSubscriptionsCmd(getClient ClientFactory) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "get-subscriptions",
 		Short: "List item subscribers",
+		Long:  "Retrieve the users and teams subscribed to an item.",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ctx := cmd.Context()

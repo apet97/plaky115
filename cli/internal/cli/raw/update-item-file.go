@@ -10,6 +10,7 @@ func newUpdateItemFileCmd(getClient ClientFactory) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:         "update-item-file",
 		Short:       "Update an item file",
+		Long:        "Replace the editable metadata of one Plaky item file.",
 		Annotations: map[string]string{"plaky115.stdin-consumer": "body"},
 		Args:        cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {

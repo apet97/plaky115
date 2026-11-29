@@ -122,7 +122,9 @@ plaky115 raw update-item-fields --space-id 123 --board-id 456 --item-id 789 --bo
 printf '{"title":"stdin"}' | plaky115 raw create-item --space-id 123 --board-id 456 --body @-
 ```
 
-Run `plaky115 raw --help` for all 35 operations. The Go transport retries transient
+Run `plaky115 raw --help` for all 35 operations. `plaky115 raw <operation> --help`
+opens with the operation's description, the same text the raw MCP tool
+carries, including the API behavior observed for it. The Go transport retries transient
 GET failures up to twice by default. Set `--max-retries 0` to disable retries.
 Writes use one attempt on fresh connections and return an unexpected-status error
 for undocumented 2xx statuses (such as HTTP 202). `--idempotency-key` forwards the

@@ -10,6 +10,7 @@ func newDeleteWidgetCmd(getClient ClientFactory) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "delete-widget",
 		Short: "deleteWidget fixture",
+		Long:  "deleteWidget fixture description.",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ctx := cmd.Context()

@@ -10,6 +10,7 @@ func newCreateWidgetCmd(getClient ClientFactory) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:         "create-widget",
 		Short:       "createWidget fixture",
+		Long:        "createWidget fixture description.",
 		Annotations: map[string]string{"plaky115.stdin-consumer": "body"},
 		Args:        cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {

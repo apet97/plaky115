@@ -10,6 +10,7 @@ func newListItemsCmd(getClient ClientFactory) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "list-items",
 		Short: "List board items",
+		Long:  "List items on a Plaky board with optional view, parent, and expansion filters. The API rejected pageSize above 1000 on 2026-11-29.",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ctx := cmd.Context()

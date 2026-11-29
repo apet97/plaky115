@@ -10,6 +10,7 @@ func newMoveItemToGroupCmd(getClient ClientFactory) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:         "move-item-to-group",
 		Short:       "Move item to group",
+		Long:        "Move an item to the specified destination group.",
 		Annotations: map[string]string{"plaky115.stdin-consumer": "body"},
 		Args:        cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {

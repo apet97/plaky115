@@ -10,6 +10,7 @@ func newListSubitemsCmd(getClient ClientFactory) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "list-subitems",
 		Short: "List subitems",
+		Long:  "List subitems under one Plaky item. Other list operations rejected pageSize above 1000 on 2026-11-29.",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ctx := cmd.Context()

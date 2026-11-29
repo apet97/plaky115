@@ -10,6 +10,7 @@ func newUploadWidgetFileCmd(getClient ClientFactory) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:         "upload-widget-file",
 		Short:       "uploadWidgetFile fixture",
+		Long:        "uploadWidgetFile fixture description.",
 		Annotations: map[string]string{"plaky115.stdin-consumer": "file"},
 		Args:        cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {

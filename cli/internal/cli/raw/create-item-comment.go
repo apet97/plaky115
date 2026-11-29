@@ -10,6 +10,7 @@ func newCreateItemCommentCmd(getClient ClientFactory) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:         "create-item-comment",
 		Short:       "Create item comment",
+		Long:        "Add a comment or reply to one Plaky item.",
 		Annotations: map[string]string{"plaky115.stdin-consumer": "body"},
 		Args:        cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {

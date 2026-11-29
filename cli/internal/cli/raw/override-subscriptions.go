@@ -10,6 +10,7 @@ func newOverrideSubscriptionsCmd(getClient ClientFactory) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:         "override-subscriptions",
 		Short:       "Override item subscriptions",
+		Long:        "Replace all subscribers of one Plaky item with the given users and teams. Empty arrays remove everyone.",
 		Annotations: map[string]string{"plaky115.stdin-consumer": "body"},
 		Args:        cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {

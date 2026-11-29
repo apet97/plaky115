@@ -10,6 +10,7 @@ func newReplaceCommentReactionsCmd(getClient ClientFactory) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:         "replace-comment-reactions",
 		Short:       "Replace comment reactions",
+		Long:        "Replace the current user's reactions on one Plaky item comment.",
 		Annotations: map[string]string{"plaky115.stdin-consumer": "body"},
 		Args:        cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {

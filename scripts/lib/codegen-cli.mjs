@@ -8,6 +8,11 @@ const idempotencyKeyHelp = "Forwarded as the Idempotency-Key header. Plaky was o
 export function buildCobraCommand(op) {
   const descriptor = describeOperation(op);
   const { pathParameters, queryParameters } = descriptor;
+  // The raw MCP tool description is the same text; neither surface may ship
+  // an operation without it.
+  if (typeof op.description !== "string" || op.description.trim() === "") {
+    throw new Error(`${op.operationId}: description must be a non-empty string`);
+  }
   const useSlug = goSlug(op.operationId);
   const fnName = `new${cap(op.operationId)}Cmd`;
   const lines = [];
@@ -23,6 +28,7 @@ export function buildCobraCommand(op) {
   lines.push(`\tcmd := &cobra.Command{`);
   lines.push(`\t\tUse:   ${JSON.stringify(useSlug)},`);
   lines.push(`\t\tShort: ${JSON.stringify(op.summary ?? op.operationId)},`);
+  lines.push(`\t\tLong:  ${JSON.stringify(op.description)},`);
   if (descriptor.requestKind === "json") {
     lines.push(`\t\tAnnotations: map[string]string{"plaky115.stdin-consumer": "body"},`);
   } else if (descriptor.requestKind === "multipart") {

@@ -10,6 +10,7 @@ func newGetItemCmd(getClient ClientFactory) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "get-item",
 		Short: "Retrieve an item",
+		Long:  "Retrieve one Plaky item by ID.",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ctx := cmd.Context()

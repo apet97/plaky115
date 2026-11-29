@@ -10,6 +10,7 @@ func newDeleteItemGroupCmd(getClient ClientFactory) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "delete-item-group",
 		Short: "Delete an item group",
+		Long:  "Delete one Plaky item group and every item in it.",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ctx := cmd.Context()

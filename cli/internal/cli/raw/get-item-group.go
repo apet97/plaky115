@@ -10,6 +10,7 @@ func newGetItemGroupCmd(getClient ClientFactory) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "get-item-group",
 		Short: "Retrieve an item group",
+		Long:  "Retrieve one Plaky item group by ID.",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ctx := cmd.Context()

@@ -10,6 +10,7 @@ func newListItemFilesCmd(getClient ClientFactory) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "list-item-files",
 		Short: "List item files",
+		Long:  "List file attachments on one Plaky item.",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ctx := cmd.Context()

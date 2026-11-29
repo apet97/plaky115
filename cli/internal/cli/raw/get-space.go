@@ -10,6 +10,7 @@ func newGetSpaceCmd(getClient ClientFactory) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "get-space",
 		Short: "Retrieve a space",
+		Long:  "Retrieve one Plaky space by ID.",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ctx := cmd.Context()

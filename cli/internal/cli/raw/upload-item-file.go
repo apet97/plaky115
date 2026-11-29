@@ -10,6 +10,7 @@ func newUploadItemFileCmd(getClient ClientFactory) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:         "upload-item-file",
 		Short:       "Upload an item file",
+		Long:        "Upload one file attachment to a Plaky item.",
 		Annotations: map[string]string{"plaky115.stdin-consumer": "file"},
 		Args:        cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {

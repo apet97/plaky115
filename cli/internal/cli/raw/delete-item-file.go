@@ -10,6 +10,7 @@ func newDeleteItemFileCmd(getClient ClientFactory) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "delete-item-file",
 		Short: "Delete an item file",
+		Long:  "Delete one Plaky item file by ID.",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ctx := cmd.Context()

@@ -10,6 +10,7 @@ func newListUsersCmd(getClient ClientFactory) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "list-users",
 		Short: "List workspace users",
+		Long:  "List Plaky users, optionally filtered by email, status, or role. The API rejected pageSize above 1000 on 2026-11-29.",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ctx := cmd.Context()

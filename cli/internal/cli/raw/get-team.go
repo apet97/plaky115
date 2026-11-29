@@ -10,6 +10,7 @@ func newGetTeamCmd(getClient ClientFactory) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "get-team",
 		Short: "Retrieve a team",
+		Long:  "Retrieve one Plaky team by ID.",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ctx := cmd.Context()

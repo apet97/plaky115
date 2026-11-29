@@ -10,6 +10,7 @@ func newArchiveWidgetCmd(getClient ClientFactory) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "archive-widget",
 		Short: "archiveWidget fixture",
+		Long:  "archiveWidget fixture description.",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ctx := cmd.Context()

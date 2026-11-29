@@ -10,6 +10,7 @@ func newListItemGroupsCmd(getClient ClientFactory) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "list-item-groups",
 		Short: "List board item groups",
+		Long:  "List item groups on one Plaky board. The API rejected pageSize above 1000 on 2026-11-29.",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ctx := cmd.Context()

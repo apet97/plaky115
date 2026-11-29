@@ -140,6 +140,8 @@ type rawMetadata struct {
 
 type rawOperation struct {
 	OperationID string `json:"operationId"`
+	Summary     string `json:"summary"`
+	Description string `json:"description"`
 	Method      string `json:"method"`
 	Request     struct {
 		Kind string `json:"kind"`
@@ -1137,6 +1139,43 @@ func TestRawHelpIsDeterministicAndListsAllOperations(t *testing.T) {
 
 // Plaky ignored the header when it was observed, so the help must not suggest
 // that a key makes a repeated write safe.
+// The operation description is the one text that carries the live safety
+// facts. `raw <op> --help` prints it as it stands in the metadata, where the
+// raw MCP tool description and the docs index also read it.
+func TestRawHelpStatesTheOperationDescription(t *testing.T) {
+	operations := loadRawOperations(t)
+	if len(operations) != 35 {
+		t.Fatalf("metadata lists %d operations", len(operations))
+	}
+	for _, operation := range operations {
+		name := camelFlag(operation.OperationID)
+		t.Run(name, func(t *testing.T) {
+			if strings.TrimSpace(operation.Description) == "" || operation.Description == operation.Summary {
+				t.Fatalf("metadata description %q is not a description", operation.Description)
+			}
+			root, err := NewRootCommand()
+			if err != nil {
+				t.Fatal(err)
+			}
+			cmd, _, err := root.Find([]string{"raw", name})
+			if err != nil || cmd.Name() != name {
+				t.Fatalf("raw %s: %v", name, err)
+			}
+			if cmd.Long != operation.Description || cmd.Short != operation.Summary {
+				t.Fatalf("Long %q, Short %q; want %q, %q", cmd.Long, cmd.Short, operation.Description, operation.Summary)
+			}
+			help, err := executeRoot(t, "raw", name, "--help")
+			if err != nil || !strings.HasPrefix(help, operation.Description+"\n\nUsage:\n") {
+				t.Fatalf("help does not open with the description (%v):\n%s", err, help)
+			}
+		})
+	}
+	listing, err := executeRoot(t, "raw", "--help")
+	if err != nil || !strings.Contains(listing, operations["overrideSubscriptions"].Summary) || strings.Contains(listing, operations["overrideSubscriptions"].Description) {
+		t.Fatalf("raw --help lists commands by summary (%v):\n%s", err, listing)
+	}
+}
+
 func TestIdempotencyKeyHelpStatesWhatTheHeaderDoes(t *testing.T) {
 	root, err := NewRootCommand()
 	if err != nil {

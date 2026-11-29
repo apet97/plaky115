@@ -10,6 +10,7 @@ func newCreateItemGroupCmd(getClient ClientFactory) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:         "create-item-group",
 		Short:       "Create an item group",
+		Long:        "Create an item group on one Plaky board. color is required because the API answers HTTP 500 without it.",
 		Annotations: map[string]string{"plaky115.stdin-consumer": "body"},
 		Args:        cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {

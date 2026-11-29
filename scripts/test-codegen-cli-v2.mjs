@@ -82,6 +82,15 @@ for (const [fixture, metadata] of cases) {
   });
 }
 
+test("CLI generator uses the operation description as the long help and the summary as the short", () => {
+  const description = 'Replace the value. {"value": null} clears it, except where the API rejects null (HTTP 400).';
+  const source = buildCobraCommand(operation({ description }));
+  assert.ok(source.includes(`\t\tShort: "getWidget fixture",\n\t\tLong:  ${JSON.stringify(description)},\n`), source);
+  for (const missing of [undefined, "", "  ", 7]) {
+    assert.throws(() => buildCobraCommand({ ...operation(), description: missing }), /getWidget: description must be a non-empty string/);
+  }
+});
+
 test("CLI transport and confirmation flags do not use HTTP method heuristics", () => {
   const source = readFileSync(join(root, "scripts/lib/codegen-cli.mjs"), "utf8");
   const cobraSource = source.slice(0, source.indexOf("export function buildRawRoot"));
@@ -249,6 +258,7 @@ function operation(overrides = {}) {
     mcpName: `plaky_${operationId}`,
     mcpTitle: operationId,
     summary: `${operationId} fixture`,
+    description: `${operationId} fixture description.`,
     scopes: ["read"],
     readOnly: true,
     destructive: false,

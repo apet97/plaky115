@@ -10,6 +10,7 @@ func newDeleteItemCommentCmd(getClient ClientFactory) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "delete-item-comment",
 		Short: "Delete item comment",
+		Long:  "Delete one Plaky item comment by ID.",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ctx := cmd.Context()

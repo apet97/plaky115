@@ -10,6 +10,7 @@ func newListItemCommentsCmd(getClient ClientFactory) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "list-item-comments",
 		Short: "List item comments",
+		Long:  "List comments on one Plaky item.",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ctx := cmd.Context()
