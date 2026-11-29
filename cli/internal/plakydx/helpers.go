@@ -408,6 +408,12 @@ func OpenUpload(cmd *cobra.Command) (*openedUpload, error) {
 	if err != nil {
 		return nil, err
 	}
+	// Opening a FIFO that has no writer blocks and cannot be cancelled, so
+	// refuse anything but a regular file before opening it. The check on the
+	// open descriptor below still covers a path replaced in between.
+	if info, err := os.Stat(source); err == nil && !info.Mode().IsRegular() {
+		return nil, fmt.Errorf("--file must name a regular file")
+	}
 	file, err := os.Open(source)
 	if err != nil {
 		return nil, fmt.Errorf("open --file: %w", err)
