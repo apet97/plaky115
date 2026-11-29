@@ -40,8 +40,50 @@ export function redactSecrets(value: string): string {
   return safe.replace(PLAKY_API_KEY_PATTERN, PLAKY_API_KEY_REDACTION_MARKER);
 }
 
-// Redacted text is often serialized JSON, where a quote or backslash in the
-// key appears escaped.
+const DECIMAL_INTEGER = /^-?(?:0|[1-9]\d*)$/;
+
+// Redacts a JSON value its caller owns, in place, and returns it. Only decoded
+// strings and property names are searched, so a key can never match across
+// JSON syntax or inside a number. A number, and a string that is wholly a
+// decimal integer (the exact form of an int64 ID), is one token: it becomes
+// the marker when it equals a remembered key and is otherwise left intact,
+// because a longer ID that merely contains a digits-only key is not the key.
+// The walk keeps its own stack, so nesting depth cannot overflow the call
+// stack.
+export function redactJsonSecrets(root: unknown): unknown {
+  const holder: unknown[] = [root];
+  const pending: [container: object, key: string | number][] = [[holder, 0]];
+  for (let next = pending.pop(); next !== undefined; next = pending.pop()) {
+    const [container, key] = next;
+    const slot = container as Record<string | number, unknown>;
+    const value = slot[key];
+    if (typeof value === "string") {
+      slot[key] = redactToken(value);
+    } else if (typeof value === "number") {
+      if (rememberedKeys.has(String(value))) slot[key] = PLAKY_API_KEY_REDACTION_MARKER;
+    } else if (Array.isArray(value)) {
+      for (let index = 0; index < value.length; index++) pending.push([value, index]);
+    } else if (value !== null && typeof value === "object") {
+      const source = value as Record<string, unknown>;
+      const keys = Object.keys(source);
+      const names = keys.map(redactToken);
+      const renamed = names.some((name, index) => name !== keys[index])
+        ? Object.fromEntries(keys.map((name, index) => [names[index], source[name]]))
+        : source;
+      if (renamed !== source) slot[key] = renamed;
+      for (const name of Object.keys(renamed)) pending.push([renamed, name]);
+    }
+  }
+  return holder[0];
+}
+
+function redactToken(text: string): string {
+  if (DECIMAL_INTEGER.test(text)) return rememberedKeys.has(text) ? PLAKY_API_KEY_REDACTION_MARKER : text;
+  return redactSecrets(text);
+}
+
+// Redacted text can be serialized JSON, where a quote or backslash in the key
+// appears escaped.
 function keyForms(key: string): string[] {
   const escaped = JSON.stringify(key).slice(1, -1);
   return escaped === key ? [key] : [escaped, key];

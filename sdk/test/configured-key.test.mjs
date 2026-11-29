@@ -229,3 +229,71 @@ test("the remembered keys are not reachable from the public surface", () => {
     assert.ok(!inspect(value, { depth: 6, showHidden: true }).includes(key), name);
   }
 });
+
+const digitsKey = "444477777";
+
+test("a digits-only key never corrupts numbers or decimal IDs in a record", async () => {
+  new PlakyClient({ apiKey: digitsKey });
+  assert.deepEqual(redactRecord({ id: 914444777773 }), { id: 914444777773 });
+  const record = {
+    id: 914444777773, exact: "9223372036444477777", negative: -1444477777, fraction: 4444.77777,
+    nested: [{ userId: 4444777770, ok: true, none: null }], 914444777773: "numeric property name",
+  };
+  assert.deepEqual(redactRecord(record), record);
+
+  const client = new PlakyClient({ apiKey: digitsKey, maxRetries: 0, fetch: async () => Response.json(
+    { errorCode: 914444777773, errorLabel: "INVALID_ARGUMENT", violations: [{ fieldName: "f", message: "m", row: 914444777773 }] },
+    { status: 400 },
+  ) });
+  const error = await failure(client.request({ method: "GET", path: "/", operationId: "reflect" }));
+  assert.ok(error instanceof PlakyApiError, String(error));
+  assert.equal(error.code, 914444777773);
+  assert.deepEqual(error.problem.violations, [{ fieldName: "f", message: "m", row: 914444777773 }]);
+});
+
+test("a digits-only key is still redacted in strings, property names and exact matches", () => {
+  new PlakyClient({ apiKey: digitsKey });
+  assert.deepEqual(
+    redactRecord({ note: `sent ${digitsKey}.`, [`k${digitsKey}`]: 1, padded: `00${digitsKey}`, list: [`${digitsKey}x`] }),
+    { note: `sent ${MARKER}.`, [`k${MARKER}`]: 1, padded: `00${MARKER}`, list: [`${MARKER}x`] },
+  );
+  assert.deepEqual(
+    redactRecord({ number: Number(digitsKey), string: digitsKey, [digitsKey]: "name", other: Number(digitsKey) + 1 }),
+    { number: MARKER, string: MARKER, [MARKER]: "name", other: Number(digitsKey) + 1 },
+  );
+  assert.equal(redact(`X-API-Key: ${digitsKey}`), `X-API-Key: ${MARKER}`);
+});
+
+test("a key shaped like JSON syntax is matched inside strings only, never across structure", () => {
+  const spanning = 'tenant","role":"admin';
+  const escaped = `q"u\\o ${opaqueKey("syntax")}`;
+  new PlakyClient({ apiKey: spanning });
+  new PlakyClient({ apiKey: escaped });
+  const source = '{"name":"tenant","role":"admin","list":["tenant","role","admin"],"__proto__":{"name":"tenant","role":"admin"}}';
+  const redacted = redactRecord(JSON.parse(source));
+  assert.equal(JSON.stringify(redacted), source);
+  assert.equal(Object.getPrototypeOf(redacted), Object.prototype);
+  assert.deepEqual(
+    redactRecord({ [escaped]: escaped, embedded: JSON.stringify({ key: escaped }), [spanning]: [spanning] }),
+    { [MARKER]: [MARKER], embedded: JSON.stringify({ key: MARKER }) },
+  );
+});
+
+test("redactRecord accepts every nesting depth JSON itself accepts", () => {
+  new PlakyClient({ apiKey: digitsKey });
+  const depths = [];
+  for (const depth of [1_000, 10_000, 100_000]) {
+    let deep = `${digitsKey}.`;
+    for (let level = 0; level < depth; level++) deep = level % 2 === 0 ? [deep] : { [`n${digitsKey}`]: deep };
+    try {
+      JSON.parse(JSON.stringify(deep));
+    } catch {
+      continue;
+    }
+    let leaf = redactRecord(deep);
+    while (typeof leaf === "object") leaf = Array.isArray(leaf) ? leaf[0] : leaf[`n${MARKER}`];
+    assert.equal(leaf, `${MARKER}.`, `depth ${depth}`);
+    depths.push(depth);
+  }
+  assert.ok(depths.includes(1_000));
+});
