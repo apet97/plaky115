@@ -17,7 +17,7 @@ const output = rawOutput.extend({ receipts: z.array(z.unknown()) });
 export const updateItemCommentTool: McpToolDefinition = {
   name: "plaky_update_item_comment",
   title: "Update item comment",
-  description: "Update item comment",
+  description: "Replace the text of one Plaky item comment.",
   scopes: ["write"],
   sensitiveOutput: false,
   annotations: {

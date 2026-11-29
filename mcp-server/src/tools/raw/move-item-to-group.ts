@@ -16,7 +16,7 @@ const output = rawOutput.extend({ receipts: z.array(z.unknown()) });
 export const moveItemToGroupTool: McpToolDefinition = {
   name: "plaky_move_item_to_group",
   title: "Move item to group",
-  description: "Move item to group",
+  description: "Move an item to the specified destination group.",
   scopes: ["write"],
   sensitiveOutput: false,
   annotations: {

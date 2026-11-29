@@ -40,6 +40,14 @@ Metadata records them as `destructiveHint` (the annotation) and `destructive`
 `destructiveHint` for the annotation and fails on an operation that does not
 state it.
 
+Each operation has one `description` in the overlay, and metadata copies it
+with whitespace collapsed. It is the MCP raw tool description and part of the
+operation's docs-index entry, so it carries the safety facts a caller needs
+before a write, such as a cascade or a value that clears data. Keep it to a
+few short sentences because every MCP client loads it. The generator rejects
+`x-plaky115-mcp.description` and a missing description, so a second copy
+cannot drift. Raw CLI help shows the `summary` only.
+
 A parameter documented as `format: int32` gets the `int32` range as explicit
 `minimum` and `maximum` in metadata wherever its schema states no narrower
 bound. The generators enforce explicit bounds only and do not interpret
@@ -125,7 +133,7 @@ const response = await client.requestWithResponse({
    `npm run contract:manifest:check`; normal verification never fetches or
    accepts a contract.
 2. Add explicit toolkit semantics to `overlays/plaky115-dx.overlay.yaml`:
-   `operationId`, complete `x-plaky115-mcp` annotations,
+   `operationId`, one `description`, complete `x-plaky115-mcp` annotations,
    `x-plaky115-confirmation`, `x-plaky115-compact-kind`, and
    `x-plaky115-sensitive-output`. Add `x-plaky115-pagination` for paged results;
    use request-media or success-status selectors only when the contract is

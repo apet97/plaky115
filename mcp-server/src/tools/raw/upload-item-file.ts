@@ -19,7 +19,7 @@ const output = rawOutput.extend({ receipts: z.array(z.unknown()) });
 export const uploadItemFileTool: McpToolDefinition = {
   name: "plaky_upload_item_file",
   title: "Upload item file",
-  description: "Upload an item file",
+  description: "Upload one file attachment to a Plaky item.",
   scopes: ["write"],
   sensitiveOutput: false,
   annotations: {

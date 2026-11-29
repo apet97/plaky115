@@ -58,6 +58,61 @@ class OperationMetadataV2Test < Minitest::Test
     end
   end
 
+  def test_description_reaches_metadata_with_the_live_verified_safety_semantics
+    descriptions = generate(File.join(ROOT, "openapi/plaky115-dx.openapi.yaml")).fetch("operations")
+                     .to_h { |operation| [operation.fetch("operationId"), operation["description"]] }
+    assert_equal 35, descriptions.length
+    descriptions.each do |id, description|
+      assert_kind_of String, description, id
+      assert_includes 20..300, description.length, id
+      refute_match(/\s{2,}|\A\s|\s\z/, description, id)
+    end
+
+    dependency = /DEPENDENCY field values are read-only \(HTTP 400 ILLEGAL_ATTRIBUTE_VALUE\)\./
+    color = /color is required because the API answers HTTP 500 without it\./
+    {
+      "deleteItemGroup" => [/Delete one Plaky item group and every item in it\./],
+      "archiveItemGroup" => [/no public unarchive/, /no longer listed or readable \(404\)/, /cannot be updated \(403\)/, /can still be deleted/],
+      "updateItemField" => [/Replace the stored value/, /\{"value": null\} clears it/, /STATUS, LINK and TIMELINE fields reject null/, dependency],
+      "updateItemFields" => [/atomic: one unknown field rejects the whole request/, /field key or title/, dependency],
+      "overrideSubscriptions" => [/Replace all subscribers/, /Empty arrays remove everyone\./],
+      "createItemGroup" => [color],
+      "updateItemGroup" => [color],
+      "createItem" => [dependency],
+    }.each do |id, patterns|
+      patterns.each { |pattern| assert_match pattern, descriptions.fetch(id), id }
+    end
+
+    # pageSize above 1000 was rejected on four operations; the other paged lists say so without claiming it.
+    observed = %w[listItems listSpaces listUsers listItemGroups]
+    paged = %w[listSpaces listBoards listItems listItemGroups listSubitems listTeams listUsers]
+    descriptions.each do |id, description|
+      assert_equal observed.include?(id), description.include?("The API rejected pageSize above 1000 on 2026-11-29."), id
+      assert_equal (paged - observed).include?(id),
+                   description.include?("Other list operations rejected pageSize above 1000 on 2026-11-29."), id
+    end
+  end
+
+  def test_description_has_one_source_per_operation
+    spec = semantic_fixture
+    operation = spec.dig("paths", "/fixture/widgets/{widgetId}", "post")
+    operation["description"] = "Create one\n  fixture widget."
+    assert_equal "Create one fixture widget.", generate_document(spec).dig("operations", 0, "description")
+
+    operation.fetch("x-plaky115-mcp")["description"] = "A second description."
+    _stdout, stderr, status = run_generator_document(spec)
+    refute status.success?
+    assert_match(/x-plaky115-mcp\.description is not supported; the operation description is the single source/, stderr)
+
+    operation.fetch("x-plaky115-mcp").delete("description")
+    ["", "   ", nil, 7].each do |value|
+      operation["description"] = value
+      _stdout, stderr, status = run_generator_document(spec)
+      refute status.success?, value.inspect
+      assert_match(/operation description is required/, stderr)
+    end
+  end
+
   def test_semantics_reject_invalid_compact_confirmation_and_sensitive_values
     spec = semantic_fixture
     operation = spec.dig("paths", "/fixture/widgets/{widgetId}", "post")
@@ -497,6 +552,7 @@ class OperationMetadataV2Test < Minitest::Test
   def semantic_fixture
     spec = fixture("metadata-json.yaml")
     operation = spec.dig("paths", "/fixture/widgets/{widgetId}", "post")
+    operation["description"] = "Create one fixture widget."
     operation["x-plaky115-confirmation"] = "none"
     operation["x-plaky115-compact-kind"] = "item"
     operation["x-plaky115-sensitive-output"] = false

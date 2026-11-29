@@ -31,6 +31,8 @@ class OperationMetadataTest < Minitest::Test
       mcp = by_operation_id.fetch(operation_id).fetch("x-plaky115-mcp")
       assert_match(/\Aplaky_[a-z0-9_]+\z/, mcp.fetch("name"))
       assert mcp.fetch("title").length >= 8
+      refute mcp.key?("description"), "#{operation_id}: the operation description is the single source"
+      assert by_operation_id.fetch(operation_id).fetch("description").length >= 20
       assert_includes mcp.fetch("scopes"), "read" unless mcp.fetch("readOnlyHint") == false
       refute_nil mcp.fetch("destructiveHint")
       refute_nil mcp.fetch("idempotentHint")

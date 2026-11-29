@@ -20,7 +20,7 @@ const output = rawOutput;
 export const listItemsTool: McpToolDefinition = {
   name: "plaky_list_items",
   title: "List board items",
-  description: "List board items",
+  description: "List items on a Plaky board with optional view, parent, and expansion filters. The API rejected pageSize above 1000 on 2026-11-29.",
   scopes: ["read"],
   sensitiveOutput: false,
   annotations: {

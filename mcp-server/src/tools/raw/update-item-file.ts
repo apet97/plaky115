@@ -17,7 +17,7 @@ const output = rawOutput.extend({ receipts: z.array(z.unknown()) });
 export const updateItemFileTool: McpToolDefinition = {
   name: "plaky_update_item_file",
   title: "Update item file",
-  description: "Update an item file",
+  description: "Replace the editable metadata of one Plaky item file.",
   scopes: ["write"],
   sensitiveOutput: false,
   annotations: {

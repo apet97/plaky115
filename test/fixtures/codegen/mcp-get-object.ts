@@ -16,7 +16,7 @@ const output = rawOutput;
 export const getWidgetTool: McpToolDefinition = {
   name: "plaky_get_widget",
   title: "getWidget",
-  description: "getWidget fixture",
+  description: "getWidget fixture description.",
   scopes: ["read"],
   sensitiveOutput: false,
   annotations: {

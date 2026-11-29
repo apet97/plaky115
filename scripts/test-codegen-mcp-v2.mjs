@@ -171,6 +171,15 @@ test("MCP generator takes destructiveHint from its own metadata fact, not from t
   assert.throws(() => buildRawToolModule(unstated), /getWidget: destructiveHint must be a boolean/);
 });
 
+test("MCP generator uses the operation description, not the summary, as the tool description", () => {
+  const source = buildRawToolModule(operation({ description: "Delete one widget and every part in it." }));
+  assert.match(source, /\n {2}description: "Delete one widget and every part in it\.",\n/);
+  assert.doesNotMatch(source, /description: "getWidget fixture"/);
+  for (const description of [undefined, "", "  ", 7]) {
+    assert.throws(() => buildRawToolModule({ ...operation(), description }), /getWidget: description must be a non-empty string/);
+  }
+});
+
 function operation(overrides = {}) {
   const operationId = overrides.operationId ?? "getWidget";
   return {
@@ -185,6 +194,7 @@ function operation(overrides = {}) {
     mcpName: `plaky_${operationId.replace(/[A-Z]/g, (letter) => `_${letter.toLowerCase()}`)}`,
     mcpTitle: operationId,
     summary: `${operationId} fixture`,
+    description: `${operationId} fixture description.`,
     scopes: ["read"],
     readOnly: true,
     destructive: false,

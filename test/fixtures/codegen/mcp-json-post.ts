@@ -12,7 +12,7 @@ const output = rawOutput.extend({ receipts: z.array(z.unknown()) });
 export const createWidgetTool: McpToolDefinition = {
   name: "plaky_create_widget",
   title: "createWidget",
-  description: "createWidget fixture",
+  description: "createWidget fixture description.",
   scopes: ["write"],
   sensitiveOutput: false,
   annotations: {

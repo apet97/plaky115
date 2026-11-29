@@ -16,7 +16,7 @@ const output = rawOutput;
 export const listItemGroupsTool: McpToolDefinition = {
   name: "plaky_list_item_groups",
   title: "List item groups",
-  description: "List board item groups",
+  description: "List item groups on one Plaky board. The API rejected pageSize above 1000 on 2026-11-29.",
   scopes: ["read"],
   sensitiveOutput: false,
   annotations: {

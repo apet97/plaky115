@@ -15,7 +15,7 @@ const output = rawOutput;
 export const getItemGroupTool: McpToolDefinition = {
   name: "plaky_get_item_group",
   title: "Get item group",
-  description: "Retrieve an item group",
+  description: "Retrieve one Plaky item group by ID.",
   scopes: ["read"],
   sensitiveOutput: false,
   annotations: {

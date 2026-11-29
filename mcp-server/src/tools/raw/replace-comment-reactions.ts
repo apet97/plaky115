@@ -17,7 +17,7 @@ const output = rawOutput.extend({ receipts: z.array(z.unknown()) });
 export const replaceCommentReactionsTool: McpToolDefinition = {
   name: "plaky_replace_comment_reactions",
   title: "Replace comment reactions",
-  description: "Replace comment reactions",
+  description: "Replace the current user's reactions on one Plaky item comment.",
   scopes: ["write"],
   sensitiveOutput: false,
   annotations: {

@@ -13,7 +13,7 @@ const output = rawOutput;
 export const getTeamTool: McpToolDefinition = {
   name: "plaky_get_team",
   title: "Get team",
-  description: "Retrieve a team",
+  description: "Retrieve one Plaky team by ID.",
   scopes: ["read"],
   sensitiveOutput: false,
   annotations: {

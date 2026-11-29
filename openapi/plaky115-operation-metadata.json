@@ -8,6 +8,7 @@
       "method": "GET",
       "path": "/v1/public/spaces",
       "summary": "List workspace spaces",
+      "description": "List Plaky spaces visible to the API key, optionally embedding boards. The API rejected pageSize above 1000 on 2026-11-29.",
       "mcpName": "plaky_list_spaces",
       "mcpTitle": "List spaces",
       "scopes": [
@@ -121,6 +122,7 @@
       "method": "GET",
       "path": "/v1/public/spaces/{spaceId}",
       "summary": "Retrieve a space",
+      "description": "Retrieve one Plaky space by ID.",
       "mcpName": "plaky_get_space",
       "mcpTitle": "Get space",
       "scopes": [
@@ -207,6 +209,7 @@
       "method": "GET",
       "path": "/v1/public/spaces/{spaceId}/boards",
       "summary": "List space boards",
+      "description": "List boards in a Plaky space. Other list operations rejected pageSize above 1000 on 2026-11-29.",
       "mcpName": "plaky_list_boards",
       "mcpTitle": "List boards",
       "scopes": [
@@ -296,6 +299,7 @@
       "method": "GET",
       "path": "/v1/public/spaces/{spaceId}/boards/{boardId}",
       "summary": "Retrieve a board",
+      "description": "Retrieve one Plaky board by space ID and board ID.",
       "mcpName": "plaky_get_board",
       "mcpTitle": "Get board",
       "scopes": [
@@ -359,6 +363,7 @@
       "method": "GET",
       "path": "/v1/public/spaces/{spaceId}/boards/{boardId}/item-groups",
       "summary": "List board item groups",
+      "description": "List item groups on one Plaky board. The API rejected pageSize above 1000 on 2026-11-29.",
       "mcpName": "plaky_list_item_groups",
       "mcpTitle": "List item groups",
       "scopes": [
@@ -460,6 +465,7 @@
       "method": "POST",
       "path": "/v1/public/spaces/{spaceId}/boards/{boardId}/item-groups",
       "summary": "Create an item group",
+      "description": "Create an item group on one Plaky board. color is required because the API answers HTTP 500 without it.",
       "mcpName": "plaky_create_item_group",
       "mcpTitle": "Create item group",
       "scopes": [
@@ -538,6 +544,7 @@
       "method": "DELETE",
       "path": "/v1/public/spaces/{spaceId}/boards/{boardId}/item-groups/{itemGroupId}",
       "summary": "Delete an item group",
+      "description": "Delete one Plaky item group and every item in it.",
       "mcpName": "plaky_delete_item_group",
       "mcpTitle": "Delete item group",
       "scopes": [
@@ -606,6 +613,7 @@
       "method": "GET",
       "path": "/v1/public/spaces/{spaceId}/boards/{boardId}/item-groups/{itemGroupId}",
       "summary": "Retrieve an item group",
+      "description": "Retrieve one Plaky item group by ID.",
       "mcpName": "plaky_get_item_group",
       "mcpTitle": "Get item group",
       "scopes": [
@@ -677,6 +685,7 @@
       "method": "PUT",
       "path": "/v1/public/spaces/{spaceId}/boards/{boardId}/item-groups/{itemGroupId}",
       "summary": "Update an item group",
+      "description": "Replace the editable fields of one Plaky item group. color is required because the API answers HTTP 500 without it.",
       "mcpName": "plaky_update_item_group",
       "mcpTitle": "Update item group",
       "scopes": [
@@ -771,6 +780,7 @@
       "method": "PUT",
       "path": "/v1/public/spaces/{spaceId}/boards/{boardId}/item-groups/{itemGroupId}/archive",
       "summary": "Archive an item group",
+      "description": "Archive one Plaky item group. There is no public unarchive: an archived group is no longer listed or readable (404) and cannot be updated (403), but can still be deleted.",
       "mcpName": "plaky_archive_item_group",
       "mcpTitle": "Archive item group",
       "scopes": [
@@ -839,6 +849,7 @@
       "method": "GET",
       "path": "/v1/public/spaces/{spaceId}/boards/{boardId}/items",
       "summary": "List board items",
+      "description": "List items on a Plaky board with optional view, parent, and expansion filters. The API rejected pageSize above 1000 on 2026-11-29.",
       "mcpName": "plaky_list_items",
       "mcpTitle": "List board items",
       "scopes": [
@@ -1067,6 +1078,7 @@
       "method": "POST",
       "path": "/v1/public/spaces/{spaceId}/boards/{boardId}/items",
       "summary": "Create an item",
+      "description": "Create a Plaky item using a title, group, parent, and optional field values. DEPENDENCY field values are read-only (HTTP 400 ILLEGAL_ATTRIBUTE_VALUE).",
       "mcpName": "plaky_create_item",
       "mcpTitle": "Create item",
       "scopes": [
@@ -1139,6 +1151,7 @@
       "method": "DELETE",
       "path": "/v1/public/spaces/{spaceId}/boards/{boardId}/items/{itemId}",
       "summary": "Delete an item",
+      "description": "Delete one Plaky item by ID.",
       "mcpName": "plaky_delete_item",
       "mcpTitle": "Delete item",
       "scopes": [
@@ -1207,6 +1220,7 @@
       "method": "GET",
       "path": "/v1/public/spaces/{spaceId}/boards/{boardId}/items/{itemId}",
       "summary": "Retrieve an item",
+      "description": "Retrieve one Plaky item by ID.",
       "mcpName": "plaky_get_item",
       "mcpTitle": "Get item",
       "scopes": [
@@ -1329,6 +1343,7 @@
       "method": "GET",
       "path": "/v1/public/spaces/{spaceId}/boards/{boardId}/items/{itemId}/comments",
       "summary": "List item comments",
+      "description": "List comments on one Plaky item.",
       "mcpName": "plaky_list_item_comments",
       "mcpTitle": "List item comments",
       "scopes": [
@@ -1398,6 +1413,7 @@
       "method": "POST",
       "path": "/v1/public/spaces/{spaceId}/boards/{boardId}/items/{itemId}/comments",
       "summary": "Create item comment",
+      "description": "Add a comment or reply to one Plaky item.",
       "mcpName": "plaky_create_item_comment",
       "mcpTitle": "Create item comment",
       "scopes": [
@@ -1490,6 +1506,7 @@
       "method": "DELETE",
       "path": "/v1/public/spaces/{spaceId}/boards/{boardId}/items/{itemId}/comments/{itemCommentId}",
       "summary": "Delete item comment",
+      "description": "Delete one Plaky item comment by ID.",
       "mcpName": "plaky_delete_item_comment",
       "mcpTitle": "Delete item comment",
       "scopes": [
@@ -1570,6 +1587,7 @@
       "method": "PUT",
       "path": "/v1/public/spaces/{spaceId}/boards/{boardId}/items/{itemId}/comments/{itemCommentId}",
       "summary": "Update item comment",
+      "description": "Replace the text of one Plaky item comment.",
       "mcpName": "plaky_update_item_comment",
       "mcpTitle": "Update item comment",
       "scopes": [
@@ -1673,6 +1691,7 @@
       "method": "PUT",
       "path": "/v1/public/spaces/{spaceId}/boards/{boardId}/items/{itemId}/comments/{itemCommentId}/reactions",
       "summary": "Replace comment reactions",
+      "description": "Replace the current user's reactions on one Plaky item comment.",
       "mcpName": "plaky_replace_comment_reactions",
       "mcpTitle": "Replace comment reactions",
       "scopes": [
@@ -1763,6 +1782,7 @@
       "method": "PATCH",
       "path": "/v1/public/spaces/{spaceId}/boards/{boardId}/items/{itemId}/fields",
       "summary": "Update item fields",
+      "description": "Update several field values on one Plaky item, keyed by field key or title. The update is atomic: one unknown field rejects the whole request. DEPENDENCY field values are read-only (HTTP 400 ILLEGAL_ATTRIBUTE_VALUE).",
       "mcpName": "plaky_update_item_fields",
       "mcpTitle": "Update item fields",
       "scopes": [
@@ -1841,6 +1861,7 @@
       "method": "PATCH",
       "path": "/v1/public/spaces/{spaceId}/boards/{boardId}/items/{itemId}/fields/{itemFieldKey}",
       "summary": "Update one item field",
+      "description": "Replace the stored value of one field on one Plaky item. {\"value\": null} clears it, except that STATUS, LINK and TIMELINE fields reject null (HTTP 400). DEPENDENCY field values are read-only (HTTP 400 ILLEGAL_ATTRIBUTE_VALUE).",
       "mcpName": "plaky_update_item_field",
       "mcpTitle": "Update item field",
       "scopes": [
@@ -1931,6 +1952,7 @@
       "method": "GET",
       "path": "/v1/public/spaces/{spaceId}/boards/{boardId}/items/{itemId}/files",
       "summary": "List item files",
+      "description": "List file attachments on one Plaky item.",
       "mcpName": "plaky_list_item_files",
       "mcpTitle": "List item files",
       "scopes": [
@@ -2000,6 +2022,7 @@
       "method": "POST",
       "path": "/v1/public/spaces/{spaceId}/boards/{boardId}/items/{itemId}/files",
       "summary": "Upload an item file",
+      "description": "Upload one file attachment to a Plaky item.",
       "mcpName": "plaky_upload_item_file",
       "mcpTitle": "Upload item file",
       "scopes": [
@@ -2091,6 +2114,7 @@
       "method": "DELETE",
       "path": "/v1/public/spaces/{spaceId}/boards/{boardId}/items/{itemId}/files/{itemFileId}",
       "summary": "Delete an item file",
+      "description": "Delete one Plaky item file by ID.",
       "mcpName": "plaky_delete_item_file",
       "mcpTitle": "Delete item file",
       "scopes": [
@@ -2171,6 +2195,7 @@
       "method": "GET",
       "path": "/v1/public/spaces/{spaceId}/boards/{boardId}/items/{itemId}/files/{itemFileId}",
       "summary": "Retrieve an item file",
+      "description": "Retrieve metadata for one Plaky item file.",
       "mcpName": "plaky_get_item_file",
       "mcpTitle": "Get item file",
       "scopes": [
@@ -2254,6 +2279,7 @@
       "method": "PUT",
       "path": "/v1/public/spaces/{spaceId}/boards/{boardId}/items/{itemId}/files/{itemFileId}",
       "summary": "Update an item file",
+      "description": "Replace the editable metadata of one Plaky item file.",
       "mcpName": "plaky_update_item_file",
       "mcpTitle": "Update item file",
       "scopes": [
@@ -2351,6 +2377,7 @@
       "method": "GET",
       "path": "/v1/public/spaces/{spaceId}/boards/{boardId}/items/{itemId}/files/{itemFileId}/download",
       "summary": "Get an item file download link",
+      "description": "Return a temporary download link for one Plaky item file.",
       "mcpName": "plaky_get_item_file_download",
       "mcpTitle": "Get item file download",
       "scopes": [
@@ -2435,6 +2462,7 @@
       "method": "PATCH",
       "path": "/v1/public/spaces/{spaceId}/boards/{boardId}/items/{itemId}/group",
       "summary": "Move item to group",
+      "description": "Move an item to the specified destination group.",
       "mcpName": "plaky_move_item_to_group",
       "mcpTitle": "Move item to group",
       "scopes": [
@@ -2525,6 +2553,7 @@
       "method": "GET",
       "path": "/v1/public/spaces/{spaceId}/boards/{boardId}/items/{itemId}/sub-items",
       "summary": "List subitems",
+      "description": "List subitems under one Plaky item. Other list operations rejected pageSize above 1000 on 2026-11-29.",
       "mcpName": "plaky_list_subitems",
       "mcpTitle": "List subitems",
       "scopes": [
@@ -2686,6 +2715,7 @@
       "method": "GET",
       "path": "/v1/public/spaces/{spaceId}/boards/{boardId}/items/{itemId}/subscriptions",
       "summary": "List item subscribers",
+      "description": "Retrieve the users and teams subscribed to an item.",
       "mcpName": "plaky_get_subscriptions",
       "mcpTitle": "List item subscribers",
       "scopes": [
@@ -2761,6 +2791,7 @@
       "method": "PUT",
       "path": "/v1/public/spaces/{spaceId}/boards/{boardId}/items/{itemId}/subscriptions",
       "summary": "Override item subscriptions",
+      "description": "Replace all subscribers of one Plaky item with the given users and teams. Empty arrays remove everyone.",
       "mcpName": "plaky_override_subscriptions",
       "mcpTitle": "Override item subscriptions",
       "scopes": [
@@ -2834,6 +2865,7 @@
       "method": "GET",
       "path": "/v1/public/teams",
       "summary": "List workspace teams",
+      "description": "List Plaky teams visible to the API key. Other list operations rejected pageSize above 1000 on 2026-11-29.",
       "mcpName": "plaky_list_teams",
       "mcpTitle": "List teams",
       "scopes": [
@@ -2909,6 +2941,7 @@
       "method": "GET",
       "path": "/v1/public/teams/{teamId}",
       "summary": "Retrieve a team",
+      "description": "Retrieve one Plaky team by ID.",
       "mcpName": "plaky_get_team",
       "mcpTitle": "Get team",
       "scopes": [
@@ -2959,6 +2992,7 @@
       "method": "GET",
       "path": "/v1/public/users",
       "summary": "List workspace users",
+      "description": "List Plaky users, optionally filtered by email, status, or role. The API rejected pageSize above 1000 on 2026-11-29.",
       "mcpName": "plaky_list_users",
       "mcpTitle": "List users",
       "scopes": [
@@ -3132,6 +3166,7 @@
       "method": "GET",
       "path": "/v1/public/users/me",
       "summary": "Retrieve current user",
+      "description": "Retrieve the user associated with the provided API key.",
       "mcpName": "plaky_get_current_user",
       "mcpTitle": "Get current user",
       "scopes": [

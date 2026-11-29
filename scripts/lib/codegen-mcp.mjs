@@ -12,6 +12,7 @@ export function buildRawToolModule(op) {
   const camelOp = op.operationId;
   // A missing hint must not fall back to false, which MCP defines as "only additive updates".
   if (typeof op.destructiveHint !== "boolean") throw new Error(`${camelOp}: destructiveHint must be a boolean`);
+  if (typeof op.description !== "string" || op.description.trim() === "") throw new Error(`${camelOp}: description must be a non-empty string`);
   const targetParameters = pathParameters.filter((parameter) => parameter.name.endsWith("Id"));
   const createdIdKey = descriptor.createdIdPointer !== undefined ? createdIdKeyFor(camelOp) : undefined;
   const { bodyTargetIds } = descriptor;
@@ -51,7 +52,7 @@ export function buildRawToolModule(op) {
   lines.push(`export const ${camelOp}Tool: McpToolDefinition = {`);
   lines.push(`  name: "${op.mcpName}",`);
   lines.push(`  title: ${JSON.stringify(op.mcpTitle ?? op.summary ?? op.operationId)},`);
-  lines.push(`  description: ${JSON.stringify(op.summary ?? op.operationId)},`);
+  lines.push(`  description: ${JSON.stringify(op.description)},`);
   lines.push(`  scopes: ${JSON.stringify(op.scopes ?? [])},`);
   lines.push(`  sensitiveOutput: ${op.sensitiveOutput === true},`);
   lines.push(`  annotations: {`);

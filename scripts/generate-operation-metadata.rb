@@ -157,6 +157,21 @@ def validate_method_semantics!(method, read_only, destructive_hint, scopes)
   raise ArgumentError, "DELETE operation must be destructive" if method == "delete" && !(destructive_hint && guarded)
 end
 
+# One description per operation reaches every surface: the MCP tool description,
+# the docs index and raw CLI help. A second copy under x-plaky115-mcp could drift.
+def operation_description(operation)
+  mcp = operation["x-plaky115-mcp"]
+  return collapse_whitespace(operation["description"]) unless mcp.is_a?(Hash)
+
+  if mcp.key?("description")
+    raise ArgumentError, "x-plaky115-mcp.description is not supported; the operation description is the single source"
+  end
+  description = operation["description"]
+  raise ArgumentError, "operation description is required" unless description.is_a?(String) && !description.strip.empty?
+
+  collapse_whitespace(description)
+end
+
 def operation_semantics(operation, method)
   mcp = operation["x-plaky115-mcp"]
   return {
@@ -477,6 +492,7 @@ def generate_metadata(source, source_label = nil)
         "method" => method.upcase,
         "path" => path,
         "summary" => operation["summary"],
+        "description" => operation_description(operation),
         "mcpName" => semantics["mcpName"],
         "mcpTitle" => semantics["mcpTitle"],
         "scopes" => semantics.fetch("scopes"),

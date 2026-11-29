@@ -15,7 +15,7 @@ const output = rawOutput;
 export const getSubscriptionsTool: McpToolDefinition = {
   name: "plaky_get_subscriptions",
   title: "List item subscribers",
-  description: "List item subscribers",
+  description: "Retrieve the users and teams subscribed to an item.",
   scopes: ["read"],
   sensitiveOutput: false,
   annotations: {

@@ -16,7 +16,7 @@ const output = rawOutput.extend({ receipts: z.array(z.unknown()) });
 export const uploadWidgetFileTool: McpToolDefinition = {
   name: "plaky_upload_widget_file",
   title: "uploadWidgetFile",
-  description: "uploadWidgetFile fixture",
+  description: "uploadWidgetFile fixture description.",
   scopes: ["write"],
   sensitiveOutput: true,
   annotations: {

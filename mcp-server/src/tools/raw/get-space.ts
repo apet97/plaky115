@@ -14,7 +14,7 @@ const output = rawOutput;
 export const getSpaceTool: McpToolDefinition = {
   name: "plaky_get_space",
   title: "Get space",
-  description: "Retrieve a space",
+  description: "Retrieve one Plaky space by ID.",
   scopes: ["read"],
   sensitiveOutput: false,
   annotations: {

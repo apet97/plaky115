@@ -17,7 +17,7 @@ const output = rawOutput.extend({ receipts: z.array(z.unknown()) });
 export const updateItemFieldTool: McpToolDefinition = {
   name: "plaky_update_item_field",
   title: "Update item field",
-  description: "Update one item field",
+  description: "Replace the stored value of one field on one Plaky item. {\"value\": null} clears it, except that STATUS, LINK and TIMELINE fields reject null (HTTP 400). DEPENDENCY field values are read-only (HTTP 400 ILLEGAL_ATTRIBUTE_VALUE).",
   scopes: ["write"],
   sensitiveOutput: false,
   annotations: {

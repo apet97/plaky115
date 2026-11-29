@@ -15,7 +15,7 @@ const output = rawOutput.extend({ receipts: z.array(z.unknown()) });
 export const createItemTool: McpToolDefinition = {
   name: "plaky_create_item",
   title: "Create item",
-  description: "Create an item",
+  description: "Create a Plaky item using a title, group, parent, and optional field values. DEPENDENCY field values are read-only (HTTP 400 ILLEGAL_ATTRIBUTE_VALUE).",
   scopes: ["write"],
   sensitiveOutput: false,
   annotations: {

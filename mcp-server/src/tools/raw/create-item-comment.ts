@@ -16,7 +16,7 @@ const output = rawOutput.extend({ receipts: z.array(z.unknown()) });
 export const createItemCommentTool: McpToolDefinition = {
   name: "plaky_create_item_comment",
   title: "Create item comment",
-  description: "Create item comment",
+  description: "Add a comment or reply to one Plaky item.",
   scopes: ["write"],
   sensitiveOutput: false,
   annotations: {

@@ -23,3 +23,14 @@ test("destructiveHint is false only for additive raw tools and the destructive s
   }
   assert.equal(byName.get("plaky_move_item_to_group").annotations.idempotentHint, true);
 });
+
+test("each raw tool description carries the operation description from metadata", () => {
+  assert.equal(operations.size, 35);
+  for (const [name, operation] of operations) {
+    assert.ok(byName.get(name).description.startsWith(operation.description), name);
+  }
+  assert.match(byName.get("plaky_delete_item_group").description, /every item in it/);
+  assert.match(byName.get("plaky_archive_item_group").description, /no public unarchive/);
+  assert.match(byName.get("plaky_override_subscriptions").description, /Empty arrays remove everyone/);
+  assert.match(byName.get("plaky_update_item_field").description, /\{"value": null\} clears it/);
+});

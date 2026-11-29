@@ -14,7 +14,7 @@ const output = rawOutput;
 export const listSpacesTool: McpToolDefinition = {
   name: "plaky_list_spaces",
   title: "List spaces",
-  description: "List workspace spaces",
+  description: "List Plaky spaces visible to the API key, optionally embedding boards. The API rejected pageSize above 1000 on 2026-11-29.",
   scopes: ["read"],
   sensitiveOutput: false,
   annotations: {

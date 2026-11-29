@@ -16,7 +16,7 @@ const output = rawOutput;
 export const listUsersTool: McpToolDefinition = {
   name: "plaky_list_users",
   title: "List users",
-  description: "List workspace users",
+  description: "List Plaky users, optionally filtered by email, status, or role. The API rejected pageSize above 1000 on 2026-11-29.",
   scopes: ["read"],
   sensitiveOutput: false,
   annotations: {

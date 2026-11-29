@@ -11,7 +11,7 @@ const output = rawOutput;
 export const getCurrentUserTool: McpToolDefinition = {
   name: "plaky_get_current_user",
   title: "Get current user",
-  description: "Retrieve current user",
+  description: "Retrieve the user associated with the provided API key.",
   scopes: ["read"],
   sensitiveOutput: false,
   annotations: {

@@ -16,7 +16,7 @@ const output = rawOutput;
 export const getItemFileTool: McpToolDefinition = {
   name: "plaky_get_item_file",
   title: "Get item file",
-  description: "Retrieve an item file",
+  description: "Retrieve metadata for one Plaky item file.",
   scopes: ["read"],
   sensitiveOutput: false,
   annotations: {

@@ -12,7 +12,7 @@ const output = z.object({ data: rawOutput, hasMore: z.literal(false) });
 export const listWidgetFilesTool: McpToolDefinition = {
   name: "plaky_list_widget_files",
   title: "listWidgetFiles",
-  description: "listWidgetFiles fixture",
+  description: "listWidgetFiles fixture description.",
   scopes: ["read"],
   sensitiveOutput: false,
   annotations: {

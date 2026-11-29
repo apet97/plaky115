@@ -15,7 +15,7 @@ const output = z.object({ data: rawOutput, hasMore: z.literal(false) });
 export const listItemCommentsTool: McpToolDefinition = {
   name: "plaky_list_item_comments",
   title: "List item comments",
-  description: "List item comments",
+  description: "List comments on one Plaky item.",
   scopes: ["read"],
   sensitiveOutput: false,
   annotations: {

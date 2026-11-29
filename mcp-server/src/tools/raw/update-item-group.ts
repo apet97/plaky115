@@ -16,7 +16,7 @@ const output = rawOutput.extend({ receipts: z.array(z.unknown()) });
 export const updateItemGroupTool: McpToolDefinition = {
   name: "plaky_update_item_group",
   title: "Update item group",
-  description: "Update an item group",
+  description: "Replace the editable fields of one Plaky item group. color is required because the API answers HTTP 500 without it.",
   scopes: ["write"],
   sensitiveOutput: false,
   annotations: {

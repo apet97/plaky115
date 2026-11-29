@@ -15,7 +15,7 @@ const output = z.object({ data: rawOutput, hasMore: z.literal(false) });
 export const listItemFilesTool: McpToolDefinition = {
   name: "plaky_list_item_files",
   title: "List item files",
-  description: "List item files",
+  description: "List file attachments on one Plaky item.",
   scopes: ["read"],
   sensitiveOutput: false,
   annotations: {

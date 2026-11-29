@@ -14,7 +14,7 @@ const output = rawOutput;
 export const getBoardTool: McpToolDefinition = {
   name: "plaky_get_board",
   title: "Get board",
-  description: "Retrieve a board",
+  description: "Retrieve one Plaky board by space ID and board ID.",
   scopes: ["read"],
   sensitiveOutput: false,
   annotations: {

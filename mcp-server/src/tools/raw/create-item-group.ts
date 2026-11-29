@@ -15,7 +15,7 @@ const output = rawOutput.extend({ receipts: z.array(z.unknown()) });
 export const createItemGroupTool: McpToolDefinition = {
   name: "plaky_create_item_group",
   title: "Create item group",
-  description: "Create an item group",
+  description: "Create an item group on one Plaky board. color is required because the API answers HTTP 500 without it.",
   scopes: ["write"],
   sensitiveOutput: false,
   annotations: {
