@@ -216,7 +216,7 @@ function recordingFetch(store) {
     const method = (init && init.method) || (typeof input === "object" && input.method) || "GET";
     const rawBody = init && init.body;
     const { body, bodyKind } = await normalizeFetchBody(rawBody);
-    store.push({ url, method, body, bodyKind });
+    store.push({ url, method, body, bodyKind, text: typeof rawBody === "string" ? rawBody : undefined });
     return responseStub(method, url);
   };
 }
@@ -384,7 +384,7 @@ async function buildCliAndRecorder() {
             bodyKind = "other";
           }
         }
-        cliStore.push({ method: req.method, url: req.url, body, bodyKind });
+        cliStore.push({ method: req.method, url: req.url, body, bodyKind, text: bodyKind === "json" ? raw : undefined });
         const operation = operations.find((candidate) => candidate.method === req.method && candidate.concretePath === new URL(req.url, "http://parity.local").pathname);
         if (!operation) throw new Error(`no parity metadata for ${req.method} ${req.url}`);
         res.statusCode = operation.successStatus;
@@ -539,10 +539,11 @@ function uploadName(fileName, expect) {
 
 // The CLI receives the JSON text and MCP receives what a JSON client would
 // decode from it. options.mcpBody replaces that decoding where a JavaScript
-// number cannot hold the value, and options.wire states the upstream body.
+// number cannot hold the value, options.wire states the upstream body, and
+// options.wireText states its exact JSON text.
 function jsonBody(operationId, name, json, expect, options = {}) {
   return {
-    name: `${operationId} ${name}`, operationId, expect, wire: options.wire,
+    name: `${operationId} ${name}`, operationId, expect, wire: options.wire, wireText: options.wireText,
     mcp: { body: options.mcpBody ?? JSON.parse(json) }, cli: ["--body", json],
   };
 }
@@ -747,6 +748,44 @@ function queryFlag(operationId, name, text, mcpValue, expect) {
 
 const NON_CANONICAL_INTEGERS = ["0x10", "0b1", "0o7", "1_0", "010", "+1", "-0", "1.0", "1e1", " 1", ""];
 
+// Text that is not well-formed Unicode is refused by both surfaces before any
+// request. The CLI receives the escape as JSON text; MCP receives the string a
+// JSON client decodes from it, which holds the unpaired surrogate itself. Text
+// that is well formed is sent with the same JSON text by both.
+const escapes = (...units) => units.map((unit) => "\\" + "u" + unit).join("");
+const loneHigh = escapes("d800");
+const loneLow = escapes("dc00");
+const replacementCharacter = String.fromCodePoint(0xfffd);
+const commented = (name, text, expect, wireText) =>
+  jsonBody("createItemComment", `text ${name}`, `{"text":"${text}"}`, expect, wireText === undefined ? {} : { wireText });
+const UNICODE_PROBES = [
+  fieldValue("value with an unpaired high surrogate", `{"value":"a${loneHigh}b"}`, "reject"),
+  fieldValue("value with an unpaired low surrogate", `{"value":"a${loneLow}b"}`, "reject"),
+  fieldValue("value array element with an unpaired surrogate", `{"value":["ok","${loneHigh}"]}`, "reject"),
+  fieldValue("value object property name with an unpaired surrogate", `{"value":{"k${loneHigh}":1}}`, "reject"),
+  jsonBody("updateItemFields", "field key with an unpaired surrogate", `{"string-1":"x","k${loneLow}":"y"}`, "reject"),
+  jsonBody("updateItemFields", "field value with an unpaired surrogate", `{"string-1":"a${loneHigh}"}`, "reject"),
+  jsonBody("updateItemFile", "name with an unpaired surrogate", `{"name":"a${loneHigh}b.txt"}`, "reject"),
+  jsonBody("createItemGroup", "title with an unpaired surrogate", `{"title":"a${loneHigh}b","color":"#123456"}`, "reject"),
+  jsonBody("updateItemGroup", "title with an unpaired surrogate", `{"title":"a${loneLow}b","color":"#123456","ranking":"m"}`, "reject"),
+  jsonBody("createItem", "title with an unpaired surrogate", `{"title":"a${loneHigh}b"}`, "reject"),
+  jsonBody("updateItemComment", "text with an unpaired surrogate", `{"text":"a${loneHigh}b"}`, "reject"),
+  jsonBody("replaceCommentReactions", "reaction value with an unpaired surrogate", `{"reactions":[{"value":"${escapes("d83d")}"}]}`, "reject"),
+  commented("with an unpaired high surrogate", `a${loneHigh}b`, "reject"),
+  commented("ending in an unpaired high surrogate", `a${loneHigh}`, "reject"),
+  commented("with a low surrogate before a high one", escapes("dc00", "d800"), "reject"),
+  commented("with two high surrogates", escapes("d83d", "d83d"), "reject"),
+  commented("with a pair and then an unpaired high surrogate", escapes("d83d", "de00", "d83d"), "reject"),
+  commented("with a correctly paired escape", escapes("d83d", "de00"), "accept", `{"text":"${astral}"}`),
+  commented("with a correctly paired escape in upper case", escapes("D83D", "DE00"), "accept", `{"text":"${astral}"}`),
+  commented("with a literal astral character", astral, "accept", `{"text":"${astral}"}`),
+  commented("with U+FFFD written literally", replacementCharacter, "accept", `{"text":"${replacementCharacter}"}`),
+  commented("with U+FFFD written as an escape", escapes("fffd"), "accept", `{"text":"${replacementCharacter}"}`),
+  commented("with an escaped backslash before text that looks like an escape", "\\\\ud800", "accept", '{"text":"\\\\ud800"}'),
+  jsonBody("updateItemFields", "field key with a correctly paired escape", `{"k${escapes("d83d", "de00")}":"v"}`, "accept",
+    { wireText: `{"k${astral}":"v"}` }),
+];
+
 const DECISION_PROBES = [
   ...["parentId", "boardViewId", "page", "pageSize"].flatMap((name) =>
     NON_CANONICAL_INTEGERS.map((text) => queryFlag("listItems", name, text, text, "reject"))),
@@ -787,6 +826,7 @@ const DECISION_PROBES = [
   renamed("a\u007fb", "reject", "with U+007F"),
   renamed("a\u009fb", "reject", "with U+009F"),
   renamed(`a${String.fromCodePoint(0xa0)}b`, "accept", "with a no-break space"),
+  ...UNICODE_PROBES,
   ...BODY_PROBES,
 ];
 
@@ -821,7 +861,7 @@ async function decideMcp(op, input) {
   const before = mcpStore.length;
   const path = Object.fromEntries(pathParameterNames(op.operationId).map((name) => [name, ID[name]]));
   const response = await mcpClient.callTool({ name: op.mcpName, arguments: { ...path, ...input } });
-  return { decision: response.isError === true ? "reject" : "accept", requests: mcpStore.slice(before).map(dissect) };
+  return { decision: response.isError === true ? "reject" : "accept", requests: mcpStore.slice(before).map(dissect), texts: mcpStore.slice(before).map((request) => request.text) };
 }
 
 async function decideCli(op, flags) {
@@ -838,7 +878,7 @@ async function decideCli(op, flags) {
   } catch (error) {
     exitCode = error.code;
   }
-  return { decision: exitCode === 0 ? "accept" : "reject", exitCode, requests: cliStore.slice(before).map(dissect) };
+  return { decision: exitCode === 0 ? "accept" : "reject", exitCode, requests: cliStore.slice(before).map(dissect), texts: cliStore.slice(before).map((request) => request.text) };
 }
 
 describe("raw CLI and raw MCP reach the same decision", () => {
@@ -861,6 +901,8 @@ describe("raw CLI and raw MCP reach the same decision", () => {
           if (result.decision === "accept") assert.deepEqual(result.requests[0].body, probe.wire);
         }
       }
+      // Parsed JSON hides how a character was spelled, so these rows compare the text sent.
+      if (probe.wireText !== undefined) assert.deepEqual({ mcp: mcp.texts[0], cli: cli.texts[0] }, { mcp: probe.wireText, cli: probe.wireText });
     });
   }
 });
