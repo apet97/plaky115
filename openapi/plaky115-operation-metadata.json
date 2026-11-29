@@ -2314,7 +2314,10 @@
             "maxLength": 255
           }
         },
-        "allowEmptyObject": false
+        "allowEmptyObject": false,
+        "fileNameProperties": [
+          "name"
+        ]
       },
       "success": {
         "status": 200,

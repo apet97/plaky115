@@ -116,6 +116,22 @@ test("idArrayProperties names distinct array properties of a JSON object that no
   ]);
 });
 
+test("fileNameProperties names distinct required string properties of a JSON object", () => {
+  const message = /operation fixture at request\.fileNameProperties: must name distinct required string properties of a JSON object/;
+  for (const value of ["name", [], [7], ["name", "name"], ["ownerId"], ["missing"], ["count"]]) {
+    const candidate = metadata([jsonWrite()]);
+    Object.assign(candidate.operations[0].request, { requiredProperties: ["name", "count"], fileNameProperties: value });
+    candidate.operations[0].request.requiredScalarSchemas.count = { type: "integer" };
+    assert.throws(() => validateOperationMetadata(candidate), message, JSON.stringify(value));
+  }
+  const accepted = metadata([jsonWrite()]);
+  accepted.operations[0].request.fileNameProperties = ["name"];
+  assert.deepEqual(validateOperationMetadata(accepted).operations[0].request.fileNameProperties, ["name"]);
+  const declared = loadOperationMetadata(root).operations.filter(({ request }) => request.fileNameProperties !== undefined)
+    .map(({ operationId, request }) => [operationId, request.fileNameProperties]);
+  assert.deepEqual(declared, [["updateItemFile", ["name"]]]);
+});
+
 test("duplicate operation IDs and MCP names fail", () => {
   assert.throws(
     () => validateOperationMetadata(metadata([operation("same"), operation("same")])),

@@ -46,8 +46,9 @@ The contract limits the item group `title` and the file `name` to between 1
 and 255 characters (`minLength`, `maxLength`). `[documented]` Raw MCP and the
 raw CLI check both before dispatch and count the length in Unicode code
 points, so an astral-plane character counts once on each surface (Zod 4 and
-Go `utf8.RuneCountInString`). `[toolkit]`
-(`scripts/test-cross-surface-parity.mjs`)
+Go `utf8.RuneCountInString`). Raw MCP also holds a renamed file `name` to the
+upload file-name rule, which allows at most 255 UTF-8 bytes; the raw CLI does
+not apply that rule yet. `[toolkit]` (`scripts/test-cross-surface-parity.mjs`)
 
 ## Item groups and subscribers
 

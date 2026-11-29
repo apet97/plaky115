@@ -37,6 +37,7 @@ export function buildRawToolModule(op) {
   const idImports = [needsInt64Id && "int64Id", op.request?.idArrayProperties?.length > 0 && "int64IdArrays"].filter(Boolean);
   if (idImports.length > 0) lines.push(`import { ${idImports.join(", ")} } from "../../runtime/ids.js";`);
   if (hasMultipartBody) lines.push(`import { buildFileUploadFormData } from "../../runtime/upload.js";`);
+  if (op.request?.fileNameProperties?.length > 0) lines.push(`import { uploadFileName } from "../../runtime/upload.js";`);
   lines.push(`import type { McpToolDefinition } from "../../runtime/types.js";`);
   lines.push(``);
   lines.push(`const args = z.strictObject({`);
@@ -244,10 +245,18 @@ function zodRequestBody(operation) {
 
 function zodRequestObject(operation) {
   const required = operation.request?.requiredProperties ?? [];
+  const fileNames = operation.request?.fileNameProperties ?? [];
+  for (const name of fileNames) {
+    if (!required.includes(name) || operation.request.requiredScalarSchemas?.[name]?.type !== "string") {
+      throw new Error(`${operation.operationId}: file-name property ${name} must be a required string`);
+    }
+  }
   if (!required.length) return "z.record(z.string(), z.unknown())";
   const fields = required.map(name => {
     const property = operation.request.requiredScalarSchemas?.[name];
     let schema = property ? zodSchema(property) : "z.unknown().nonoptional()";
+    // A stored file name is what a client later saves a download under: it follows the upload rule.
+    if (fileNames.includes(name)) schema += ".superRefine(uploadFileName)";
     if (operation.request.targetIdProperties?.includes(name)) {
       schema = "z.union([z.string(), z.number()]).refine(value => int64Id.safeParse(value).success)";
     }

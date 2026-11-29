@@ -283,6 +283,33 @@ test("raw tools check every ID-array body property that the metadata names and l
   }
 });
 
+test("raw tools apply the upload file-name rule to a file-name body property in the input schema only", () => {
+  const rename = metadataOperations.find(({ operationId }) => operationId === "updateItemFile");
+  assert.deepEqual(rename.request.fileNameProperties, ["name"]);
+  const source = buildRawToolModule(rename);
+  const plain = buildRawToolModule({ ...rename, request: { ...rename.request, fileNameProperties: undefined } });
+  // The rule is one refinement on the property: every other line, the attempt.mutate block included, is the same.
+  const [lines, plainLines] = [source.split("\n"), plain.split("\n")];
+  assert.deepEqual(lines.filter((line) => !plainLines.includes(line)), [
+    'import { uploadFileName } from "../../runtime/upload.js";',
+    '  body: z.looseObject({ name: z.string().min(1).max(255).superRefine(uploadFileName) }).describe("JSON request body for Update an item file."),',
+  ]);
+  assert.deepEqual(plainLines.filter((line) => !lines.includes(line)), [
+    '  body: z.looseObject({ name: z.string().min(1).max(255) }).describe("JSON request body for Update an item file."),',
+  ]);
+  assert.equal(lines.length, plainLines.length + 1);
+  for (const entry of metadataOperations) {
+    if (entry.request.fileNameProperties === undefined) assert.ok(!buildRawToolModule(entry).includes("uploadFileName"), entry.operationId);
+  }
+  // A property the generator cannot check as a required string must stop generation.
+  for (const request of [
+    { ...rename.request, fileNameProperties: ["description"] },
+    { ...rename.request, requiredScalarSchemas: { name: { type: "integer" } } },
+  ]) {
+    assert.throws(() => buildRawToolModule({ ...rename, request }), /updateItemFile: file-name property .* must be a required string/);
+  }
+});
+
 test("the SDK body serializer names exactly the body ID properties that the metadata declares", () => {
   // The SDK writes each named property as exact JSON integers and takes a name ending in "Ids" as an array.
   const sdk = readFileSync(join(root, "sdk/src/runtime/internal/request-builders.ts"), "utf8");

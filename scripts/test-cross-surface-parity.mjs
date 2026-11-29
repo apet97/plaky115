@@ -563,6 +563,8 @@ const subscribers = (name, literal, expect, options) =>
   jsonBody("overrideSubscriptions", `userIds ${name}`, `{"userIds":${literal},"teamIds":[]}`, expect, options);
 const subscribed = (...userIds) => ({ userIds, teamIds: [] });
 const CLI_UNCHECKED = Object.freeze({ mcp: "reject", cli: "accept" });
+const renamed = (name, expect) =>
+  jsonBody("updateItemFile", `name ${name.length > 8 ? `of ${name.length} characters` : JSON.stringify(name)}`, JSON.stringify({ name }), expect);
 const astral = "\u{1F600}";
 const int64Max = 9223372036854775807n;
 
@@ -595,7 +597,8 @@ const BODY_PROBES = [
   jsonBody("updateItemGroup", "title of 256 characters", JSON.stringify({ title: "a".repeat(256), color: "#123456", ranking: "m" }), "reject"),
   jsonBody("updateItemFile", "name empty", '{"name":""}', "reject"),
   jsonBody("updateItemFile", "name of 256 characters", JSON.stringify({ name: "a".repeat(256) }), "reject"),
-  jsonBody("updateItemFile", "name of 255 astral characters", JSON.stringify({ name: astral.repeat(255) }), "accept"),
+  // 255 characters, but 1020 UTF-8 bytes: over the file-name limit that the raw CLI does not apply yet.
+  jsonBody("updateItemFile", "name of 255 astral characters", JSON.stringify({ name: astral.repeat(255) }), CLI_UNCHECKED),
   jsonBody("createItemComment", "text empty", '{"text":""}', "reject"),
   jsonBody("createItemComment", "text as a number", '{"text":5}', "reject"),
   jsonBody("updateItemComment", "text empty", '{"text":""}', "reject"),
@@ -755,9 +758,22 @@ const DECISION_PROBES = [
   uploadName("..", "reject"),
   uploadName("...", "accept"),
   uploadName(".hidden", "accept"),
-  // The metadata states only a length for a renamed file, so neither raw
-  // surface can tell a dot segment from another name.
-  jsonBody("updateItemFile", "name ..", '{"name":".."}', "agree"),
+  // A renamed file follows the upload file-name rule (request.fileNameProperties):
+  // no dot segment, slash, backslash or control character, and at most 255
+  // UTF-8 bytes.
+  renamed("...", "accept"),
+  renamed(".hidden", "accept"),
+  renamed("é".repeat(127), "accept"),
+  // The raw CLI does not read request.fileNameProperties yet and checks only
+  // the length in characters. Each row below states that outcome, so it fails
+  // when the CLI starts to apply the rule: turn CLI_UNCHECKED into "reject".
+  renamed(".", CLI_UNCHECKED),
+  renamed("..", CLI_UNCHECKED),
+  renamed("a/b", CLI_UNCHECKED),
+  renamed("a\\b", CLI_UNCHECKED),
+  renamed("a\u0001b", CLI_UNCHECKED),
+  renamed("a\u007fb", CLI_UNCHECKED),
+  jsonBody("updateItemFile", "name of 128 two-byte characters (256 bytes)", JSON.stringify({ name: "é".repeat(128) }), CLI_UNCHECKED),
   ...BODY_PROBES,
 ];
 

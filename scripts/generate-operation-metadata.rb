@@ -297,6 +297,15 @@ def request_metadata(operation, spec)
     end
     output["allowEmptyObject"] = required.empty? && min_properties.zero?
   end
+  if operation.key?("x-plaky115-file-name-properties")
+    names = operation["x-plaky115-file-name-properties"]
+    properties = selected == "application/json" && schema["type"] == "object" ? schema.fetch("properties", {}) : {}
+    unless names.is_a?(Array) && !names.empty? && names.uniq.length == names.length &&
+           names.all? { |name| properties[name] && fetch_ref(properties[name], spec)["type"] == "string" }
+      raise ArgumentError, "x-plaky115-file-name-properties must name distinct string properties of the JSON request body"
+    end
+    output["fileNameProperties"] = names
+  end
   output["parts"] = multipart_parts(schema, spec) if selected == "multipart/form-data"
   if operation["x-plaky115-filename-policy"]
     policy = operation.fetch("x-plaky115-filename-policy")

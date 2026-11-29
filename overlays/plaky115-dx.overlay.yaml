@@ -981,6 +981,12 @@ actions:
         maxUtf8Bytes: 255
         evidence: conservative-local-policy
 
+  # A stored name is what a client later saves a download under, so a rename
+  # follows the upload file-name rule.
+  - target: $.paths["/v1/public/spaces/{spaceId}/boards/{boardId}/items/{itemId}/files/{itemFileId}"].put
+    update:
+      x-plaky115-file-name-properties: [name]
+
   - target: $.components.schemas["PublicPagedResponseV1BoardResponse"]
     update:
       required: [data, hasMore]

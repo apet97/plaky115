@@ -4,6 +4,7 @@ import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 import { AjvJsonSchemaValidator } from "@modelcontextprotocol/client/validators/ajv";
 import { serveStdio } from "@modelcontextprotocol/server/stdio";
 import metadata from "../../openapi/plaky115-operation-metadata.json" with { type: "json" };
+import { MAX_UPLOAD_FILENAME_BYTES } from "plaky115";
 import { MAX_MCP_RAW_BYTES, MAX_MCP_STRUCTURED_BYTES } from "../esm/runtime/compaction.js";
 import { docsIndex } from "../esm/runtime/docs-index.js";
 import { buildServer } from "../esm/server/index.js";
@@ -278,8 +279,9 @@ test("API errors keep the Plaky label and bounded violations for the three live 
 });
 
 // Toolkit policy: the API accepts {} for both operations, where it clears the value or removes every subscriber.
-async function requiresBodyProperties(t, name, operation, base, incomplete, complete, sent) {
-  const { call, calls } = await generated(t, (_url, init) => (init.method === "PATCH" ? json(itemJson) : new Response(null, { status: 200 })));
+async function requiresBodyProperties(t, name, operation, base, incomplete, complete, sent, reply) {
+  const { call, calls } = await generated(t, (_url, init) => reply?.()
+    ?? (init.method === "PATCH" ? json(itemJson) : new Response(null, { status: 200 })));
   for (const body of incomplete) {
     const response = await call(name, { ...base, body });
     const label = JSON.stringify(body);
@@ -308,6 +310,17 @@ test("plaky_override_subscriptions rejects a null array or a non-ID element befo
   await requiresBodyProperties(t, "plaky_override_subscriptions", "overrideSubscriptions", item,
     [{ userIds: null, teamIds: [] }, { userIds: ["abc"], teamIds: [] }, { userIds: [], teamIds: [1.5] }],
     { userIds: ["5", "9007199254740993"], teamIds: [7, 7] }, '{"userIds":[5,9007199254740993],"teamIds":[7,7]}');
+});
+
+test("plaky_update_item_file applies the upload file-name rule before fetch and sends an accepted name unchanged", async t => {
+  const upload = metadata.operations.find(({ operationId }) => operationId === "uploadItemFile");
+  assert.equal(upload.request.filenamePolicy.maxUtf8Bytes, MAX_UPLOAD_FILENAME_BYTES);
+  // 128 two-byte characters are 256 UTF-8 bytes: inside the 255-character schema limit, over the file-name limit.
+  const refused = [".", "..", "a/b", "a\\b", "a\u0001b", "a\u007fb", "é".repeat(128)];
+  const name = "Résumé (final) v2.tar.gz";
+  await requiresBodyProperties(t, "plaky_update_item_file", "updateItemFile", { ...item, itemFileId: 4 },
+    refused.map((value) => ({ name: value, description: "d" })), { name, description: "d" }, JSON.stringify({ name, description: "d" }),
+    () => json('{"id":4,"name":"stored.txt"}'));
 });
 
 test("each operation docs entry carries the same description beside its summary", () => {

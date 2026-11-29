@@ -136,6 +136,9 @@ The Item Group raw tools are `plaky_list_item_groups`,
 optional `contentType`; it never accepts an arbitrary local filesystem path.
 Decoded content defaults to the 25 MiB limit. File names cannot contain path
 traversal or path separators, and content is size-checked before decoding.
+A rename through `plaky_update_item_file` follows the same file-name rule: a
+dot segment, a slash or backslash, a control character, or a `name` over 255
+UTF-8 bytes is rejected before any request.
 The limit is configurable only up to the 25 MiB hard ceiling. File listing
 returns the documented structured `data` envelope.
 The download tool returns a short-lived signed URL only in the requested result;

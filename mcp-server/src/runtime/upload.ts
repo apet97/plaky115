@@ -2,11 +2,22 @@ import {
   decodeBase64Upload as decodeBase64,
   estimateBase64DecodedBytes as estimateDecodedBytes,
   normalizeUploadMetadata,
+  validateUploadFileName,
   validateUploadLimit,
   type NormalizedUpload,
   type UploadInput,
 } from "plaky115";
+import type { z } from "zod";
 export { UploadValidationError } from "plaky115";
+
+/** Schema refinement: a body property that names a stored file follows the SDK's upload file-name rule. */
+export function uploadFileName(value: string, ctx: z.RefinementCtx): void {
+  try {
+    validateUploadFileName(value);
+  } catch (error) {
+    ctx.addIssue({ code: "custom", message: error instanceof Error ? error.message : "invalid file name" });
+  }
+}
 
 const MEBIBYTE = 1024 * 1024;
 export const MAX_UPLOAD_BYTES_HARD_CEILING = 25 * MEBIBYTE;

@@ -123,6 +123,24 @@ class OperationMetadataV2Test < Minitest::Test
     assert_equal ["watchers"], generate_document(spec).dig("operations", 0, "request", "idArrayProperties")
   end
 
+  def test_request_names_the_body_properties_that_are_file_names
+    operations = generate(File.join(ROOT, "openapi/plaky115-dx.openapi.yaml")).fetch("operations")
+    names = operations.to_h { |operation| [operation.fetch("operationId"), operation.dig("request", "fileNameProperties")] }.compact
+    assert_equal({ "updateItemFile" => ["name"] }, names)
+
+    spec = fixture("metadata-json.yaml")
+    operation = spec.dig("paths", "/fixture/widgets/{widgetId}", "post")
+    spec.dig("components", "schemas", "WidgetInput", "properties")["size"] = { "type" => "integer" }
+    operation["x-plaky115-file-name-properties"] = ["title"]
+    assert_equal ["title"], generate_document(spec).dig("operations", 0, "request", "fileNameProperties")
+    [[], "title", ["title", "title"], ["missing"], ["size"]].each do |value|
+      operation["x-plaky115-file-name-properties"] = value
+      _stdout, stderr, status = run_generator_document(spec)
+      refute status.success?, value.inspect
+      assert_match(/x-plaky115-file-name-properties must name distinct string properties of the JSON request body/, stderr)
+    end
+  end
+
   def test_description_has_one_source_per_operation
     spec = semantic_fixture
     operation = spec.dig("paths", "/fixture/widgets/{widgetId}", "post")

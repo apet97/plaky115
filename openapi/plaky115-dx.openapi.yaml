@@ -3150,6 +3150,8 @@
         "destructiveHint": true
         "idempotentHint": true
         "openWorldHint": true
+      "x-plaky115-file-name-properties":
+        - "name"
   "/v1/public/spaces/{spaceId}/boards/{boardId}/items/{itemId}/files/{itemFileId}/download":
     "get":
       "operationId": "getItemFileDownload"
