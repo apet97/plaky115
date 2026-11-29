@@ -19,7 +19,7 @@ export const docsIndex: PlakyDocsEntry[] = [
     "id": "op:listSpaces",
     "kind": "operation",
     "title": "List spaces",
-    "text": "List workspace spaces\nPath: GET /v1/public/spaces\nMCP tool: plaky_list_spaces\nScopes: read",
+    "text": "List workspace spaces\nList Plaky spaces visible to the API key, optionally embedding boards. The API rejected pageSize above 1000 on 2026-11-29.\nPath: GET /v1/public/spaces\nMCP tool: plaky_list_spaces\nScopes: read",
     "operationId": "listSpaces",
     "scopes": [
       "read"
@@ -29,7 +29,7 @@ export const docsIndex: PlakyDocsEntry[] = [
     "id": "op:getSpace",
     "kind": "operation",
     "title": "Get space",
-    "text": "Retrieve a space\nPath: GET /v1/public/spaces/{spaceId}\nMCP tool: plaky_get_space\nScopes: read",
+    "text": "Retrieve a space\nRetrieve one Plaky space by ID.\nPath: GET /v1/public/spaces/{spaceId}\nMCP tool: plaky_get_space\nScopes: read",
     "operationId": "getSpace",
     "scopes": [
       "read"
@@ -39,7 +39,7 @@ export const docsIndex: PlakyDocsEntry[] = [
     "id": "op:listBoards",
     "kind": "operation",
     "title": "List boards",
-    "text": "List space boards\nPath: GET /v1/public/spaces/{spaceId}/boards\nMCP tool: plaky_list_boards\nScopes: read",
+    "text": "List space boards\nList boards in a Plaky space. Other list operations rejected pageSize above 1000 on 2026-11-29.\nPath: GET /v1/public/spaces/{spaceId}/boards\nMCP tool: plaky_list_boards\nScopes: read",
     "operationId": "listBoards",
     "scopes": [
       "read"
@@ -49,7 +49,7 @@ export const docsIndex: PlakyDocsEntry[] = [
     "id": "op:getBoard",
     "kind": "operation",
     "title": "Get board",
-    "text": "Retrieve a board\nPath: GET /v1/public/spaces/{spaceId}/boards/{boardId}\nMCP tool: plaky_get_board\nScopes: read",
+    "text": "Retrieve a board\nRetrieve one Plaky board by space ID and board ID.\nPath: GET /v1/public/spaces/{spaceId}/boards/{boardId}\nMCP tool: plaky_get_board\nScopes: read",
     "operationId": "getBoard",
     "scopes": [
       "read"
@@ -59,7 +59,7 @@ export const docsIndex: PlakyDocsEntry[] = [
     "id": "op:listItemGroups",
     "kind": "operation",
     "title": "List item groups",
-    "text": "List board item groups\nPath: GET /v1/public/spaces/{spaceId}/boards/{boardId}/item-groups\nMCP tool: plaky_list_item_groups\nScopes: read",
+    "text": "List board item groups\nList item groups on one Plaky board. The API rejected pageSize above 1000 on 2026-11-29.\nPath: GET /v1/public/spaces/{spaceId}/boards/{boardId}/item-groups\nMCP tool: plaky_list_item_groups\nScopes: read",
     "operationId": "listItemGroups",
     "scopes": [
       "read"
@@ -69,7 +69,7 @@ export const docsIndex: PlakyDocsEntry[] = [
     "id": "op:createItemGroup",
     "kind": "operation",
     "title": "Create item group",
-    "text": "Create an item group\nPath: POST /v1/public/spaces/{spaceId}/boards/{boardId}/item-groups\nMCP tool: plaky_create_item_group\nScopes: write",
+    "text": "Create an item group\nCreate an item group on one Plaky board. color is required because the API answers HTTP 500 without it.\nPath: POST /v1/public/spaces/{spaceId}/boards/{boardId}/item-groups\nMCP tool: plaky_create_item_group\nScopes: write",
     "operationId": "createItemGroup",
     "scopes": [
       "write"
@@ -79,7 +79,7 @@ export const docsIndex: PlakyDocsEntry[] = [
     "id": "op:deleteItemGroup",
     "kind": "operation",
     "title": "Delete item group",
-    "text": "Delete an item group\nPath: DELETE /v1/public/spaces/{spaceId}/boards/{boardId}/item-groups/{itemGroupId}\nMCP tool: plaky_delete_item_group\nScopes: write, destructive",
+    "text": "Delete an item group\nDelete one Plaky item group and every item in it.\nPath: DELETE /v1/public/spaces/{spaceId}/boards/{boardId}/item-groups/{itemGroupId}\nMCP tool: plaky_delete_item_group\nScopes: write, destructive",
     "operationId": "deleteItemGroup",
     "scopes": [
       "write",
@@ -90,7 +90,7 @@ export const docsIndex: PlakyDocsEntry[] = [
     "id": "op:getItemGroup",
     "kind": "operation",
     "title": "Get item group",
-    "text": "Retrieve an item group\nPath: GET /v1/public/spaces/{spaceId}/boards/{boardId}/item-groups/{itemGroupId}\nMCP tool: plaky_get_item_group\nScopes: read",
+    "text": "Retrieve an item group\nRetrieve one Plaky item group by ID.\nPath: GET /v1/public/spaces/{spaceId}/boards/{boardId}/item-groups/{itemGroupId}\nMCP tool: plaky_get_item_group\nScopes: read",
     "operationId": "getItemGroup",
     "scopes": [
       "read"
@@ -100,7 +100,7 @@ export const docsIndex: PlakyDocsEntry[] = [
     "id": "op:updateItemGroup",
     "kind": "operation",
     "title": "Update item group",
-    "text": "Update an item group\nPath: PUT /v1/public/spaces/{spaceId}/boards/{boardId}/item-groups/{itemGroupId}\nMCP tool: plaky_update_item_group\nScopes: write",
+    "text": "Update an item group\nReplace the editable fields of one Plaky item group. color is required because the API answers HTTP 500 without it.\nPath: PUT /v1/public/spaces/{spaceId}/boards/{boardId}/item-groups/{itemGroupId}\nMCP tool: plaky_update_item_group\nScopes: write",
     "operationId": "updateItemGroup",
     "scopes": [
       "write"
@@ -110,7 +110,7 @@ export const docsIndex: PlakyDocsEntry[] = [
     "id": "op:archiveItemGroup",
     "kind": "operation",
     "title": "Archive item group",
-    "text": "Archive an item group\nPath: PUT /v1/public/spaces/{spaceId}/boards/{boardId}/item-groups/{itemGroupId}/archive\nMCP tool: plaky_archive_item_group\nScopes: write, destructive",
+    "text": "Archive an item group\nArchive one Plaky item group. There is no public unarchive: an archived group is no longer listed or readable (404) and cannot be updated (403), but can still be deleted.\nPath: PUT /v1/public/spaces/{spaceId}/boards/{boardId}/item-groups/{itemGroupId}/archive\nMCP tool: plaky_archive_item_group\nScopes: write, destructive",
     "operationId": "archiveItemGroup",
     "scopes": [
       "write",
@@ -121,7 +121,7 @@ export const docsIndex: PlakyDocsEntry[] = [
     "id": "op:listItems",
     "kind": "operation",
     "title": "List board items",
-    "text": "List board items\nPath: GET /v1/public/spaces/{spaceId}/boards/{boardId}/items\nMCP tool: plaky_list_items\nScopes: read",
+    "text": "List board items\nList items on a Plaky board with optional view, parent, and expansion filters. The API rejected pageSize above 1000 on 2026-11-29.\nPath: GET /v1/public/spaces/{spaceId}/boards/{boardId}/items\nMCP tool: plaky_list_items\nScopes: read",
     "operationId": "listItems",
     "scopes": [
       "read"
@@ -131,7 +131,7 @@ export const docsIndex: PlakyDocsEntry[] = [
     "id": "op:createItem",
     "kind": "operation",
     "title": "Create item",
-    "text": "Create an item\nPath: POST /v1/public/spaces/{spaceId}/boards/{boardId}/items\nMCP tool: plaky_create_item\nScopes: write",
+    "text": "Create an item\nCreate a Plaky item using a title, group, parent, and optional field values. DEPENDENCY field values are read-only (HTTP 400 ILLEGAL_ATTRIBUTE_VALUE).\nPath: POST /v1/public/spaces/{spaceId}/boards/{boardId}/items\nMCP tool: plaky_create_item\nScopes: write",
     "operationId": "createItem",
     "scopes": [
       "write"
@@ -141,7 +141,7 @@ export const docsIndex: PlakyDocsEntry[] = [
     "id": "op:deleteItem",
     "kind": "operation",
     "title": "Delete item",
-    "text": "Delete an item\nPath: DELETE /v1/public/spaces/{spaceId}/boards/{boardId}/items/{itemId}\nMCP tool: plaky_delete_item\nScopes: write, destructive",
+    "text": "Delete an item\nDelete one Plaky item by ID.\nPath: DELETE /v1/public/spaces/{spaceId}/boards/{boardId}/items/{itemId}\nMCP tool: plaky_delete_item\nScopes: write, destructive",
     "operationId": "deleteItem",
     "scopes": [
       "write",
@@ -152,7 +152,7 @@ export const docsIndex: PlakyDocsEntry[] = [
     "id": "op:getItem",
     "kind": "operation",
     "title": "Get item",
-    "text": "Retrieve an item\nPath: GET /v1/public/spaces/{spaceId}/boards/{boardId}/items/{itemId}\nMCP tool: plaky_get_item\nScopes: read",
+    "text": "Retrieve an item\nRetrieve one Plaky item by ID.\nPath: GET /v1/public/spaces/{spaceId}/boards/{boardId}/items/{itemId}\nMCP tool: plaky_get_item\nScopes: read",
     "operationId": "getItem",
     "scopes": [
       "read"
@@ -162,7 +162,7 @@ export const docsIndex: PlakyDocsEntry[] = [
     "id": "op:listItemComments",
     "kind": "operation",
     "title": "List item comments",
-    "text": "List item comments\nPath: GET /v1/public/spaces/{spaceId}/boards/{boardId}/items/{itemId}/comments\nMCP tool: plaky_list_item_comments\nScopes: read",
+    "text": "List item comments\nList comments on one Plaky item.\nPath: GET /v1/public/spaces/{spaceId}/boards/{boardId}/items/{itemId}/comments\nMCP tool: plaky_list_item_comments\nScopes: read",
     "operationId": "listItemComments",
     "scopes": [
       "read"
@@ -172,7 +172,7 @@ export const docsIndex: PlakyDocsEntry[] = [
     "id": "op:createItemComment",
     "kind": "operation",
     "title": "Create item comment",
-    "text": "Create item comment\nPath: POST /v1/public/spaces/{spaceId}/boards/{boardId}/items/{itemId}/comments\nMCP tool: plaky_create_item_comment\nScopes: write",
+    "text": "Create item comment\nAdd a comment or reply to one Plaky item.\nPath: POST /v1/public/spaces/{spaceId}/boards/{boardId}/items/{itemId}/comments\nMCP tool: plaky_create_item_comment\nScopes: write",
     "operationId": "createItemComment",
     "scopes": [
       "write"
@@ -182,7 +182,7 @@ export const docsIndex: PlakyDocsEntry[] = [
     "id": "op:deleteItemComment",
     "kind": "operation",
     "title": "Delete item comment",
-    "text": "Delete item comment\nPath: DELETE /v1/public/spaces/{spaceId}/boards/{boardId}/items/{itemId}/comments/{itemCommentId}\nMCP tool: plaky_delete_item_comment\nScopes: write, destructive",
+    "text": "Delete item comment\nDelete one Plaky item comment by ID.\nPath: DELETE /v1/public/spaces/{spaceId}/boards/{boardId}/items/{itemId}/comments/{itemCommentId}\nMCP tool: plaky_delete_item_comment\nScopes: write, destructive",
     "operationId": "deleteItemComment",
     "scopes": [
       "write",
@@ -193,7 +193,7 @@ export const docsIndex: PlakyDocsEntry[] = [
     "id": "op:updateItemComment",
     "kind": "operation",
     "title": "Update item comment",
-    "text": "Update item comment\nPath: PUT /v1/public/spaces/{spaceId}/boards/{boardId}/items/{itemId}/comments/{itemCommentId}\nMCP tool: plaky_update_item_comment\nScopes: write",
+    "text": "Update item comment\nReplace the text of one Plaky item comment.\nPath: PUT /v1/public/spaces/{spaceId}/boards/{boardId}/items/{itemId}/comments/{itemCommentId}\nMCP tool: plaky_update_item_comment\nScopes: write",
     "operationId": "updateItemComment",
     "scopes": [
       "write"
@@ -203,7 +203,7 @@ export const docsIndex: PlakyDocsEntry[] = [
     "id": "op:replaceCommentReactions",
     "kind": "operation",
     "title": "Replace comment reactions",
-    "text": "Replace comment reactions\nPath: PUT /v1/public/spaces/{spaceId}/boards/{boardId}/items/{itemId}/comments/{itemCommentId}/reactions\nMCP tool: plaky_replace_comment_reactions\nScopes: write",
+    "text": "Replace comment reactions\nReplace the current user's reactions on one Plaky item comment.\nPath: PUT /v1/public/spaces/{spaceId}/boards/{boardId}/items/{itemId}/comments/{itemCommentId}/reactions\nMCP tool: plaky_replace_comment_reactions\nScopes: write",
     "operationId": "replaceCommentReactions",
     "scopes": [
       "write"
@@ -213,7 +213,7 @@ export const docsIndex: PlakyDocsEntry[] = [
     "id": "op:updateItemFields",
     "kind": "operation",
     "title": "Update item fields",
-    "text": "Update item fields\nPath: PATCH /v1/public/spaces/{spaceId}/boards/{boardId}/items/{itemId}/fields\nMCP tool: plaky_update_item_fields\nScopes: write",
+    "text": "Update item fields\nUpdate several field values on one Plaky item, keyed by field key or title. The update is atomic: one unknown field rejects the whole request. DEPENDENCY field values are read-only (HTTP 400 ILLEGAL_ATTRIBUTE_VALUE).\nPath: PATCH /v1/public/spaces/{spaceId}/boards/{boardId}/items/{itemId}/fields\nMCP tool: plaky_update_item_fields\nScopes: write",
     "operationId": "updateItemFields",
     "scopes": [
       "write"
@@ -223,7 +223,7 @@ export const docsIndex: PlakyDocsEntry[] = [
     "id": "op:updateItemField",
     "kind": "operation",
     "title": "Update item field",
-    "text": "Update one item field\nPath: PATCH /v1/public/spaces/{spaceId}/boards/{boardId}/items/{itemId}/fields/{itemFieldKey}\nMCP tool: plaky_update_item_field\nScopes: write",
+    "text": "Update one item field\nReplace the stored value of one field on one Plaky item. {\"value\": null} clears it, except that STATUS, LINK and TIMELINE fields reject null (HTTP 400). DEPENDENCY field values are read-only (HTTP 400 ILLEGAL_ATTRIBUTE_VALUE).\nPath: PATCH /v1/public/spaces/{spaceId}/boards/{boardId}/items/{itemId}/fields/{itemFieldKey}\nMCP tool: plaky_update_item_field\nScopes: write",
     "operationId": "updateItemField",
     "scopes": [
       "write"
@@ -233,7 +233,7 @@ export const docsIndex: PlakyDocsEntry[] = [
     "id": "op:listItemFiles",
     "kind": "operation",
     "title": "List item files",
-    "text": "List item files\nPath: GET /v1/public/spaces/{spaceId}/boards/{boardId}/items/{itemId}/files\nMCP tool: plaky_list_item_files\nScopes: read",
+    "text": "List item files\nList file attachments on one Plaky item.\nPath: GET /v1/public/spaces/{spaceId}/boards/{boardId}/items/{itemId}/files\nMCP tool: plaky_list_item_files\nScopes: read",
     "operationId": "listItemFiles",
     "scopes": [
       "read"
@@ -243,7 +243,7 @@ export const docsIndex: PlakyDocsEntry[] = [
     "id": "op:uploadItemFile",
     "kind": "operation",
     "title": "Upload item file",
-    "text": "Upload an item file\nPath: POST /v1/public/spaces/{spaceId}/boards/{boardId}/items/{itemId}/files\nMCP tool: plaky_upload_item_file\nScopes: write",
+    "text": "Upload an item file\nUpload one file attachment to a Plaky item.\nPath: POST /v1/public/spaces/{spaceId}/boards/{boardId}/items/{itemId}/files\nMCP tool: plaky_upload_item_file\nScopes: write",
     "operationId": "uploadItemFile",
     "scopes": [
       "write"
@@ -253,7 +253,7 @@ export const docsIndex: PlakyDocsEntry[] = [
     "id": "op:deleteItemFile",
     "kind": "operation",
     "title": "Delete item file",
-    "text": "Delete an item file\nPath: DELETE /v1/public/spaces/{spaceId}/boards/{boardId}/items/{itemId}/files/{itemFileId}\nMCP tool: plaky_delete_item_file\nScopes: write, destructive",
+    "text": "Delete an item file\nDelete one Plaky item file by ID.\nPath: DELETE /v1/public/spaces/{spaceId}/boards/{boardId}/items/{itemId}/files/{itemFileId}\nMCP tool: plaky_delete_item_file\nScopes: write, destructive",
     "operationId": "deleteItemFile",
     "scopes": [
       "write",
@@ -264,7 +264,7 @@ export const docsIndex: PlakyDocsEntry[] = [
     "id": "op:getItemFile",
     "kind": "operation",
     "title": "Get item file",
-    "text": "Retrieve an item file\nPath: GET /v1/public/spaces/{spaceId}/boards/{boardId}/items/{itemId}/files/{itemFileId}\nMCP tool: plaky_get_item_file\nScopes: read",
+    "text": "Retrieve an item file\nRetrieve metadata for one Plaky item file.\nPath: GET /v1/public/spaces/{spaceId}/boards/{boardId}/items/{itemId}/files/{itemFileId}\nMCP tool: plaky_get_item_file\nScopes: read",
     "operationId": "getItemFile",
     "scopes": [
       "read"
@@ -274,7 +274,7 @@ export const docsIndex: PlakyDocsEntry[] = [
     "id": "op:updateItemFile",
     "kind": "operation",
     "title": "Update item file",
-    "text": "Update an item file\nPath: PUT /v1/public/spaces/{spaceId}/boards/{boardId}/items/{itemId}/files/{itemFileId}\nMCP tool: plaky_update_item_file\nScopes: write",
+    "text": "Update an item file\nReplace the editable metadata of one Plaky item file.\nPath: PUT /v1/public/spaces/{spaceId}/boards/{boardId}/items/{itemId}/files/{itemFileId}\nMCP tool: plaky_update_item_file\nScopes: write",
     "operationId": "updateItemFile",
     "scopes": [
       "write"
@@ -284,7 +284,7 @@ export const docsIndex: PlakyDocsEntry[] = [
     "id": "op:getItemFileDownload",
     "kind": "operation",
     "title": "Get item file download",
-    "text": "Get an item file download link\nPath: GET /v1/public/spaces/{spaceId}/boards/{boardId}/items/{itemId}/files/{itemFileId}/download\nMCP tool: plaky_get_item_file_download\nScopes: read",
+    "text": "Get an item file download link\nReturn a temporary download link for one Plaky item file.\nPath: GET /v1/public/spaces/{spaceId}/boards/{boardId}/items/{itemId}/files/{itemFileId}/download\nMCP tool: plaky_get_item_file_download\nScopes: read",
     "operationId": "getItemFileDownload",
     "scopes": [
       "read"
@@ -294,7 +294,7 @@ export const docsIndex: PlakyDocsEntry[] = [
     "id": "op:moveItemToGroup",
     "kind": "operation",
     "title": "Move item to group",
-    "text": "Move item to group\nPath: PATCH /v1/public/spaces/{spaceId}/boards/{boardId}/items/{itemId}/group\nMCP tool: plaky_move_item_to_group\nScopes: write",
+    "text": "Move item to group\nMove an item to the specified destination group.\nPath: PATCH /v1/public/spaces/{spaceId}/boards/{boardId}/items/{itemId}/group\nMCP tool: plaky_move_item_to_group\nScopes: write",
     "operationId": "moveItemToGroup",
     "scopes": [
       "write"
@@ -304,7 +304,7 @@ export const docsIndex: PlakyDocsEntry[] = [
     "id": "op:listSubitems",
     "kind": "operation",
     "title": "List subitems",
-    "text": "List subitems\nPath: GET /v1/public/spaces/{spaceId}/boards/{boardId}/items/{itemId}/sub-items\nMCP tool: plaky_list_subitems\nScopes: read",
+    "text": "List subitems\nList subitems under one Plaky item. Other list operations rejected pageSize above 1000 on 2026-11-29.\nPath: GET /v1/public/spaces/{spaceId}/boards/{boardId}/items/{itemId}/sub-items\nMCP tool: plaky_list_subitems\nScopes: read",
     "operationId": "listSubitems",
     "scopes": [
       "read"
@@ -314,7 +314,7 @@ export const docsIndex: PlakyDocsEntry[] = [
     "id": "op:getSubscriptions",
     "kind": "operation",
     "title": "List item subscribers",
-    "text": "List item subscribers\nPath: GET /v1/public/spaces/{spaceId}/boards/{boardId}/items/{itemId}/subscriptions\nMCP tool: plaky_get_subscriptions\nScopes: read",
+    "text": "List item subscribers\nRetrieve the users and teams subscribed to an item.\nPath: GET /v1/public/spaces/{spaceId}/boards/{boardId}/items/{itemId}/subscriptions\nMCP tool: plaky_get_subscriptions\nScopes: read",
     "operationId": "getSubscriptions",
     "scopes": [
       "read"
@@ -324,7 +324,7 @@ export const docsIndex: PlakyDocsEntry[] = [
     "id": "op:overrideSubscriptions",
     "kind": "operation",
     "title": "Override item subscriptions",
-    "text": "Override item subscriptions\nPath: PUT /v1/public/spaces/{spaceId}/boards/{boardId}/items/{itemId}/subscriptions\nMCP tool: plaky_override_subscriptions\nScopes: write, destructive",
+    "text": "Override item subscriptions\nReplace all subscribers of one Plaky item with the given users and teams. Empty arrays remove everyone.\nPath: PUT /v1/public/spaces/{spaceId}/boards/{boardId}/items/{itemId}/subscriptions\nMCP tool: plaky_override_subscriptions\nScopes: write, destructive",
     "operationId": "overrideSubscriptions",
     "scopes": [
       "write",
@@ -335,7 +335,7 @@ export const docsIndex: PlakyDocsEntry[] = [
     "id": "op:listTeams",
     "kind": "operation",
     "title": "List teams",
-    "text": "List workspace teams\nPath: GET /v1/public/teams\nMCP tool: plaky_list_teams\nScopes: read",
+    "text": "List workspace teams\nList Plaky teams visible to the API key. Other list operations rejected pageSize above 1000 on 2026-11-29.\nPath: GET /v1/public/teams\nMCP tool: plaky_list_teams\nScopes: read",
     "operationId": "listTeams",
     "scopes": [
       "read"
@@ -345,7 +345,7 @@ export const docsIndex: PlakyDocsEntry[] = [
     "id": "op:getTeam",
     "kind": "operation",
     "title": "Get team",
-    "text": "Retrieve a team\nPath: GET /v1/public/teams/{teamId}\nMCP tool: plaky_get_team\nScopes: read",
+    "text": "Retrieve a team\nRetrieve one Plaky team by ID.\nPath: GET /v1/public/teams/{teamId}\nMCP tool: plaky_get_team\nScopes: read",
     "operationId": "getTeam",
     "scopes": [
       "read"
@@ -355,7 +355,7 @@ export const docsIndex: PlakyDocsEntry[] = [
     "id": "op:listUsers",
     "kind": "operation",
     "title": "List users",
-    "text": "List workspace users\nPath: GET /v1/public/users\nMCP tool: plaky_list_users\nScopes: read",
+    "text": "List workspace users\nList Plaky users, optionally filtered by email, status, or role. The API rejected pageSize above 1000 on 2026-11-29.\nPath: GET /v1/public/users\nMCP tool: plaky_list_users\nScopes: read",
     "operationId": "listUsers",
     "scopes": [
       "read"
@@ -365,7 +365,7 @@ export const docsIndex: PlakyDocsEntry[] = [
     "id": "op:getCurrentUser",
     "kind": "operation",
     "title": "Get current user",
-    "text": "Retrieve current user\nPath: GET /v1/public/users/me\nMCP tool: plaky_get_current_user\nScopes: read",
+    "text": "Retrieve current user\nRetrieve the user associated with the provided API key.\nPath: GET /v1/public/users/me\nMCP tool: plaky_get_current_user\nScopes: read",
     "operationId": "getCurrentUser",
     "scopes": [
       "read"

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import metadata from "../../openapi/plaky115-operation-metadata.json" with { type: "json" };
+import { docsIndex } from "../esm/runtime/docs-index.js";
 import { rawTools } from "../esm/tools/raw/index.js";
 
 const byName = new Map(rawTools.map((tool) => [tool.name, tool]));
@@ -33,4 +34,11 @@ test("each raw tool description carries the operation description from metadata"
   assert.match(byName.get("plaky_archive_item_group").description, /no public unarchive/);
   assert.match(byName.get("plaky_override_subscriptions").description, /Empty arrays remove everyone/);
   assert.match(byName.get("plaky_update_item_field").description, /\{"value": null\} clears it/);
+});
+
+test("each operation docs entry carries the same description beside its summary", () => {
+  for (const operation of operations.values()) {
+    const entry = docsIndex.find((candidate) => candidate.id === `op:${operation.operationId}`);
+    assert.ok(entry.text.startsWith(`${operation.summary}\n${operation.description}\nPath: `), operation.operationId);
+  }
 });
