@@ -15,6 +15,24 @@ COMPACT_KINDS = %w[raw space board item comment itemGroup itemFile downloadLink]
 CONFIRMATIONS = %w[none destructive].freeze
 MCP_SCOPES = %w[read write destructive].freeze
 
+# Every x-plaky115-* key this toolkit reads. An operation extension maps to the keys its object may
+# carry, or to nil when its value is not an object or is free-form.
+EXTENSION_PREFIX = "x-plaky115-"
+OPERATION_EXTENSIONS = {
+  "x-plaky115-compact-kind" => nil,
+  "x-plaky115-confirmation" => nil,
+  "x-plaky115-file-name-properties" => nil,
+  "x-plaky115-filename-policy" => %w[maxUtf8Bytes evidence],
+  "x-plaky115-mcp" => %w[name title scopes readOnlyHint destructiveHint idempotentHint openWorldHint],
+  "x-plaky115-pagination" => %w[kind pageParameter sizeParameter resultsPointer hasMorePointer],
+  "x-plaky115-request-media-type" => nil,
+  "x-plaky115-sensitive-output" => nil,
+  "x-plaky115-success-status" => nil,
+  "x-plaky115-usage-example" => %w[title description position request response],
+}.freeze
+# Read from schemas by the type generator and the overlay tests, never from an operation.
+SCHEMA_EXTENSIONS = %w[x-plaky115-evidence x-plaky115-unknown-attribute-type].freeze
+
 PARAMETER_SCHEMA_KEYS = %w[
   type format enum default minimum maximum exclusiveMinimum exclusiveMaximum
   minLength maxLength pattern minItems maxItems uniqueItems multipleOf
@@ -488,8 +506,74 @@ def validate_unique_metadata!(operations)
   end
 end
 
+# An extension the generator does not know is a misspelling until proven otherwise: skipping it
+# would drop the descriptor it was meant to produce from every generated surface without a word.
+def unknown_extension!(key, place)
+  raise ArgumentError, "unknown extension #{key} #{place}"
+end
+
+def validate_operation_extensions!(operation)
+  place = "on operation #{operation['operationId']}"
+  operation.each do |key, value|
+    next unless key.is_a?(String) && key.start_with?(EXTENSION_PREFIX)
+
+    unknown_extension!(key, place) unless OPERATION_EXTENSIONS.key?(key)
+    allowed = OPERATION_EXTENSIONS.fetch(key)
+    next unless allowed && value.is_a?(Hash)
+
+    unknown = value.keys.map(&:to_s) - allowed
+    # x-plaky115-mcp.description has its own message, in operation_description.
+    unknown -= ["description"] if key == "x-plaky115-mcp"
+    raise ArgumentError, "unknown key #{unknown.first} in #{key} #{place}" unless unknown.empty?
+  end
+end
+
+# Everything that is not an operation object: the document root, path items, parameters, responses and schemas.
+def validate_nested_extensions!(node, pointer)
+  case node
+  when Hash
+    node.each do |key, value|
+      if key.is_a?(String) && key.start_with?(EXTENSION_PREFIX)
+        unknown_extension!(key, "at #{pointer}") unless SCHEMA_EXTENSIONS.include?(key)
+        next
+      end
+      validate_nested_extensions!(value, "#{pointer}/#{key.to_s.gsub('~', '~0').gsub('/', '~1')}")
+    end
+  when Array
+    node.each_with_index { |value, index| validate_nested_extensions!(value, "#{pointer}/#{index}") }
+  end
+end
+
+def validate_extensions!(spec)
+  spec.each do |key, value|
+    if key.is_a?(String) && key.start_with?(EXTENSION_PREFIX)
+      unknown_extension!(key, "at #") unless SCHEMA_EXTENSIONS.include?(key)
+    elsif key != "paths"
+      validate_nested_extensions!(value, "#/#{key}")
+    end
+  end
+  spec.fetch("paths").each do |path, path_item|
+    pointer = "#/paths/#{path.gsub('~', '~0').gsub('/', '~1')}"
+    next validate_nested_extensions!(path_item, pointer) unless path_item.is_a?(Hash)
+
+    path_item.each do |method, operation|
+      unless HTTP_METHODS.include?(method) && operation.is_a?(Hash)
+        validate_nested_extensions!({ method => operation }, pointer)
+        next
+      end
+      validate_operation_extensions!(operation)
+      operation.each do |key, value|
+        next if key.is_a?(String) && key.start_with?(EXTENSION_PREFIX)
+
+        validate_nested_extensions!(value, "#{pointer}/#{method}/#{key}")
+      end
+    end
+  end
+end
+
 def generate_metadata(source, source_label = nil)
   spec = load_yaml(source)
+  validate_extensions!(spec)
   operations = []
   examples = {}
 

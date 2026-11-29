@@ -143,6 +143,73 @@ class OperationMetadataV2Test < Minitest::Test
     end
   end
 
+  # A misspelt extension used to be skipped without a word, so the descriptor it should have produced
+  # was silently missing from every generated surface.
+  def test_a_misspelt_extension_in_a_scratch_overlay_stops_generation
+    overlay = File.read(File.join(ROOT, "overlays/plaky115-dx.overlay.yaml"))
+    mcp_line = "        name: plaky_update_item_file\n"
+    {
+      ["x-plaky115-file-name-properties: [name]", "x-plaky115-file-name-propertys: [name]"] =>
+        /unknown extension x-plaky115-file-name-propertys on operation updateItemFile/,
+      ["x-plaky115-filename-policy:", "x-plaky115-filename-polcy:"] =>
+        /unknown extension x-plaky115-filename-polcy on operation uploadItemFile/,
+      [mcp_line, "#{mcp_line}        idempotentHnt: true\n"] =>
+        /unknown key idempotentHnt in x-plaky115-mcp on operation updateItemFile/,
+      ["        evidence: conservative-local-policy", "        evidence: conservative-local-policy\n        maxBytes: 255"] =>
+        /unknown key maxBytes in x-plaky115-filename-policy on operation uploadItemFile/,
+      ["x-plaky115-evidence: unverified", "x-plaky115-evidense: unverified"] =>
+        %r{unknown extension x-plaky115-evidense at #/components/schemas/UserDetails/properties/customFields},
+    }.each do |(from, to), message|
+      assert_equal 1, overlay.scan(from).length, from
+      Dir.mktmpdir("plaky115-scratch-overlay-") do |dir|
+        scratch = File.join(dir, "overlay.yaml")
+        applied = File.join(dir, "applied.yaml")
+        File.write(scratch, overlay.sub(from, to))
+        _stdout, stderr, status = Open3.capture3(
+          "ruby", File.join(ROOT, "scripts/apply-overlay.rb"), "--source", File.join(ROOT, "api-1.yaml"), "--overlay", scratch, "--out", applied,
+        )
+        assert status.success?, stderr
+        _stdout, stderr, status = run_generator(applied)
+        refute status.success?, to
+        assert_match message, stderr
+      end
+    end
+  end
+
+  def test_every_extension_key_is_known_where_it_stands
+    accepted = method_fixture("post", {}, {
+      "x-plaky115-usage-example" => { "title" => "t", "description" => "d", "position" => 1, "request" => { "x-plaky115-any" => 1 }, "response" => {} },
+    })
+    accepted.dig("components", "schemas", "WidgetInput")["x-plaky115-evidence"] = "unverified"
+    accepted.dig("components", "schemas", "WidgetInput", "properties", "title")["x-plaky115-unknown-attribute-type"] = true
+    assert_equal 1, generate_document(accepted).fetch("operations").length
+
+    operation = ->(spec) { spec.dig("paths", "/fixture/widgets/{widgetId}", "post") }
+    schema = ->(spec) { spec.dig("components", "schemas", "WidgetInput") }
+    {
+      /unknown extension x-plaky115-confirm on operation fixtureCreateWidget/ => ->(spec) { operation.call(spec)["x-plaky115-confirm"] = "none" },
+      # A schema extension on an operation, and an operation extension on a schema, are both out of place.
+      /unknown extension x-plaky115-evidence on operation fixtureCreateWidget/ => ->(spec) { operation.call(spec)["x-plaky115-evidence"] = "unverified" },
+      %r{unknown extension x-plaky115-confirmation at #/components/schemas/WidgetInput} => ->(spec) { schema.call(spec)["x-plaky115-confirmation"] = "none" },
+      %r{unknown extension x-plaky115-mcp at #/paths/~1fixture~1widgets~1\{widgetId\}} =>
+        ->(spec) { spec.dig("paths", "/fixture/widgets/{widgetId}")["x-plaky115-mcp"] = {} },
+      %r{unknown extension x-plaky115-note at #/paths/~1fixture~1widgets~1\{widgetId\}/post/responses/200} =>
+        ->(spec) { operation.call(spec).fetch("responses").fetch("200")["x-plaky115-note"] = "n" },
+      /unknown extension x-plaky115-root at #/ => ->(spec) { spec["x-plaky115-root"] = true },
+      /unknown key readonlyHint in x-plaky115-mcp on operation fixtureCreateWidget/ => ->(spec) { operation.call(spec).fetch("x-plaky115-mcp")["readonlyHint"] = false },
+      /unknown key path in x-plaky115-usage-example on operation fixtureCreateWidget/ =>
+        ->(spec) { operation.call(spec)["x-plaky115-usage-example"] = { "title" => "t", "path" => "/x" } },
+      /unknown key pageParam in x-plaky115-pagination on operation fixtureCreateWidget/ =>
+        ->(spec) { operation.call(spec)["x-plaky115-pagination"] = { "kind" => "pageNumber", "pageParam" => "page" } },
+    }.each do |message, change|
+      spec = semantic_fixture
+      change.call(spec)
+      _stdout, stderr, status = run_generator_document(spec)
+      refute status.success?, message.source
+      assert_match message, stderr
+    end
+  end
+
   def test_description_has_one_source_per_operation
     spec = semantic_fixture
     operation = spec.dig("paths", "/fixture/widgets/{widgetId}", "post")
