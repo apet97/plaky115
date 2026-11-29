@@ -95,6 +95,13 @@ export class PlakyClient {
     if (opts.fetch !== undefined) resolved.fetch = opts.fetch;
     if (opts.interceptors !== undefined) resolved.interceptors = opts.interceptors;
     if (opts.userAgent !== undefined) resolved.userAgent = opts.userAgent;
+    // Assigning a string key later wraps it too, so the property never holds one.
+    let provider = resolved.apiKey;
+    Object.defineProperty(resolved, "apiKey", {
+      enumerable: true,
+      get: () => provider,
+      set: (apiKey: ApiKeyProvider) => { provider = keyProvider(apiKey); },
+    });
     this.options = resolved;
     this.spaces = new SpacesResource(this);
     this.boards = new BoardsResource(this);

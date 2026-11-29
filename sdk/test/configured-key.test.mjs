@@ -378,7 +378,13 @@ test("the configured key cannot be read off the client, a resource or an options
   const rotated = opaqueKey("printable");
   client.options.apiKey = rotated;
   await client.users.me();
-  assert.ok(!inspect(client.requestOptions(), { depth: Infinity, showHidden: true }).includes(rotated));
+  Object.assign(client.options, { apiKey: rotated });
+  assert.equal(client.options.apiKey(), rotated);
+  for (const subject of [client, client.options, client.requestOptions(), client.items]) {
+    for (const [index, view] of views(subject).entries()) {
+      assert.ok(!view.includes(rotated), `after assigning a key, view ${index}: ${view.replaceAll(rotated, "<KEY>").slice(0, 300)}`);
+    }
+  }
   const provider = () => key;
   assert.equal(new PlakyClient({ apiKey: provider }).options.apiKey, provider);
   assert.equal(new PlakyClient({ apiKey: provider }).requestOptions().apiKey, provider);
