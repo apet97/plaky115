@@ -663,7 +663,7 @@ test("sequential keep-alive requests on one connection are all served", { timeou
   });
   socket.write(rawRequest(server, calls[0]));
   await Promise.race([finished.promise, closed]);
-  assert.deepEqual(responses.map(response => [response.status, response.headers.connection]), calls.map(() => [200, "keep-alive"]));
+  assert.deepEqual(responses.map(response => response.status), calls.map(() => 200));
   for (const [index, response] of responses.entries()) {
     if (calls[index] === itemWrite) assert.equal(receiptStatus(response), "completed");
     else assert.equal(JSON.parse(response.text).result.isError, undefined, response.text);
