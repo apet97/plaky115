@@ -794,8 +794,8 @@ test("an unpaired surrogate in a path, query, raw string body or upload file nam
     await assert.rejects(client.itemFiles.upload({ ...scope, file: new Blob(["x"]), fileName: `${text}.txt` }, options), badFileName);
     // The File constructor has already replaced the surrogate with U+FFFD, so the SDK never sees it.
     assert.equal(new File(["x"], `${text}.txt`).name.isWellFormed(), true);
-    // These two were already refused by the platform: encodeURIComponent and Headers reject the value.
-    await assert.rejects(async () => client.items.updateField({ ...scope, itemFieldKey: text, body: { value: 1 } }, options), URIError);
+    await assert.rejects(client.items.updateField({ ...scope, itemFieldKey: text, body: { value: 1 } }, options), unpaired("path contains"));
+    // A header value was already refused by the platform: Headers rejects it without echoing it.
     await assert.rejects(client.items.updateFields({ ...scope, body: { F: 1 } }, { ...options, idempotencyKey: text }),
       error => error instanceof TypeError && !error.message.includes(text));
   }

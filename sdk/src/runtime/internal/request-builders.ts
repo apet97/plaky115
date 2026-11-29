@@ -1,4 +1,4 @@
-import { idPathSegment } from "../../client/path.js";
+import { idPathSegment, unpairedSurrogate } from "../../client/path.js";
 import { buildUserAgent } from "../user-agent.js";
 import { rememberApiKey } from "./secrets.js";
 import type { PlakyRequestOptions, RawRequest } from "../http.js";
@@ -155,11 +155,6 @@ function refuseUnfaithfulValue(this: unknown, key: string, value: unknown): unkn
 }
 
 const BODY_PROPERTY_NAME = "body contains a property name with";
-
-// Names the request part and never echoes the value.
-function unpairedSurrogate(where: string): TypeError {
-  return new TypeError(`Request ${where} an unpaired surrogate, which is not well-formed Unicode`);
-}
 
 const bodyIdFields = new Map<string, readonly string[]>([
   ["createItem", ["groupId", "parentId", "subscribedTeamIds", "subscribedUserIds"]],
