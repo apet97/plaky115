@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
+import { Console } from "node:console";
 import { createServer } from "node:http";
+import { Writable } from "node:stream";
 import { after, before, test } from "node:test";
-import { inspect } from "node:util";
+import { format, inspect } from "node:util";
 import * as sdk from "../esm/index.js";
 import { request, requestWithResponse } from "../esm/runtime/http.js";
 import * as redaction from "../esm/runtime/redact.js";
@@ -317,4 +319,68 @@ test("mutation receipts keep an exact target ID that contains a digits-only key"
   const { PlakyPartialMutationError } = sdk;
   const partial = new PlakyPartialMutationError("stopped", receipts, { failedIndex: 1 });
   assert.equal(partial.receipts[0].targetIds.itemId, exact);
+});
+
+// Every way a value is commonly looked at without asking for the key by name.
+function views(subject) {
+  const attempt = (run) => {
+    try {
+      return run();
+    } catch (error) {
+      return `${String(error)}\n${error.stack}`;
+    }
+  };
+  const lines = [];
+  const logger = new Console(new Writable({ write(chunk, _encoding, done) { lines.push(String(chunk)); done(); } }));
+  logger.log(subject);
+  logger.dir(subject, { depth: null, showHidden: true });
+  const deep = (value) => inspect(value, { depth: Infinity, showHidden: true, getters: true });
+  const enumerated = [];
+  for (const name in subject) enumerated.push(name, attempt(() => deep(subject[name])));
+  return [
+    ...lines, inspect(subject), deep(subject), format("%o %O %j %s", subject, subject, subject, subject),
+    attempt(() => JSON.stringify(subject)), attempt(() => deep(structuredClone(subject))),
+    deep({ ...subject }), attempt(() => JSON.stringify({ ...subject })), deep(Object.assign({}, subject)),
+    deep(Object.entries(subject)), deep(Object.getOwnPropertyDescriptors(subject)), ...enumerated,
+  ];
+}
+
+test("the configured key cannot be read off the client, a resource or an options object by inspecting, logging, serializing, cloning or spreading", async () => {
+  const key = opaqueKey("printable");
+  const sent = [];
+  const fetch = async (_url, init) => { sent.push(new Headers(init.headers).get("x-api-key")); return Response.json({ id: 1 }); };
+  for (const [label, client] of Object.entries({
+    plain: new PlakyClient({ apiKey: key }),
+    configured: new PlakyClient({ apiKey: key, serverURL: "https://example.test", fetch, headers: { "x-trace": "1" }, interceptors: {}, userAgent: "fixture" }),
+    derived: new PlakyClient({ apiKey: key }).withOptions({ timeoutMs: 5 }),
+  })) {
+    const resources = Object.entries(client).filter(([, value]) => (value?.constructor?.name ?? "").endsWith("Resource"));
+    assert.equal(resources.length, 9);
+    const subjects = {
+      client, options: client.options, requestOptions: client.requestOptions(),
+      "requestOptions with overrides": client.requestOptions({ timeoutMs: 5, headers: { a: "b" }, idempotencyKey: "k" }),
+      ...Object.fromEntries(resources),
+    };
+    for (const [name, subject] of Object.entries(subjects)) {
+      for (const [index, view] of views(subject).entries()) {
+        assert.ok(!view.includes(key), `${label} ${name}, view ${index}: ${view.replaceAll(key, "<KEY>").slice(0, 300)}`);
+      }
+    }
+  }
+
+  // The key stays available to code that asks for it, and both option objects still work when copied.
+  const client = new PlakyClient({ apiKey: key, serverURL: "https://example.test", fetch });
+  assert.equal(client.options.apiKey(), key);
+  assert.equal(client.withOptions({ timeoutMs: 5 }).options.apiKey, client.options.apiKey);
+  assert.equal(client.requestOptions().apiKey(), key);
+  await request({ method: "GET", path: "/v1/public/users/me" }, { ...client.requestOptions(), timeoutMs: 1_000 });
+  await new PlakyClient({ ...client.options }).users.me();
+  const rotated = opaqueKey("printable");
+  client.options.apiKey = rotated;
+  await client.users.me();
+  assert.ok(!inspect(client.requestOptions(), { depth: Infinity, showHidden: true }).includes(rotated));
+  const provider = () => key;
+  assert.equal(new PlakyClient({ apiKey: provider }).options.apiKey, provider);
+  assert.equal(new PlakyClient({ apiKey: provider }).requestOptions().apiKey, provider);
+  assert.deepEqual(sent, [key, key, rotated]);
 });

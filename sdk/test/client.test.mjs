@@ -187,7 +187,8 @@ test("withOptions returns new instance preserving apiKey by default", () => {
   const c2 = c1.withOptions({ serverURL: "https://b" });
   assert.equal(c1.options.serverURL, "https://a");
   assert.equal(c2.options.serverURL, "https://b");
-  assert.equal(c2.options.apiKey, "test-api-key");
+  assert.equal(c2.options.apiKey(), "test-api-key");
+  assert.equal(c2.options.apiKey, c1.options.apiKey);
 });
 
 test("constructor throws without apiKey", () => {

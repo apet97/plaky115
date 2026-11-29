@@ -54,6 +54,15 @@ type Resolved = {
   userAgent?: string | undefined;
 };
 
+// No object the client hands out has a property whose value is the key. A
+// string key is kept inside a provider function, so inspecting, logging,
+// serializing or cloning the client, a resource or an options object shows a
+// function, and a copy of the options still works. Call the provider to read
+// the key.
+function keyProvider(apiKey: ApiKeyProvider): Exclude<ApiKeyProvider, string> {
+  return typeof apiKey === "string" ? () => apiKey : apiKey;
+}
+
 export class PlakyClient {
   readonly options: Resolved;
   readonly rateLimit = new RateLimitSink();
@@ -73,7 +82,7 @@ export class PlakyClient {
       rememberApiKey(opts.apiKey);
     }
     const resolved: Resolved = {
-      apiKey: opts.apiKey,
+      apiKey: keyProvider(opts.apiKey),
       serverURL: normalizeServerURL(opts.serverURL ?? DEFAULT_SERVER_URL),
       timeoutMs: opts.timeoutMs ?? 30_000,
       maxRetries: opts.maxRetries ?? 2,
@@ -123,7 +132,7 @@ export class PlakyClient {
 
   requestOptions(extra?: PlakyRequestOverrides): PlakyRequestOptions {
     const base: PlakyRequestOptions = {
-      apiKey: this.options.apiKey,
+      apiKey: keyProvider(this.options.apiKey),
       serverURL: this.options.serverURL,
       timeoutMs: this.options.timeoutMs,
       maxRetries: this.options.maxRetries,
