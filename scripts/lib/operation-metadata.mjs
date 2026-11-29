@@ -143,6 +143,15 @@ function validateRequest(request, id) {
       fail(id, "request.targetIdProperties", "must name distinct ID properties of a JSON object");
     }
   }
+  if (request.idArrayProperties !== undefined) {
+    const arrays = request.idArrayProperties;
+    const claimed = [...(request.targetIdProperties ?? []), ...Object.keys(request.requiredScalarSchemas ?? {})];
+    if (request.kind !== "json" || request.rootKind !== "object" || !Array.isArray(arrays) || arrays.length === 0
+      || arrays.some((name) => typeof name !== "string" || name === "" || claimed.includes(name))
+      || new Set(arrays).size !== arrays.length) {
+      fail(id, "request.idArrayProperties", "must name distinct array properties of a JSON object");
+    }
+  }
   if (request.schemaRef !== undefined) requireString(request.schemaRef, id, "request.schemaRef");
   if (request.filenamePolicy !== undefined) validateFilenamePolicy(request.filenamePolicy, id, "request.filenamePolicy");
   if (request.kind === "multipart") {

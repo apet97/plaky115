@@ -304,6 +304,12 @@ test("plaky_override_subscriptions rejects a body missing either array before fe
     [{}, { userIds: [5] }, { teamIds: [] }], { userIds: [], teamIds: [] }, '{"userIds":[],"teamIds":[]}');
 });
 
+test("plaky_override_subscriptions rejects a null array or a non-ID element before fetch and sends accepted IDs as exact integers", async t => {
+  await requiresBodyProperties(t, "plaky_override_subscriptions", "overrideSubscriptions", item,
+    [{ userIds: null, teamIds: [] }, { userIds: ["abc"], teamIds: [] }, { userIds: [], teamIds: [1.5] }],
+    { userIds: ["5", "9007199254740993"], teamIds: [7, 7] }, '{"userIds":[5,9007199254740993],"teamIds":[7,7]}');
+});
+
 test("each operation docs entry carries the same description beside its summary", () => {
   for (const operation of operations.values()) {
     const entry = docsIndex.find((candidate) => candidate.id === `op:${operation.operationId}`);

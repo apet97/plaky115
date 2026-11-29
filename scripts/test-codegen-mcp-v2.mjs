@@ -256,3 +256,45 @@ test("raw moves record the exact destination group before issuing the mutation",
   assert.match(source, /targetIds: \{[^\n]*itemGroupId: int64Id\.parse\(parsed\.body\?\.\["itemGroupId"\]\)/);
   assert.match(source, /from "zod";/);
 });
+
+const metadataOperations = JSON.parse(readFileSync(join(root, "openapi/plaky115-operation-metadata.json"), "utf8")).operations;
+
+test("raw tools check every ID-array body property that the metadata names and leave the body as written", () => {
+  // memberIds and watchers are unknown to the SDK serializer: only the descriptor can put the check here.
+  const source = buildRawToolModule(operation({
+    operationId: "setWidgetMembers", method: "PUT", path: "/v1/widgets/members",
+    request: {
+      kind: "json", required: true, mediaType: "application/json", requiredProperties: [], idArrayProperties: ["memberIds", "watchers"],
+    },
+    success: { status: 200, kind: "void" }, scopes: ["write"], readOnly: false, mutation: true, bodyRequired: true,
+  }));
+  assert.match(source, /^import \{ int64IdArrays \} from "\.\.\/\.\.\/runtime\/ids\.js";$/m);
+  assert.match(source, /^ {2}body: z\.record\(z\.string\(\), z\.unknown\(\)\)\.superRefine\(int64IdArrays\(\["memberIds", "watchers"\]\)\)\.describe\(/m);
+  assert.match(source, /^ {10}body: parsed\.body,$/m);
+
+  const checked = metadataOperations.filter(({ request }) => request.idArrayProperties !== undefined).map((entry) => {
+    const call = `.superRefine(int64IdArrays(${JSON.stringify(entry.request.idArrayProperties).replaceAll(",", ", ")}))`;
+    assert.ok(buildRawToolModule(entry).includes(call), entry.operationId);
+    return entry.operationId;
+  });
+  assert.deepEqual(checked, ["createItem", "overrideSubscriptions"]);
+  for (const entry of metadataOperations) {
+    if (entry.request.idArrayProperties === undefined) assert.ok(!buildRawToolModule(entry).includes("int64IdArrays"), entry.operationId);
+  }
+});
+
+test("the SDK body serializer names exactly the body ID properties that the metadata declares", () => {
+  // The SDK writes each named property as exact JSON integers and takes a name ending in "Ids" as an array.
+  const sdk = readFileSync(join(root, "sdk/src/runtime/internal/request-builders.ts"), "utf8");
+  const map = /const bodyIdFields = new Map<string, readonly string\[\]>\(\[\n([\s\S]*?)\n\]\);/.exec(sdk)[1];
+  const serialized = Object.fromEntries([...map.matchAll(/\["(\w+)", (\[[^\]]*\])\]/g)].map(([, id, names]) => [id, JSON.parse(names).sort()]));
+  const declared = Object.fromEntries(metadataOperations.flatMap(({ operationId, request }) => {
+    const names = [...(request.targetIdProperties ?? []), ...(request.idArrayProperties ?? [])];
+    return names.length === 0 ? [] : [[operationId, names.sort()]];
+  }));
+  assert.deepEqual(serialized, declared);
+  for (const { operationId, request } of metadataOperations) {
+    for (const name of request.idArrayProperties ?? []) assert.ok(name.endsWith("Ids"), `${operationId}.${name}`);
+    for (const name of request.targetIdProperties ?? []) assert.ok(!name.endsWith("Ids"), `${operationId}.${name}`);
+  }
+});

@@ -287,6 +287,14 @@ def request_metadata(operation, spec)
       name.end_with?("Id") && property["type"] == "integer" && property["format"] == "int64"
     end.keys
     output["targetIdProperties"] = target_ids unless target_ids.empty?
+    if selected == "application/json"
+      id_arrays = schema.fetch("properties", {}).select do |_name, raw_property|
+        property = fetch_ref(raw_property, spec)
+        items = property["type"] == "array" && property["items"] ? fetch_ref(property["items"], spec) : nil
+        items && items["type"] == "integer" && items["format"] == "int64"
+      end.keys
+      output["idArrayProperties"] = id_arrays unless id_arrays.empty?
+    end
     output["allowEmptyObject"] = required.empty? && min_properties.zero?
   end
   output["parts"] = multipart_parts(schema, spec) if selected == "multipart/form-data"

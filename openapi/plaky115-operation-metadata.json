@@ -1102,6 +1102,10 @@
           "groupId",
           "parentId"
         ],
+        "idArrayProperties": [
+          "subscribedTeamIds",
+          "subscribedUserIds"
+        ],
         "allowEmptyObject": true
       },
       "success": {
@@ -2816,6 +2820,10 @@
         "requiredProperties": [
           "userIds",
           "teamIds"
+        ],
+        "idArrayProperties": [
+          "teamIds",
+          "userIds"
         ],
         "allowEmptyObject": false
       },

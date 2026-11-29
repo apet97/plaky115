@@ -1,13 +1,13 @@
 // AUTO-GENERATED. Source: openapi/plaky115-operation-metadata.json operationId=createItem
 import { z } from "zod";
 import { request } from "plaky115/runtime/http.js";
-import { int64Id } from "../../runtime/ids.js";
+import { int64Id, int64IdArrays } from "../../runtime/ids.js";
 import type { McpToolDefinition } from "../../runtime/types.js";
 
 const args = z.strictObject({
   spaceId: int64Id.describe("Represents unique space identifier across the system."),
   boardId: int64Id.describe("Represents unique board identifier across the system."),
-  body: z.record(z.string(), z.unknown()).describe("JSON request body for Create an item."),
+  body: z.record(z.string(), z.unknown()).superRefine(int64IdArrays(["subscribedTeamIds", "subscribedUserIds"])).describe("JSON request body for Create an item."),
   includeRaw: z.boolean().describe("Also return the original API payload as raw. When it exceeds the raw size bound, rawOmitted: true is returned instead.").optional(),
 });
 const rawOutput = z.looseObject({ id: z.unknown(), fields: z.array(z.unknown()).optional() });

@@ -81,6 +81,41 @@ test("destructiveHint and description must be present and correctly typed", () =
   }
 });
 
+function jsonWrite() {
+  return {
+    ...operation("fixture"), method: "POST", readOnly: false, mutation: true, bodyRequired: true, scopes: ["write"],
+    request: {
+      kind: "json", required: true, mediaType: "application/json", rootKind: "object", allowEmptyObject: false,
+      requiredProperties: ["name"], requiredScalarSchemas: { name: { type: "string", minLength: 1 } }, targetIdProperties: ["ownerId"],
+    },
+  };
+}
+
+test("idArrayProperties names distinct array properties of a JSON object that no other descriptor claims", () => {
+  const message = /operation fixture at request\.idArrayProperties: must name distinct array properties of a JSON object/;
+  for (const value of ["memberIds", [], [7], [""], ["memberIds", "memberIds"], ["ownerId"], ["name"]]) {
+    const candidate = metadata([jsonWrite()]);
+    candidate.operations[0].request.idArrayProperties = value;
+    assert.throws(() => validateOperationMetadata(candidate), message, JSON.stringify(value));
+  }
+  const multipart = metadata([jsonWrite()]);
+  Object.assign(multipart.operations[0].request, {
+    kind: "multipart", mediaType: "multipart/form-data", idArrayProperties: ["memberIds"], requiredScalarSchemas: undefined,
+    targetIdProperties: undefined, requiredProperties: ["file"], parts: [{ name: "file", required: true, type: "string", format: "binary" }],
+  });
+  assert.throws(() => validateOperationMetadata(multipart), message);
+
+  const accepted = metadata([jsonWrite()]);
+  accepted.operations[0].request.idArrayProperties = ["memberIds", "watchers"];
+  assert.deepEqual(validateOperationMetadata(accepted).operations[0].request.idArrayProperties, ["memberIds", "watchers"]);
+  const declared = loadOperationMetadata(root).operations.filter(({ request }) => request.idArrayProperties !== undefined)
+    .map(({ operationId, request }) => [operationId, request.idArrayProperties]);
+  assert.deepEqual(declared, [
+    ["createItem", ["subscribedTeamIds", "subscribedUserIds"]],
+    ["overrideSubscriptions", ["teamIds", "userIds"]],
+  ]);
+});
+
 test("duplicate operation IDs and MCP names fail", () => {
   assert.throws(
     () => validateOperationMetadata(metadata([operation("same"), operation("same")])),

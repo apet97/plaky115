@@ -34,7 +34,8 @@ export function buildRawToolModule(op) {
   lines.push(`// AUTO-GENERATED. Source: openapi/plaky115-operation-metadata.json operationId=${camelOp}`);
   lines.push(`import { z } from "zod";`);
   lines.push(`import { request } from "plaky115/runtime/http.js";`);
-  if (needsInt64Id) lines.push(`import { int64Id } from "../../runtime/ids.js";`);
+  const idImports = [needsInt64Id && "int64Id", op.request?.idArrayProperties?.length > 0 && "int64IdArrays"].filter(Boolean);
+  if (idImports.length > 0) lines.push(`import { ${idImports.join(", ")} } from "../../runtime/ids.js";`);
   if (hasMultipartBody) lines.push(`import { buildFileUploadFormData } from "../../runtime/upload.js";`);
   lines.push(`import type { McpToolDefinition } from "../../runtime/types.js";`);
   lines.push(``);
@@ -235,6 +236,13 @@ function applyZodConstraints(expression, schema) {
 }
 
 function zodRequestBody(operation) {
+  // A refinement checks the ID arrays in place: declared as object fields, they would move ahead of the caller's other keys.
+  const idArrays = operation.request?.idArrayProperties ?? [];
+  const checked = idArrays.length === 0 ? "" : `.superRefine(int64IdArrays([${idArrays.map(name => JSON.stringify(name)).join(", ")}]))`;
+  return `${zodRequestObject(operation)}${checked}`;
+}
+
+function zodRequestObject(operation) {
   const required = operation.request?.requiredProperties ?? [];
   if (!required.length) return "z.record(z.string(), z.unknown())";
   const fields = required.map(name => {

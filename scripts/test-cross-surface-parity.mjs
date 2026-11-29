@@ -540,9 +540,10 @@ function uploadName(fileName, expect) {
 // The CLI receives the JSON text and MCP receives what a JSON client would
 // decode from it. options.mcpBody replaces that decoding where a JavaScript
 // number cannot hold the value, and options.wire states the upstream body.
+// options.cliWire states a CLI body that differs from it.
 function jsonBody(operationId, name, json, expect, options = {}) {
   return {
-    name: `${operationId} ${name}`, operationId, expect, wire: options.wire,
+    name: `${operationId} ${name}`, operationId, expect, wire: options.wire, cliWire: options.cliWire,
     mcp: { body: options.mcpBody ?? JSON.parse(json) }, cli: ["--body", json],
   };
 }
@@ -558,6 +559,10 @@ function subscriptions(name, json, expect, options) {
   const probe = jsonBody("overrideSubscriptions", name, json, expect, options);
   return { ...probe, cli: [...probe.cli, "--confirm"] };
 }
+const subscribers = (name, literal, expect, options) =>
+  jsonBody("overrideSubscriptions", `userIds ${name}`, `{"userIds":${literal},"teamIds":[]}`, expect, options);
+const subscribed = (...userIds) => ({ userIds, teamIds: [] });
+const CLI_UNCHECKED = Object.freeze({ mcp: "reject", cli: "accept" });
 const astral = "\u{1F600}";
 const int64Max = 9223372036854775807n;
 
@@ -673,6 +678,49 @@ const BODY_PROBES = [
   // when the body ID-array descriptor reaches the metadata.
   subscriptions("userIds null (decision: reject)", '{"userIds":null,"teamIds":[]}', { mcp: "reject", cli: "accept" }, { wire: { userIds: null, teamIds: [] } }),
   subscriptions("teamIds null (decision: reject)", '{"userIds":[],"teamIds":null}', { mcp: "reject", cli: "accept" }, { wire: { userIds: [], teamIds: null } }),
+  // Arrays of body IDs (request.idArrayProperties). The property must be an
+  // array, each element follows the body ID rule above, and duplicates are
+  // sent as written.
+  subscribers("[5]", "[5]", "accept", { wire: subscribed(5) }),
+  subscribers("[]", "[]", "accept", { wire: subscribed() }),
+  subscribers("[0]", "[0]", "accept", { wire: subscribed(0) }),
+  subscribers("[5,5]", "[5,5]", "accept", { wire: subscribed(5, 5) }),
+  subscribers("the largest safe integer", "[9007199254740991]", "accept", { wire: subscribed(9007199254740991) }),
+  subscribers("9007199254740993 as each surface states it", "[9007199254740993]", "accept",
+    { mcpBody: { userIds: ["9007199254740993"], teamIds: [] }, wire: subscribed(9007199254740993n) }),
+  // The same deliberate difference as for one body ID: MCP receives the JSON
+  // number already rounded, and the CLI holds the exact value.
+  subscribers("9007199254740993 as a JSON number", "[9007199254740993]", { mcp: "reject", cli: "accept" }, { wire: subscribed(9007199254740993n) }),
+  // The raw CLI does not read request.idArrayProperties yet and sends these
+  // arrays as written. Each row below states that outcome, so it fails when
+  // the CLI starts to apply the rule: drop cliWire, and turn CLI_UNCHECKED
+  // into "reject".
+  subscribers('["5"]', '["5"]', "accept", { wire: subscribed(5), cliWire: subscribed("5") }),
+  subscribers('[5,"5"]', '[5,"5"]', "accept", { wire: subscribed(5, 5), cliWire: subscribed(5, "5") }),
+  subscribers("the int64 maximum as a string", `["${int64Max}"]`, "accept", { wire: subscribed(int64Max), cliWire: subscribed(`${int64Max}`) }),
+  jsonBody("createItem", 'subscribedUserIds ["5"]', '{"title":"x","subscribedUserIds":["5"]}', "accept",
+    { wire: { title: "x", subscribedUserIds: [5] }, cliWire: { title: "x", subscribedUserIds: ["5"] } }),
+  subscribers("one above the int64 maximum as a string", `["${int64Max + 1n}"]`, CLI_UNCHECKED),
+  subscribers("one above the int64 maximum", `[${int64Max + 1n}]`, CLI_UNCHECKED),
+  subscribers('["abc"]', '["abc"]', CLI_UNCHECKED),
+  subscribers('["01"]', '["01"]', CLI_UNCHECKED),
+  subscribers('[""]', '[""]', CLI_UNCHECKED),
+  subscribers('["-1"]', '["-1"]', CLI_UNCHECKED),
+  subscribers("[-1]", "[-1]", CLI_UNCHECKED),
+  subscribers("[1.5]", "[1.5]", CLI_UNCHECKED),
+  subscribers("[null]", "[null]", CLI_UNCHECKED),
+  subscribers("[true]", "[true]", CLI_UNCHECKED),
+  subscribers("[[5]]", "[[5]]", CLI_UNCHECKED),
+  subscribers('[5,"abc"]', '[5,"abc"]', CLI_UNCHECKED),
+  subscribers("null", "null", CLI_UNCHECKED),
+  subscribers('"5"', '"5"', CLI_UNCHECKED),
+  subscribers("5", "5", CLI_UNCHECKED),
+  subscribers('{"0":5}', '{"0":5}', CLI_UNCHECKED),
+  jsonBody("overrideSubscriptions", 'teamIds ["abc"]', '{"userIds":[],"teamIds":["abc"]}', CLI_UNCHECKED),
+  jsonBody("createItem", 'subscribedUserIds ["abc"]', '{"title":"x","subscribedUserIds":["abc"]}', CLI_UNCHECKED),
+  jsonBody("createItem", "subscribedUserIds null", '{"title":"x","subscribedUserIds":null}', CLI_UNCHECKED),
+  jsonBody("createItem", "subscribedTeamIds [1.5]", '{"title":"x","subscribedTeamIds":[1.5]}', CLI_UNCHECKED),
+  jsonBody("createItem", "subscribedTeamIds 5", '{"title":"x","subscribedTeamIds":5}', CLI_UNCHECKED),
 ];
 
 // A flag is text and a JSON argument is typed. A canonical value reaches MCP as
@@ -730,6 +778,9 @@ async function decideCli(op, flags) {
   const path = pathParameterNames(op.operationId).flatMap((name) => [`--${camelToKebab(name)}`, String(ID[name])]);
   const args = ["--api-key", "ci-stub", "--server-url", cliBase, "raw", op.cliCmd, ...path,
     ...flags.map((value) => value === UPLOAD ? uploadPath : value)];
+  // Without the confirmation every destructive command is refused, whatever its body.
+  const { confirmation } = metadata.operations.find((candidate) => candidate.operationId === op.operationId);
+  if (confirmation === "destructive") args.push("--confirm");
   let exitCode = 0;
   try {
     await execFileAsync(binPath, args, { env: { ...process.env, PLAKY115_API_KEY: "", PLAKY115_API_KEY_AUTH: "" } });
@@ -754,10 +805,12 @@ describe("raw CLI and raw MCP reach the same decision", () => {
           `${surface} ${result.decision} with ${result.requests.length} upstream requests`);
       }
       if (cli.decision === "reject") assert.equal(cli.exitCode, 1, "a CLI validation failure exits 1");
-      if (cli.decision === "accept" && mcp.decision === "accept") assert.deepEqual(cli.requests[0], mcp.requests[0]);
+      if (cli.decision === "accept" && mcp.decision === "accept" && probe.cliWire === undefined) {
+        assert.deepEqual(cli.requests[0], mcp.requests[0]);
+      }
       if (probe.wire !== undefined) {
-        for (const result of [mcp, cli]) {
-          if (result.decision === "accept") assert.deepEqual(result.requests[0].body, probe.wire);
+        for (const [result, wire] of [[mcp, probe.wire], [cli, probe.cliWire ?? probe.wire]]) {
+          if (result.decision === "accept") assert.deepEqual(result.requests[0].body, wire);
         }
       }
     });

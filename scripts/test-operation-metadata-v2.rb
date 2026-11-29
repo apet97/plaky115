@@ -104,6 +104,25 @@ class OperationMetadataV2Test < Minitest::Test
     assert_equal [], required.fetch("updateItemFields")
   end
 
+  def test_request_names_the_body_properties_that_are_arrays_of_int64_ids
+    operations = generate(File.join(ROOT, "openapi/plaky115-dx.openapi.yaml")).fetch("operations")
+    arrays = operations.to_h { |operation| [operation.fetch("operationId"), operation.dig("request", "idArrayProperties")] }.compact
+    assert_equal({
+      "createItem" => %w[subscribedTeamIds subscribedUserIds],
+      "overrideSubscriptions" => %w[teamIds userIds],
+    }, arrays)
+
+    # The schema type decides, never the property name.
+    spec = fixture("metadata-json.yaml")
+    spec["components"]["schemas"]["WatcherId"] = { "type" => "integer", "format" => "int64" }
+    spec.dig("components", "schemas", "WidgetInput", "properties").merge!(
+      "watchers" => { "type" => "array", "items" => { "$ref" => "#/components/schemas/WatcherId" } },
+      "tagIds" => { "type" => "array", "items" => { "type" => "string" } },
+      "countIds" => { "type" => "array", "items" => { "type" => "integer", "format" => "int32" } },
+    )
+    assert_equal ["watchers"], generate_document(spec).dig("operations", 0, "request", "idArrayProperties")
+  end
+
   def test_description_has_one_source_per_operation
     spec = semantic_fixture
     operation = spec.dig("paths", "/fixture/widgets/{widgetId}", "post")
