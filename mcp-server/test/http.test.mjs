@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
-import { request as nodeRequest } from "node:http";
+import { createServer, request as nodeRequest } from "node:http";
+import { connect as openSocket } from "node:net";
 import { test } from "node:test";
+import { setTimeout as delay } from "node:timers/promises";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { SkillsClient } from "@modelcontextprotocol/client/ext/skills";
 import {
@@ -462,4 +464,224 @@ test("shutdown does not wait for a listen stream and aborts a hung write at the 
   assert.equal(calls[0].signal.aborted, true);
   assert.equal(await outcome, "disconnected");
   assert.equal(calls.length, 1);
+});
+
+// One connection, several requests. These use a fixture Plaky upstream and raw sockets, because an HTTP client
+// library neither pipelines nor writes the next request in the same tick as the previous response's last byte.
+const createdItem = { status: 201, body: { id: "7" } };
+const itemsPath = "POST /v1/public/spaces/1/boards/2/items";
+const itemWrite = rpc("tools/call", { name: "plaky_create_item", arguments: { spaceId: "1", boardId: "2", body: {} } });
+const spaceRead = rpc("tools/call", { name: "plaky_get_space", arguments: { spaceId: "1" } });
+const spaceReply = entry => entry.line.startsWith("GET") ? { status: 200, body: { id: "1", name: "Fixture" } } : createdItem;
+
+async function connectionFixture(t, reply = () => createdItem, extra = {}) {
+  const requests = [];
+  const waiting = [];
+  const upstream = createServer((req, res) => {
+    const aborted = Promise.withResolvers();
+    const entry = { line: `${req.method} ${new URL(req.url, "http://plaky.test").pathname}`, aborted: aborted.promise };
+    res.on("close", () => { if (!res.writableFinished) aborted.resolve(); });
+    requests.push(entry);
+    for (const wake of waiting.splice(0)) wake();
+    req.resume().on("end", async () => {
+      const { status, body } = await reply(entry);
+      res.writeHead(status, { "content-type": "application/json" }).end(JSON.stringify(body));
+    });
+  });
+  await new Promise(resolve => upstream.listen(0, "127.0.0.1", resolve));
+  t.after(() => { upstream.closeAllConnections(); upstream.close(); });
+  const server = await startPlakyHttpServer({ ...options, mode: "all", host: "127.0.0.1", port: 0, maxRequestBodySize: 2048,
+    serverURL: `http://127.0.0.1:${upstream.address().port}`, ...extra });
+  t.after(server.close);
+  return {
+    server,
+    wire: () => requests.map(entry => entry.line),
+    async arrival(index) {
+      while (requests.length <= index) await new Promise(wake => waiting.push(wake));
+      return requests[index];
+    },
+  };
+}
+
+function rawRequest(server, { headers, body }, extra = {}, payload = body) {
+  const all = { host: `127.0.0.1:${server.port}`, ...headers, "content-length": Buffer.byteLength(body), ...extra };
+  const lines = Object.entries(all).filter(([, value]) => value !== undefined).map(([key, value]) => `${key}: ${value}\r\n`);
+  return `POST ${server.path} HTTP/1.1\r\n${lines.join("")}\r\n${payload}`;
+}
+
+function overLimitChunked(server, call) {
+  const parts = [call.body, " ".repeat(2049 - Buffer.byteLength(call.body))];
+  const payload = parts.map(part => `${part.length.toString(16)}\r\n${part}\r\n`).join("") + "0\r\n\r\n";
+  return rawRequest(server, call, { "content-length": undefined, "transfer-encoding": "chunked" }, payload);
+}
+
+function takeResponse(buffer) {
+  const split = buffer.indexOf("\r\n\r\n");
+  if (split < 0) return undefined;
+  const [statusLine, ...lines] = buffer.slice(0, split).split("\r\n");
+  const headers = Object.fromEntries(lines.map(line => [line.slice(0, line.indexOf(":")).toLowerCase(), line.slice(line.indexOf(":") + 1).trim()]));
+  let at = split + 4;
+  let text = "";
+  if (headers["transfer-encoding"] === "chunked") {
+    for (let size = -1; size !== 0; at += size + 2) {
+      const end = buffer.indexOf("\r\n", at);
+      if (end < 0) return undefined;
+      size = Number.parseInt(buffer.slice(at, end), 16);
+      at = end + 2;
+      if (buffer.length < at + size + 2) return undefined;
+      text += buffer.slice(at, at + size);
+    }
+  } else {
+    const size = Number(headers["content-length"] ?? 0);
+    if (buffer.length < at + size) return undefined;
+    text = buffer.slice(at, at + size);
+    at += size;
+  }
+  return { response: { status: Number(statusLine.split(" ")[1]), headers, text }, rest: buffer.slice(at) };
+}
+
+function rawConnection(t, server, onResponse) {
+  const socket = openSocket(server.port, "127.0.0.1");
+  t.after(() => socket.destroy());
+  const responses = [];
+  const closed = Promise.withResolvers();
+  let buffer = "";
+  socket.setEncoding("latin1");
+  socket.on("data", part => {
+    buffer += part;
+    for (let taken; (taken = takeResponse(buffer)) !== undefined;) {
+      buffer = taken.rest;
+      responses.push(taken.response);
+      onResponse?.(taken.response);
+    }
+  });
+  socket.on("error", () => undefined);
+  socket.on("close", () => closed.resolve(responses));
+  return { socket, closed: closed.promise };
+}
+
+const receiptStatus = response => JSON.parse(response.text).result.structuredContent.receipts[0].status;
+
+async function writeOnNewConnection(t, server) {
+  const done = Promise.withResolvers();
+  const { socket } = rawConnection(t, server, done.resolve);
+  socket.write(rawRequest(server, itemWrite));
+  const response = await done.promise;
+  socket.destroy();
+  assert.deepEqual([response.status, receiptStatus(response)], [200, "completed"]);
+}
+
+function checkPipelineRefusal(response) {
+  assert.equal(response.status, 400);
+  assert.equal(response.headers.connection, "close");
+  checkHeaders({ headers: new Headers(response.headers) });
+  assert.deepEqual(JSON.parse(response.text), { error: "Pipelined requests are not supported" });
+}
+
+test("a write pipelined behind a response that closes the connection sends no Plaky request", { timeout: 15000 }, async t => {
+  const held = [];
+  const fixture = await connectionFixture(t, undefined, { authToken: undefined, tokenVerifier: async value => {
+    await held.shift()?.promise;
+    return value === token ? { token: value, clientId: "fixture", scopes: [] } : undefined;
+  } });
+  const { server } = fixture;
+  // The first exchange also opens the pooled upstream connection, so a later dispatch reaches the fixture at once.
+  await writeOnNewConnection(t, server);
+  const expected = [itemsPath];
+  for (const [label, first, status] of [
+    ["chunked body over the limit, admitted slowly", overLimitChunked(server, itemWrite), 413],
+    // The listener stops reading this upload, so the client may see a reset in place of the 413.
+    ["declared body over the limit, write in a later read", rawRequest(server, itemWrite, { "content-length": 200000 }, "x".repeat(200000)), undefined],
+    ["unsupported Expect", rawRequest(server, itemWrite, { expect: "fixture" }), 417],
+  ]) {
+    const admitted = Promise.withResolvers();
+    if (status === 413) held.push(admitted);
+    const { socket, closed } = rawConnection(t, server);
+    socket.write(first + rawRequest(server, itemWrite));
+    if (status === 413) await Promise.race([fixture.arrival(expected.length), delay(150)]);
+    admitted.resolve();
+    const responses = await closed;
+    if (status !== undefined) assert.deepEqual(responses.map(response => response.status), [status], label);
+    await writeOnNewConnection(t, server);
+    expected.push(itemsPath);
+    assert.deepEqual(fixture.wire(), expected, label);
+  }
+});
+
+test("a dispatched write keeps its receipt when another request is pipelined behind it", { timeout: 15000 }, async t => {
+  let hold;
+  const fixture = await connectionFixture(t, async () => { await hold.promise; return createdItem; });
+  const { server } = fixture;
+  const write = rawRequest(server, itemWrite);
+  let dispatched = 0;
+  for (const [label, second, refused] of [
+    ["chunked body over the limit", overLimitChunked(server, itemWrite), true],
+    ["second write", write, true],
+    ["other route", write.replace(server.path, "/other"), true],
+    ["malformed request", "NOT HTTP\r\n\r\n", false],
+  ]) {
+    hold = Promise.withResolvers();
+    const { socket, closed } = rawConnection(t, server);
+    socket.write(write + second);
+    await fixture.arrival(dispatched++);
+    hold.resolve();
+    // The listener closes the connection itself, well inside the 5 second keep-alive timeout.
+    const responses = await Promise.race([closed, delay(2000, undefined, { ref: false })]);
+    assert.ok(responses, `${label}: the connection was left open`);
+    const [first, ...rest] = responses;
+    assert.deepEqual([first?.status, first && receiptStatus(first)], [200, "completed"], label);
+    assert.equal(rest.length, refused ? 1 : 0, label);
+    if (refused) checkPipelineRefusal(rest[0]);
+    assert.deepEqual(fixture.wire(), Array(dispatched).fill(itemsPath), label);
+  }
+});
+
+test("a pipelined pair of reads answers the first and refuses the second", { timeout: 15000 }, async t => {
+  const fixture = await connectionFixture(t, spaceReply);
+  const { server } = fixture;
+  const { socket, closed } = rawConnection(t, server);
+  socket.write(rawRequest(server, spaceRead) + rawRequest(server, spaceRead));
+  const [first, ...rest] = await closed;
+  assert.equal(first.status, 200);
+  assert.equal(JSON.parse(first.text).result.isError, undefined, first.text);
+  assert.equal(rest.length, 1);
+  checkPipelineRefusal(rest[0]);
+  assert.deepEqual(fixture.wire(), ["GET /v1/public/spaces/1"]);
+});
+
+test("sequential keep-alive requests on one connection are all served", { timeout: 15000 }, async t => {
+  const fixture = await connectionFixture(t, spaceReply);
+  const { server } = fixture;
+  const calls = Array.from({ length: 40 }, (_, index) => index % 2 === 0 ? spaceRead : itemWrite);
+  const finished = Promise.withResolvers();
+  const responses = [];
+  // Each next request is written in the same tick as the previous response's last byte arrives.
+  const { socket, closed } = rawConnection(t, server, response => {
+    responses.push(response);
+    if (responses.length < calls.length) socket.write(rawRequest(server, calls[responses.length]));
+    else finished.resolve();
+  });
+  socket.write(rawRequest(server, calls[0]));
+  await Promise.race([finished.promise, closed]);
+  assert.deepEqual(responses.map(response => [response.status, response.headers.connection]), calls.map(() => [200, "keep-alive"]));
+  for (const [index, response] of responses.entries()) {
+    if (calls[index] === itemWrite) assert.equal(receiptStatus(response), "completed");
+    else assert.equal(JSON.parse(response.text).result.isError, undefined, response.text);
+  }
+  assert.deepEqual(fixture.wire(), calls.map(call => call === itemWrite ? itemsPath : "GET /v1/public/spaces/1"));
+  assert.equal(socket.readyState, "open");
+});
+
+test("a pipelined request body does not hide the earlier request's disconnect", { timeout: 15000 }, async t => {
+  const fixture = await connectionFixture(t, entry => entry.line.startsWith("GET") ? new Promise(() => undefined) : createdItem);
+  const { server } = fixture;
+  const byTitle = rpc("tools/call", { name: "plaky_execute_mutation_workflow",
+    arguments: { workflowId: "items.create", input: { space: "Fixture space", board: "Fixture board", body: {} }, dryRun: false } });
+  const { socket } = rawConnection(t, server);
+  socket.write(rawRequest(server, byTitle) + rawRequest(server, itemWrite, { "content-length": 1 << 20 }, "x".repeat(1 << 20)));
+  const resolving = await fixture.arrival(0);
+  socket.destroy();
+  await resolving.aborted;
+  await writeOnNewConnection(t, server);
+  assert.deepEqual(fixture.wire(), ["GET /v1/public/spaces", itemsPath]);
 });

@@ -6,6 +6,7 @@ import {
 import { createHash, timingSafeEqual } from "node:crypto";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { isIP } from "node:net";
+import type { Duplex } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { redact } from "plaky115";
 import { buildServer, type ServerOptions } from "./index.js";
@@ -243,18 +244,47 @@ export async function startPlakyHttpServer(opts: HttpServerOptions): Promise<Pla
   const limit = bodyLimit(opts.maxRequestBodySize);
   const handler = createPlakyHttpHandler(opts);
   const draining = new Set<Promise<void>>();
+  // A connection carries one exchange at a time. Node emits a pipelined request while the response ahead of it
+  // still owns the socket and can close it, which would drop the response of a write that was already dispatched.
+  // `outstanding` holds the last response started on each connection until it closes; `faulted` marks a
+  // connection to drop once that response has closed.
+  const outstanding = new WeakMap<Duplex, ServerResponse>();
+  const faulted = new WeakSet<Duplex>();
+  const claim = (socket: Duplex, res: ServerResponse): boolean => {
+    const free = socket.writable && !outstanding.has(socket);
+    outstanding.set(socket, res);
+    res.once("close", () => {
+      if (outstanding.get(socket) === res) outstanding.delete(socket);
+      if (faulted.has(socket)) socket.destroy();
+    });
+    return free;
+  };
   const server = createServer({ requireHostHeader: false, headersTimeout: 15_000, requestTimeout: 120_000, keepAliveTimeout: 5_000 },
     (req, res) => {
+      if (!claim(req.socket, res)) {
+        // Refused before any check and never served. Its body is discarded so the socket keeps being read and
+        // the earlier request's disconnect is still observed. The send may never settle, so nothing awaits it.
+        req.resume();
+        res.setHeader("connection", "close");
+        void sendResponse(res, rejection(400, "Pipelined requests are not supported")).catch(() => res.destroy());
+        return;
+      }
       const exchange = serveRequest(req, res, handler, path, limit).catch(() => { res.destroy(); });
       if (req.headers["mcp-method"] === "subscriptions/listen") return;
       draining.add(exchange);
       void exchange.finally(() => draining.delete(exchange));
     });
-  server.on("checkExpectation", (_req, res) => {
+  server.on("checkExpectation", (req, res) => {
+    claim(req.socket, res);
     res.setHeader("connection", "close");
     void sendResponse(res, rejection(417, "Expectation failed")).catch(() => res.destroy());
   });
   server.on("clientError", (_err, socket) => {
+    if (outstanding.has(socket)) {
+      // Writing here would precede the outstanding response and end the socket under it.
+      faulted.add(socket);
+      return;
+    }
     if (!socket.writable) return socket.destroy();
     const headers = Object.entries(securityHeaders).map(([key, value]) => `${key}: ${value}`);
     return socket.end(["HTTP/1.1 400 Bad Request", ...headers, "Connection: close", "Content-Length: 0", "", ""].join("\r\n"));
