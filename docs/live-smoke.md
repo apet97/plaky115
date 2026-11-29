@@ -44,11 +44,53 @@ remain arrays; MCP returns its documented structured `data` envelope. Download
 links are validated in memory as non-empty HTTPS URLs with numeric expiry, but
 only `urlPresent: true` and the expiry are included in the summary.
 
+Each section also takes its own marked item and comment through
+`updateItemField`, `updateItemFields`, `updateItemComment`,
+`replaceCommentReactions`, and `deleteItemComment`, with one attempt per exact
+item or comment ID and a read-back after every write:
+
+- The field is the first board field of type `NUMBER`, else `STRING`, else
+  `RICH_TEXT`. `updateItemField` writes `{"value": ...}` to its key and
+  `updateItemFields` writes a second value; the item is read back each time.
+- `updateItemFields.rejected` is a safe failure probe. It sends the valid field
+  together with one unknown field key, requires HTTP 400, and reads the item
+  back to prove that the valid field kept its previous value. The SDK must
+  throw `PlakyApiError` with status 400, the CLI must exit non-zero with a
+  `--json` error envelope, and MCP must return an `isError` result whose
+  receipt is `failed`, attempted, not retryable, and `mayHaveCommitted: false`.
+- The comment update must change `content` and set `updatedAt` in the thread.
+  Reactions are replaced with one `1f44d` entry and then with an empty list.
+  The deleted comment must be absent from the thread.
+- SDK, CLI, and MCP then prove a curated dry run followed by one explicit
+  execution on the same item: `bulkUpdateItems` with `dryRun: true` then
+  `false`; `items-bulk-update --file` with and without `--dry-run`; and
+  `plaky_plan_mutation` for `items.updateFields`, then
+  `plaky_execute_mutation_workflow` with the planned input by default and with
+  `dryRun: false`. The item is read back after each step. The in-process SDK
+  and MCP steps also count dispatched non-GET requests: zero for the dry run
+  and exactly one for the execution. The CLI creates its comment with
+  `comments-add` and sets the reaction with `reactions-replace`, both executed.
+
+A board without a `NUMBER`, `STRING`, or `RICH_TEXT` field reports the field
+steps, including the curated update, as `SKIP_PREREQUISITE`; the sweep never
+creates or guesses a field, and the comment and reaction steps still run.
+`SKIP_UNSUPPORTED` marks a check that a surface cannot observe, so it is not
+counted as a pass:
+
+- MCP compact output omits board field definitions and comment `updatedAt`.
+  The MCP section selects its field from a direct API board read and checks
+  only the comment `content`.
+- MCP reads item field values through `plaky_find` with `includeRaw`. If that
+  payload carries no field values, the read-back uses a direct API read.
+- SDK, CLI, and MCP discard the body of a void response, so only the direct
+  API section asserts that the comment delete returned an empty body.
+
 Preflight validates the key presence, numeric space/board IDs, archive
 acknowledgement, and every enabled SDK/CLI/MCP build before the first API
 mutation. A failed preflight exits without creating remote data. The final
 stdout line is one JSON object: each operation contains a fixed surface,
-operation, and status plus numeric counts/IDs and booleans only. Workspace
+operation, and status (`ok`, `SKIP_PREREQUISITE`, or `SKIP_UNSUPPORTED`) plus
+numeric counts/IDs and booleans only. Workspace
 titles, names, comments, file content, email addresses, response bodies, API
 keys, and signed URLs are not serialized. Failure output is also JSON and
 contains only `status`, an HTTP status when known, and the exact numeric
