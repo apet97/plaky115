@@ -4,6 +4,7 @@ package plakydx
 import (
 	"context"
 	"fmt"
+	"strings"
 
 	"github.com/apet97/plaky115-cli/internal/plakysdk"
 	"github.com/spf13/cobra"
@@ -13,6 +14,17 @@ func RunListSpaces(ctx context.Context, cmd *cobra.Command, getClient func(*cobr
 	expand, err := optionalStringArrayFlag(cmd, "expand")
 	if err != nil {
 		return err
+	}
+	if cmd.Flags().Changed("expand") {
+		for _, value := range expand {
+			for _, entry := range strings.Split(value, ",") {
+				switch entry {
+				case "board":
+				default:
+					return fmt.Errorf("invalid expand")
+				}
+			}
+		}
 	}
 	page, err := optionalIntFlag(cmd, "page", 1, 2147483647)
 	if err != nil {
@@ -46,6 +58,17 @@ func RunGetSpace(ctx context.Context, cmd *cobra.Command, getClient func(*cobra.
 	expand, err := optionalStringArrayFlag(cmd, "expand")
 	if err != nil {
 		return err
+	}
+	if cmd.Flags().Changed("expand") {
+		for _, value := range expand {
+			for _, entry := range strings.Split(value, ",") {
+				switch entry {
+				case "board":
+				default:
+					return fmt.Errorf("invalid expand")
+				}
+			}
+		}
 	}
 	c, err := getClient(cmd)
 	if err != nil {
@@ -345,6 +368,17 @@ func RunListItems(ctx context.Context, cmd *cobra.Command, getClient func(*cobra
 	if err != nil {
 		return err
 	}
+	if cmd.Flags().Changed("expand") {
+		for _, value := range expand {
+			for _, entry := range strings.Split(value, ",") {
+				switch entry {
+				case "space", "board", "group", "createdBy", "parent", "subscriptions", "fields":
+				default:
+					return fmt.Errorf("invalid expand")
+				}
+			}
+		}
+	}
 	page, err := optionalIntFlag(cmd, "page", 1, 2147483647)
 	if err != nil {
 		return err
@@ -455,6 +489,17 @@ func RunGetItem(ctx context.Context, cmd *cobra.Command, getClient func(*cobra.C
 	expand, err := optionalStringArrayFlag(cmd, "expand")
 	if err != nil {
 		return err
+	}
+	if cmd.Flags().Changed("expand") {
+		for _, value := range expand {
+			for _, entry := range strings.Split(value, ",") {
+				switch entry {
+				case "space", "board", "group", "createdBy", "parent", "subscriptions", "fields":
+				default:
+					return fmt.Errorf("invalid expand")
+				}
+			}
+		}
 	}
 	c, err := getClient(cmd)
 	if err != nil {
@@ -1024,6 +1069,17 @@ func RunListSubitems(ctx context.Context, cmd *cobra.Command, getClient func(*co
 	expand, err := optionalStringArrayFlag(cmd, "expand")
 	if err != nil {
 		return err
+	}
+	if cmd.Flags().Changed("expand") {
+		for _, value := range expand {
+			for _, entry := range strings.Split(value, ",") {
+				switch entry {
+				case "space", "board", "group", "createdBy", "parent", "subscriptions", "fields":
+				default:
+					return fmt.Errorf("invalid expand")
+				}
+			}
+		}
 	}
 	page, err := optionalIntFlag(cmd, "page", 1, 2147483647)
 	if err != nil {

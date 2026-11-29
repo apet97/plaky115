@@ -16,7 +16,7 @@ func newListSpacesCmd(getClient ClientFactory) *cobra.Command {
 			return plakydx.RunListSpaces(ctx, cmd, getClient)
 		},
 	}
-	cmd.Flags().StringArray("expand", nil, "Comma-separated list of relationships to be expanded into full objects.")
+	cmd.Flags().StringArray("expand", nil, "Comma-separated list of relationships to be expanded into full objects. Allowed values: board.")
 	cmd.Flags().Int("page", 0, "Page number.")
 	cmd.Flags().Int("page-size", 0, "Page size.")
 	return cmd

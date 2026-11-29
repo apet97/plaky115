@@ -135,6 +135,27 @@ test("Go generators thread descriptor request, response, and integer bounds", ()
   assertGofmt(runners);
 });
 
+test("Go generators enforce and advertise array item enums for both array serializations", () => {
+  const items = { type: "string", enum: ["board", "group"] };
+  const metadata = operation({
+    operationId: "listExpandedWidgets",
+    parameters: [
+      parameter("expand", "query", { type: "array", items }, false, "Relationships to expand.", false),
+      parameter("kinds", "query", { type: "array", items, uniqueItems: true }, false, "Kinds to match."),
+    ],
+  });
+  const operations = buildGoOperations([metadata]);
+  const runners = buildGoRunners([metadata]);
+  for (const generated of [operations, runners]) {
+    assert.match(generated, /for _, entry := range strings\.Split\(value, ","\) \{\n\t+switch entry \{\n\t+case "board", "group":\n\t+default:\n\t+return (?:nil, )?fmt\.Errorf\("invalid expand"\)/);
+    assert.match(generated, /entry := value\n\t+switch entry \{\n\t+case "board", "group":\n\t+default:\n\t+return (?:nil, )?fmt\.Errorf\("invalid kinds"\)/);
+    assert.match(generated, /kinds must contain unique values/);
+    assert.match(generated, /^\t"strings"$/m);
+    assertGofmt(generated);
+  }
+  assert.match(buildCobraCommand(metadata), /StringArray\("expand", nil, "Relationships to expand\. Allowed values: board, group\."\)/);
+});
+
 function assertGofmt(source) {
   const result = spawnSync("gofmt", { input: source, encoding: "utf8" });
   assert.equal(result.status, 0, result.stderr);

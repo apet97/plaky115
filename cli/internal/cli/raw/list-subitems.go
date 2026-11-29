@@ -19,7 +19,7 @@ func newListSubitemsCmd(getClient ClientFactory) *cobra.Command {
 	cmd.Flags().String("space-id", "", "Represents unique space identifier across the system. (required)")
 	cmd.Flags().String("board-id", "", "Represents unique board identifier across the system. (required)")
 	cmd.Flags().String("item-id", "", "Represents unique item identifier across the system. (required)")
-	cmd.Flags().StringArray("expand", nil, "Comma-separated list of relationships to expand into full objects instead of IDs.")
+	cmd.Flags().StringArray("expand", nil, "Comma-separated list of relationships to expand into full objects instead of IDs. Allowed values: space, board, group, createdBy, parent, subscriptions, fields.")
 	cmd.Flags().Int("page", 0, "Page number.")
 	cmd.Flags().Int("page-size", 0, "Page size.")
 	return cmd

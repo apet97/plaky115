@@ -89,7 +89,7 @@ export function buildGoOperations(ops) {
   if (ops.length) lines.push(`\t"context"`);
   const validatesPathOrResponse = descriptors.some(({ pathParameters, optionalArrayProperties }) =>
     pathParameters.some(parameter => !isInt64(parameter)) || optionalArrayProperties.length > 0);
-  const formatsQuery = queries.some(({ schema }) => schema.enum || schema.uniqueItems || ["integer", "boolean", "number"].includes(schema.type));
+  const formatsQuery = queries.some(({ schema }) => schema.enum || schema.uniqueItems || schema.items?.enum || ["integer", "boolean", "number"].includes(schema.type));
   if (validatesPathOrResponse || formatsQuery) lines.push(`\t"fmt"`);
   if (hasPath || queries.length) lines.push(`\t"net/url"`);
   if (hasPath || queries.some((p) => p.schema.type === "array" && p.explode === false)) lines.push(`\t"strings"`);
@@ -172,7 +172,9 @@ export function buildGoRunners(ops) {
   lines.push(``);
   lines.push(`import (`);
   lines.push(`\t"context"`);
-  if (ops.some(op => describeOperation(op).queryParameters.some(needsQueryValidation))) lines.push(`\t"fmt"`);
+  const runnerQueries = ops.flatMap(op => describeOperation(op).queryParameters);
+  if (runnerQueries.some(needsQueryValidation)) lines.push(`\t"fmt"`);
+  if (runnerQueries.some(splitsItemEnum)) lines.push(`\t"strings"`);
   lines.push(``);
   lines.push(`\t"github.com/apet97/plaky115-cli/internal/plakysdk"`);
   lines.push(`\t"github.com/spf13/cobra"`);
@@ -295,7 +297,13 @@ function goQueryLines(parameter) {
 }
 
 function needsQueryValidation({ schema }) {
-  return schema.type === "string" && schema.enum || schema.type === "array" && schema.uniqueItems;
+  return schema.type === "string" && schema.enum || schema.type === "array" && (schema.uniqueItems || schema.items?.enum);
+}
+
+// A comma-serialized array arrives as one flag value or several, so each value
+// is split before its entries are compared with the documented item enum.
+function splitsItemEnum({ schema, explode }) {
+  return schema.type === "array" && Array.isArray(schema.items?.enum) && explode === false;
 }
 
 function queryValidation(parameter, field, descriptor) {
@@ -312,12 +320,24 @@ function queryValidation(parameter, field, descriptor) {
       errorReturn(`invalid ${parameter.name}`), "}",
     ];
   }
-  const seen = `seen${cap(parameter.name)}`;
-  return [
-    `${seen} := map[string]bool{}`, `for _, value := range ${field} {`,
-    `if ${seen}[value] {`, errorReturn(`${parameter.name} must contain unique values`), "}",
-    `${seen}[value] = true`, "}",
-  ];
+  const lines = [];
+  if (parameter.schema.uniqueItems) {
+    const seen = `seen${cap(parameter.name)}`;
+    lines.push(
+      `${seen} := map[string]bool{}`, `for _, value := range ${field} {`,
+      `if ${seen}[value] {`, errorReturn(`${parameter.name} must contain unique values`), "}",
+      `${seen}[value] = true`, "}",
+    );
+  }
+  if (parameter.schema.items?.enum) {
+    const allowed = parameter.schema.items.enum.map(value => JSON.stringify(value)).join(", ");
+    const check = [`switch entry {`, `case ${allowed}:`, "default:", errorReturn(`invalid ${parameter.name}`), "}"];
+    lines.push(`for _, value := range ${field} {`);
+    if (splitsItemEnum(parameter)) lines.push(`for _, entry := range strings.Split(value, ",") {`, ...check, "}");
+    else lines.push("entry := value", ...check);
+    lines.push("}");
+  }
+  return lines;
 }
 
 function goIntegerBoundsLines(op, descriptor, parameter) {
@@ -453,9 +473,8 @@ function cobraFlagLine(parameter) {
 
 function flagDescription(parameter) {
   const fallback = `${parameter.name} ${parameter.in} parameter for this Plaky operation`;
-  const allowed = Array.isArray(parameter.schema.enum)
-    ? ` Allowed values: ${parameter.schema.enum.join(", ")}.`
-    : "";
+  const values = parameter.schema.enum ?? parameter.schema.items?.enum;
+  const allowed = Array.isArray(values) ? ` Allowed values: ${values.join(", ")}.` : "";
   const required = parameter.required ? " (required)" : "";
   return `${collapseWhitespace(parameter.description ?? fallback)}${allowed}${required}`;
 }

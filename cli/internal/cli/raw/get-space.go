@@ -17,6 +17,6 @@ func newGetSpaceCmd(getClient ClientFactory) *cobra.Command {
 		},
 	}
 	cmd.Flags().String("space-id", "", "Represents unique space identifier across the system. (required)")
-	cmd.Flags().StringArray("expand", nil, "Comma-separated list of relationships to be expanded into full objects.")
+	cmd.Flags().StringArray("expand", nil, "Comma-separated list of relationships to be expanded into full objects. Allowed values: board.")
 	return cmd
 }

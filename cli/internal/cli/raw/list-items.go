@@ -21,7 +21,7 @@ func newListItemsCmd(getClient ClientFactory) *cobra.Command {
 	cmd.Flags().Int64("board-view-id", 0, "Represents unique board view identifier across the system.")
 	cmd.Flags().Int64("parent-id", 0, "Represents unique item identifier across the system.")
 	cmd.Flags().String("subitems-behaviour", "", "Indicates how subitems are treated in the response. By default subitems will be included. This flag is not applicable when **parentId** is set. **Options:** * **INCLUDE**: Includes subitems in the top level response. * **EXCLUDE**: Excludes subitems from the top level response. * **EMBED**: Excludes from top level and embeds into each parent with sorts and filters applied. Allowed values: INCLUDE, EXCLUDE, EMBED.")
-	cmd.Flags().StringArray("expand", nil, "Comma-separated list of relationships to expand into full objects instead of IDs.")
+	cmd.Flags().StringArray("expand", nil, "Comma-separated list of relationships to expand into full objects instead of IDs. Allowed values: space, board, group, createdBy, parent, subscriptions, fields.")
 	cmd.Flags().Int("page", 0, "Page number.")
 	cmd.Flags().Int("page-size", 0, "Page size.")
 	return cmd

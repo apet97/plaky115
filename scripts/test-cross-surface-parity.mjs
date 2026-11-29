@@ -483,9 +483,46 @@ test("metadata operation set is unique and drives the parity matrix", () => {
   assert.deepEqual(Object.keys(sdkInvokers).sort(), operations.map(({ operationId }) => operationId).sort());
 });
 
+// Values outside the documented query schema: expand entries that are not in
+// the operation's item enum.
+const UNDOCUMENTED_QUERY_VALUES = [
+  ["listItems", "expand", ["subitems"]],
+  ["getItem", "expand", ["group", "subitems"]],
+  ["getItem", "expand", ["group,subitems"]],
+  ["getSpace", "expand", ["items"]],
+];
+
+async function rejectsBeforeDispatch(surface, op, name, value) {
+  const store = surface === "MCP" ? mcpStore : cliStore;
+  const before = store.length;
+  const pathParameters = (metadata.operations.find(({ operationId }) => operationId === op.operationId).parameters ?? [])
+    .filter((parameter) => parameter.in === "path").map((parameter) => parameter.name);
+  if (surface === "MCP") {
+    const input = Object.fromEntries(pathParameters.map((parameter) => [parameter, ID[parameter]]));
+    const response = await mcpClient.callTool({ name: op.mcpName, arguments: { ...input, [name]: value } });
+    assert.equal(response.isError, true, `MCP ${op.mcpName} accepted ${name}=${value}`);
+  } else {
+    const flags = pathParameters.flatMap((parameter) => [`--${camelToKebab(parameter)}`, String(ID[parameter])]);
+    for (const entry of [value].flat()) flags.push(`--${camelToKebab(name)}`, String(entry));
+    await assert.rejects(
+      execFileAsync(binPath, ["--api-key", "ci-stub", "--server-url", cliBase, "raw", op.cliCmd, ...flags],
+        { env: { ...process.env, PLAKY115_API_KEY: "", PLAKY115_API_KEY_AUTH: "" } }),
+      `CLI ${op.cliCmd} accepted ${name}=${value}`,
+    );
+  }
+  assert.equal(store.length, before, `${surface} ${op.operationId} dispatched ${name}=${value}`);
+}
+
 for (const [surface, capture] of [["SDK", captureSdk], ["MCP", captureMcp], ["CLI", captureCli]]) {
   describe(`${surface} wire parity`, () => {
     if (surface === "CLI") before(startCliRecorder);
+    if (surface !== "SDK") {
+      test("raw query values outside the documented schema fail before dispatch", async () => {
+        for (const [operationId, name, value] of UNDOCUMENTED_QUERY_VALUES) {
+          await rejectsBeforeDispatch(surface, operations.find((op) => op.operationId === operationId), name, value);
+        }
+      });
+    }
     for (const op of operations) {
       test(op.operationId, async () => {
         const request = await capture(op);

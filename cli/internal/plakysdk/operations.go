@@ -9,6 +9,15 @@ import (
 )
 
 func (c *Client) ListSpaces(ctx context.Context, opts ListSpacesOptions) (any, error) {
+	for _, value := range opts.Expand {
+		for _, entry := range strings.Split(value, ",") {
+			switch entry {
+			case "board":
+			default:
+				return nil, fmt.Errorf("invalid expand")
+			}
+		}
+	}
 	if opts.Page != 0 && opts.Page < 1 {
 		return nil, fmt.Errorf("listSpaces: page must be at least 1")
 	}
@@ -50,6 +59,15 @@ type ListSpacesOptions struct {
 func (c *Client) GetSpace(ctx context.Context, opts GetSpaceOptions) (any, error) {
 	if _, err := CanonicalInt64ID(opts.SpaceId); err != nil {
 		return nil, err
+	}
+	for _, value := range opts.Expand {
+		for _, entry := range strings.Split(value, ",") {
+			switch entry {
+			case "board":
+			default:
+				return nil, fmt.Errorf("invalid expand")
+			}
+		}
 	}
 	path := strings.ReplaceAll("/v1/public/spaces/{spaceId}", "{spaceId}", url.PathEscape(opts.SpaceId))
 	query := url.Values{}
@@ -343,6 +361,15 @@ func (c *Client) ListItems(ctx context.Context, opts ListItemsOptions) (any, err
 	default:
 		return nil, fmt.Errorf("invalid subitemsBehaviour")
 	}
+	for _, value := range opts.Expand {
+		for _, entry := range strings.Split(value, ",") {
+			switch entry {
+			case "space", "board", "group", "createdBy", "parent", "subscriptions", "fields":
+			default:
+				return nil, fmt.Errorf("invalid expand")
+			}
+		}
+	}
 	if opts.Page != 0 && opts.Page < 1 {
 		return nil, fmt.Errorf("listItems: page must be at least 1")
 	}
@@ -464,6 +491,15 @@ func (c *Client) GetItem(ctx context.Context, opts GetItemOptions) (any, error) 
 	}
 	if _, err := CanonicalInt64ID(opts.ItemId); err != nil {
 		return nil, err
+	}
+	for _, value := range opts.Expand {
+		for _, entry := range strings.Split(value, ",") {
+			switch entry {
+			case "space", "board", "group", "createdBy", "parent", "subscriptions", "fields":
+			default:
+				return nil, fmt.Errorf("invalid expand")
+			}
+		}
 	}
 	path := strings.ReplaceAll(strings.ReplaceAll(strings.ReplaceAll("/v1/public/spaces/{spaceId}/boards/{boardId}/items/{itemId}", "{spaceId}", url.PathEscape(opts.SpaceId)), "{boardId}", url.PathEscape(opts.BoardId)), "{itemId}", url.PathEscape(opts.ItemId))
 	query := url.Values{}
@@ -1011,6 +1047,15 @@ func (c *Client) ListSubitems(ctx context.Context, opts ListSubitemsOptions) (an
 	}
 	if _, err := CanonicalInt64ID(opts.ItemId); err != nil {
 		return nil, err
+	}
+	for _, value := range opts.Expand {
+		for _, entry := range strings.Split(value, ",") {
+			switch entry {
+			case "space", "board", "group", "createdBy", "parent", "subscriptions", "fields":
+			default:
+				return nil, fmt.Errorf("invalid expand")
+			}
+		}
 	}
 	if opts.Page != 0 && opts.Page < 1 {
 		return nil, fmt.Errorf("listSubitems: page must be at least 1")
