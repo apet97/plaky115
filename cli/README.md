@@ -17,7 +17,8 @@ export PLAKY115_API_KEY=...
 `PLAKY115_API_KEY_AUTH` remains a compatibility fallback. `--api-key-stdin`
 reads exactly one non-empty line for one-shot use. The legacy `--api-key` flag
 is deprecated because argv may be visible in shell history and process lists;
-it is retained through 1.x and scheduled for removal in 2.0. Real Plaky
+it still works, a command that reads it prints a warning on stderr, and it will
+be removed in a later major release. Real Plaky
 workspaces are account-prefixed; pass
 `--server-url https://<account>.api.plaky.com` when the default
 `https://api.plaky.com` host does not route for your workspace.
@@ -213,7 +214,11 @@ uses: the key is trimmed, and it is matched as written and as JSON escapes it
 when it is at least 8 characters long. Successful response data on stdout is
 printed as received.
 
-`--json` prints an error as one JSON object on stderr:
+With `--json`, every line on stderr is one JSON object. A warning is an object
+with the single key `warning`, printed before any request; the only warning
+today is the one for the deprecated `--api-key` flag:
+`{"warning":{"category":"deprecated","flag":"--api-key","message":"..."}}`. An
+error is an object with the single key `error`, and is the last line:
 `{"error":{"message":"..."}}`. It adds `category`, `status`, `requestId`, and
 `retryAfterMs` when known, `continuation` for a truncated export, and
 `attempted` with `mayHaveCommitted` once a write was started. A bulk update

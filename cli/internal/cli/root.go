@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bytes"
+	"encoding/json"
 	"fmt"
 	"os"
 	"slices"
@@ -111,7 +112,7 @@ func clientOptions(root *cobra.Command) (plakysdk.ClientOptions, error) {
 		if readStdin {
 			return plakysdk.ClientOptions{}, fmt.Errorf("--api-key and --api-key-stdin cannot be used together")
 		}
-		_, _ = fmt.Fprintln(root.ErrOrStderr(), "warning: --api-key exposes credentials through argv; prefer PLAKY115_API_KEY or --api-key-stdin")
+		warnDeprecatedFlag(root, "--api-key", "--api-key exposes credentials through argv; prefer PLAKY115_API_KEY or --api-key-stdin")
 	} else if readStdin {
 		value, err := readAPIKey(root)
 		if err != nil {
@@ -147,6 +148,18 @@ func clientOptions(root *cobra.Command) (plakysdk.ClientOptions, error) {
 		return plakysdk.ClientOptions{}, fmt.Errorf("--max-retries must be between 0 and %d", plakysdk.MaxGETRetries)
 	}
 	return plakysdk.ClientOptions{APIKey: apiKey, ServerURL: serverURL, Timeout: timeout, UserAgent: userAgent, MaxRetries: &maxRetries}, nil
+}
+
+// warnDeprecatedFlag prints a warning on stderr: a text line, or under --json
+// one JSON object on a line of its own, so that every stderr line stays
+// machine-readable.
+func warnDeprecatedFlag(root *cobra.Command, flag, message string) {
+	if asJSON, _ := root.PersistentFlags().GetBool("json"); !asJSON {
+		_, _ = fmt.Fprintln(root.ErrOrStderr(), "warning: "+message)
+		return
+	}
+	line, _ := json.Marshal(map[string]any{"warning": map[string]any{"category": "deprecated", "flag": flag, "message": message}})
+	_, _ = fmt.Fprintln(root.ErrOrStderr(), string(line))
 }
 
 func readAPIKey(cmd *cobra.Command) (string, error) {
