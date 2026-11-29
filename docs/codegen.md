@@ -48,6 +48,15 @@ few short sentences because every MCP client loads it. The generator rejects
 `x-plaky115-mcp.description` and a missing description, so a second copy
 cannot drift. Raw CLI help shows the `summary` only.
 
+The MCP generator adds an optional `includeRaw` argument, and one sentence
+about it to the tool description, to every raw tool whose result is compacted:
+a non-void success, `sensitiveOutput: false` and a `compactKind` other than
+`raw`. A list tool's description also says to retry with a smaller `pageSize`
+when `rawOmitted` is returned. The generator fails when an API parameter is
+itself named `includeRaw`. Inside a generated mutation handler the flag reaches
+only the options of the final `ctx.respond` call; the `attempt.mutate` block is
+the same with or without it.
+
 A parameter documented as `format: int32` gets the `int32` range as explicit
 `minimum` and `maximum` in metadata wherever its schema states no narrower
 bound. The generators enforce explicit bounds only and do not interpret
