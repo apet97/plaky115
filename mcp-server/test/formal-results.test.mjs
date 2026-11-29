@@ -216,7 +216,8 @@ test("a rejected write with a hostile error body still delivers the bounded defi
   const { requests, call } = await fixture(t, () => payload);
   const long = "v".repeat(4 * 1024);
   for (const [label, body, violations] of [
-    ["violations that are not a list", { errorCode: 400, errorLabel: "INVALID_ARGUMENT", violations: "value" }, undefined],
+    ["violations that are text", { errorCode: 400, errorLabel: "INVALID_ARGUMENT", violations: "value" }, undefined],
+    ["violations that are one object", { errorLabel: "INVALID_ARGUMENT", violations: { fieldName: "value", message: "must not be null" } }, undefined],
     ["entries that are not objects", { errorLabel: "INVALID_ARGUMENT", violations: [null, 5, "text", [], { fieldName: {}, message: [] }] }, undefined],
     ["more and longer entries than the bound", { errorLabel: long, violations: Array.from({ length: 200 }, () => ({ fieldName: long, message: long, extra: long })) }, 8],
     ["a label that is not text", { errorLabel: { nested: long }, violations: [{ fieldName: "value", message: "must not be null" }] }, 1],

@@ -222,6 +222,7 @@ test("HTTP rejections before tool dispatch send no upstream request", { timeout:
     [400, "unsupported protocol revision", future, { headers: { "mcp-protocol-version": "2099-01-01" } }],
     [400, "2025-era request", legacy, { headers: { "mcp-protocol-version": undefined, "mcp-method": undefined, "mcp-name": undefined } }],
     [405, "GET", call, { method: "GET" }],
+    [405, "TRACE", call, { method: "TRACE" }],
   ]) {
     const response = await post(server, request, options);
     assert.equal(response.status, status, label + ": " + response.text);
