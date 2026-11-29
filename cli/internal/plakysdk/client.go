@@ -250,7 +250,7 @@ func (c Client) WithWriteDispatchObserver(observe func()) *Client {
 }
 
 func (c *Client) Do(ctx context.Context, req Request, out any) error {
-	err := c.doWithRetries(ctx, req, out)
+	err := c.redactor.redactError(c.doWithRetries(ctx, req, out))
 	if !req.SensitiveOutput || err == nil || err == context.Canceled || err == context.DeadlineExceeded {
 		return err
 	}

@@ -1,12 +1,14 @@
 package cli
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -156,6 +158,12 @@ func TestConfiguredAPIKeyIsRedactedByExactValue(t *testing.T) {
 		"flag": func(t *testing.T, args []string) ([]string, *bytes.Buffer) {
 			return append([]string{"--api-key", key}, args...), nil
 		},
+		// net/http trims a header value, so the key is sent and reflected
+		// without the padding it was configured with.
+		"padded environment": func(t *testing.T, args []string) ([]string, *bytes.Buffer) {
+			t.Setenv("PLAKY115_API_KEY", " \t"+key+" ")
+			return args, nil
+		},
 	} {
 		for name, command := range commands {
 			t.Run(source+" "+name, func(t *testing.T) {
@@ -223,7 +231,9 @@ func TestErrorEnvelopeCarriesStructuredAPIErrorFields(t *testing.T) {
 		"redacted": {
 			status: 400,
 			// The second violation spells the key with a JSON escape, which
-			// only the decoded string reveals.
+			// only the decoded string reveals. The message key still quotes
+			// the body with that escaped spelling: only the spelling a JSON
+			// encoder produces is matched in raw text.
 			body: `{"errorCode":4000,"errorLabel":"BAD ` + key + `","violations":[{"fieldName":"` + shaped + `","message":"saw ` + key + `"},{"fieldName":"x","message":"saw not-a-prefixed-fixture-value"}]}`,
 			want: map[string]any{"code": float64(4000), "label": "BAD [REDACTED_PLAKY_API_KEY]", "violations": []any{
 				map[string]any{"fieldName": "[REDACTED_PLAKY_API_KEY]", "message": "saw [REDACTED_PLAKY_API_KEY]"},
@@ -297,6 +307,51 @@ func TestErrorEnvelopeCarriesStructuredAPIErrorFields(t *testing.T) {
 	for _, field := range []string{`"code"`, `"label"`, `"violations"`, "FORBIDDEN"} {
 		if strings.Contains(stderr.String(), field) {
 			t.Fatalf("a sensitive-output error stated %s: %s", field, &stderr)
+		}
+	}
+}
+
+// A key can also come back outside an error body: in a success body that does
+// not decode, or in a response that is not HTTP at all.
+func TestConfiguredAPIKeyIsRedactedFromEveryClientError(t *testing.T) {
+	const key = "not-a-prefixed-fixture-value"
+	undecodable := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(map[string]int{http.MethodGet: 200, http.MethodPost: 201}[r.Method])
+		_, _ = w.Write([]byte(`{"id":1,"echo":` + key + `}`))
+	}))
+	defer undecodable.Close()
+
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	go func() {
+		for {
+			conn, err := listener.Accept()
+			if err != nil {
+				return
+			}
+			_, _ = bufio.NewReader(conn).ReadString('\n')
+			_, _ = conn.Write([]byte("BROKEN " + key + "\r\n\r\n"))
+			_ = conn.Close()
+		}
+	}()
+
+	for name, serverURL := range map[string]string{"undecodable success": undecodable.URL, "malformed response": "http://" + listener.Addr().String()} {
+		for _, command := range [][]string{
+			{"raw", "get-space", "--space-id", "1"},
+			{"--json", "raw", "create-item", "--space-id", "1", "--board-id", "2", "--body", "{}"},
+		} {
+			t.Run(name+" "+command[len(command)-3], func(t *testing.T) {
+				t.Setenv("PLAKY115_API_KEY", key)
+				var stdout, stderr bytes.Buffer
+				code := Run(append([]string{"--server-url", serverURL, "--max-retries", "0"}, command...), &stdout, &stderr)
+				if output := stdout.String() + stderr.String(); code == 0 || strings.Contains(output, key) {
+					t.Fatalf("exit %d:\n%s", code, output)
+				}
+			})
 		}
 	}
 }

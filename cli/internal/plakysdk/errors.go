@@ -31,8 +31,10 @@ var apiKeyPattern = regexp.MustCompile(`plk_[A-Za-z0-9_-]+`)
 type Redactor struct{ exact *strings.Replacer }
 
 // NewRedactor returns a Redactor that also removes apiKey by exact value, as
-// written and as a JSON string escapes it.
+// written and as a JSON string escapes it. The value is the key as net/http
+// sends it in a header: without surrounding whitespace.
 func NewRedactor(apiKey string) Redactor {
+	apiKey = strings.Trim(apiKey, " \t\r\n")
 	if len(apiKey) < MinExactRedactionBytes {
 		return Redactor{}
 	}
@@ -78,6 +80,29 @@ func (r Redactor) SafeErrorText(s string) string {
 		out.WriteString(encoded)
 	}
 	return out.String()
+}
+
+// redactedError replaces the text of an error that carries a key. The error it
+// wraps stays reachable for errors.Is and errors.As.
+type redactedError struct {
+	text  string
+	cause error
+}
+
+func (e *redactedError) Error() string { return e.text }
+func (e *redactedError) Unwrap() error { return e.cause }
+
+// redactError returns err unless its text carries a key. A transport error can
+// quote what the peer sent, such as a malformed status line.
+func (r Redactor) redactError(err error) error {
+	if err == nil {
+		return nil
+	}
+	text := err.Error()
+	if redacted := r.Redact(text); redacted != text {
+		return &redactedError{text: redacted, cause: err}
+	}
+	return err
 }
 
 // RedactSecrets redacts by key shape. Text that may carry the configured key

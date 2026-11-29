@@ -76,6 +76,8 @@ func TestRedactorRemovesTheExactConfiguredKey(t *testing.T) {
 		"shape of another key":      {"opaque-key-0001", "other " + shaped, "other " + corpus.Marker + ".rest"},
 		"JSON-escaped":              {`quote"back\slash`, `{"message":"quote\"back\\slash"}`, `{"message":"` + corpus.Marker + `"}`},
 		"JSON-escaped trailing":     {`trailing-quote"`, `{"message":"trailing-quote\""}`, `{"message":"` + corpus.Marker + `"}`},
+		"configured with padding":   {" \topaque-key-0001\r\n", "saw opaque-key-0001.", "saw " + corpus.Marker + "."},
+		"short once trimmed":        {"  1234567  ", "id 1234567", "id 1234567"},
 		"shortest exact value":      {"12345678", "id 12345678", "id " + corpus.Marker},
 		"below the exact threshold": {"1234567", "id 1234567", "id 1234567"},
 		"one byte":                  {"a", "a banana", "a banana"},
