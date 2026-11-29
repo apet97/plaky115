@@ -44,6 +44,7 @@ async function harness(t, reply = () => Response.json({ id: 3, fields: [] })) {
 }
 
 const PROTO = [['"@proto@"', '"__proto__"']];
+const unsafe = (literal) => [['"@number@"', literal]];
 
 function rawArguments(operation, body) {
   const path = Object.fromEntries((operation.parameters ?? []).filter((parameter) => parameter.in === "path")
@@ -105,5 +106,34 @@ test("a body with an own __proto__ key is never sent without it, and ordinary ob
   const sent = await call("plaky_update_item_fields", { ...item, body: ordinary });
   assert.equal(sent.isError, undefined);
   assert.deepEqual(upstream, [`PATCH /v1/public/spaces/1/boards/2/items/3/fields ${JSON.stringify(ordinary)}`]);
+});
+
+const INEXACT = /cannot be carried exactly through JSON/;
+
+test("an integer outside the safe range is refused by every raw JSON body and every mutation workflow before any request", async (t) => {
+  await refusedByEveryTool(t, { nested: { values: ["@number@"] } }, unsafe("9007199254740993"), INEXACT);
+});
+
+test("a body number the server cannot have read exactly is refused, and every exact number is sent as given", async (t) => {
+  const { call, upstream } = await harness(t);
+  const field = { ...board, itemId: "3", itemFieldKey: "number-1", body: { value: "@number@" } };
+  for (const literal of ["9007199254740993", "9007199254740992", "-9007199254740992", "9223372036854775807", "1e21", "1.5e300", "[[9007199254740993]]"]) {
+    refusedUnattempted(await call("plaky_update_item_field", field, unsafe(literal)), /body\.value[.\d]*: .*cannot be carried exactly through JSON/, literal);
+  }
+  const updates = { ...board, updates: [{ itemId: "3", body: { Estimate: "@number@" } }] };
+  const plan = await call("plaky_plan_mutation", { workflowId: "items.updateFields", input: updates }, unsafe("9007199254740993"));
+  assert.equal(plan.isError, true);
+  assert.equal(plan.structuredContent, undefined);
+  assert.match(plan.content[0].text, /input\.updates\.0\.body\.Estimate: .*cannot be carried exactly through JSON/);
+  refusedUnattempted(await call("plaky_execute_mutation_workflow", { workflowId: "items.updateFields", input: updates, dryRun: false },
+    unsafe("9007199254740993")), INEXACT, "curated field value");
+  assert.deepEqual(upstream, []);
+
+  const exact = ["9007199254740991", "-9007199254740991", "0.1", "1e-7", "-0", "1.5", '"9007199254740993"'];
+  for (const literal of exact) {
+    const sent = await call("plaky_update_item_field", field, unsafe(literal));
+    assert.equal(sent.isError, undefined, literal);
+  }
+  assert.deepEqual(upstream, exact.map((literal) => `PATCH /v1/public/spaces/1/boards/2/items/3/fields/number-1 {"value":${JSON.stringify(JSON.parse(literal))}}`));
 });
 

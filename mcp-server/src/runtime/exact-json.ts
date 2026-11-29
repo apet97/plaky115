@@ -9,6 +9,10 @@ const MAX_ISSUES = 8;
  *
  * - An own `__proto__` key: copying an object assigns that key instead of
  *   defining it, so the body would be sent without it.
+ * - An integer outside the safe range: the JSON parser has already rounded
+ *   it, so the digits the caller wrote are gone. Every double at or beyond
+ *   2^53 is integer-valued, so `1e21` is refused too. Fractions and
+ *   non-finite numbers are left to the checks that follow.
  *
  * The walk keeps its own stack, so nesting depth cannot overflow the call
  * stack, and it stops after eight findings.
@@ -22,7 +26,11 @@ export function refuseInexactJson(root: unknown, ctx: z.RefinementCtx, base: rea
   const pending: [value: unknown, path: PropertyKey[]][] = [[root, [...base]]];
   for (let next = pending.pop(); next !== undefined && issues < MAX_ISSUES; next = pending.pop()) {
     const [value, path] = next;
-    if (Array.isArray(value)) {
+    if (typeof value === "number") {
+      if (Number.isInteger(value) && !Number.isSafeInteger(value)) {
+        report(path, "this integer cannot be carried exactly through JSON in this server; send it as a decimal string where the API accepts one");
+      }
+    } else if (Array.isArray(value)) {
       for (let index = value.length - 1; index >= 0; index--) pending.push([value[index], [...path, index]]);
     } else if (value !== null && typeof value === "object") {
       if (Object.hasOwn(value, "__proto__")) {
