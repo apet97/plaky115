@@ -163,7 +163,7 @@ The SDK refuses an idempotency key that is blank, is not printable ASCII
 (U+0020 to U+007E) or has spaces around it, before the request interceptor and any request, one that the
 interceptor sets before fetch is called, and a header
 that HTTP cannot carry before fetch is called, so neither is reported as a
-write in doubt. A `Headers` object has no spaces around a value left to refuse. `[toolkit]` (`sdk/test/idempotency.test.mjs`,
+write in doubt. A `Headers` object takes the spaces around a value off before the SDK reads it. `[toolkit]` (`sdk/test/idempotency.test.mjs`,
 `sdk/test/client.test.mjs`, `sdk/test/formal-preflight.test.mjs`)
 
 The CLI accepts an `--idempotency-key` of printable ASCII only (U+0020 to

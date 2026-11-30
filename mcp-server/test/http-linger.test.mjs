@@ -340,7 +340,7 @@ for (const [label, text] of Object.entries({
     assert.equal(caller.text.match(/HTTP\/1\.1 /g).length, 1);
   });
 
-  test(`a caller that was not admitted is held for the time bound only when the end of this side does not leave behind ${label}`, { timeout: 30_000 }, async t => {
+  test(`a caller that was not admitted is held no longer than the time bound when the end of this side does not leave behind ${label}`, { timeout: 30_000 }, async t => {
     const { server } = await fixture(t);
     const sockets = accepted(t);
     const caller = client(t, server);

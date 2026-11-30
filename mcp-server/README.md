@@ -397,16 +397,18 @@ npx --yes plaky115-mcp --transport http --host 0.0.0.0 \
   - when it sends more, or for longer, than these bounds before it reads;
   - when the last request the listener served on the connection was not
     admitted, or was still being read when the connection ended, whatever
-    bearer it carried. That connection closes at once, so nobody holds one open
-    without a bearer of their own;
+    bearer it carried. That connection closes as soon as what was written to it
+    has left;
   - when it sends a `CONNECT`;
-  - during a shutdown, which closes a kept-alive connection as soon as its last
-    response is written, an SSE response always among them, an idle one when it
-    begins, and any other after at most 10 seconds. A caller that sends nothing
-    behind its request reads the response then too.
+  - during a shutdown. It closes an idle connection when it begins, a kept-alive
+    one, that of every SSE response among them, as soon as no request is in
+    flight on any connection, and every other after at most 10 seconds. A caller
+    that has read what came before and sends nothing behind its request reads the
+    response then too.
   Any other connection closes as soon as what was written to it has left. A
-  caller that reads none of it holds its connection until it leaves or a shutdown
-  ends, with or without a bearer.
+  caller that reads none of it keeps its connection, with or without a bearer,
+  until it leaves, a request that is still arriving runs out of time, or a
+  shutdown closes it.
 - **Cancellation.** Closing the connection before the response completes
   cancels that request. An in-flight Plaky read is aborted and a write that
   has not been dispatched is not sent. A write that was already dispatched
