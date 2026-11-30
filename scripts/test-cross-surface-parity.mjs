@@ -545,6 +545,16 @@ function uploadHeader(fileName, written = fileName) {
   return { ...uploadName(fileName, "accept"), disposition: `form-data; name="file"; filename="${written}"` };
 }
 
+// The media type both surfaces send for the part, a refusal by both, or the two they send.
+function uploadType(given, sent) {
+  return {
+    name: `uploadItemFile media type ${JSON.stringify(given)}`, operationId: "uploadItemFile",
+    expect: sent === undefined ? "reject" : typeof sent === "string" ? "accept" : differs("capital letters in a media type parameter"),
+    ...(sent === undefined ? {} : { contentType: typeof sent === "string" ? { mcp: sent, cli: sent } : sent }),
+    mcp: { fileBase64: uploadBytes, fileName: "note.txt", contentType: given }, cli: ["--file", UPLOAD, "--filename", "note.txt", "--content-type", given],
+  };
+}
+
 // The CLI receives the JSON text and MCP receives what a JSON client would
 // decode from it. options.mcpBody replaces that decoding where a JavaScript
 // number cannot hold the value, options.wire states the upstream body, and
@@ -576,6 +586,17 @@ const anywhere = (value, test) => test(value) || value !== null && typeof value 
 const holdsInexactInteger = (value) => anywhere(value, (member) => typeof member === "number" && Number.isInteger(member) && !Number.isSafeInteger(member));
 const holdsOwnProto = (value) => anywhere(value, (member) => member !== null && typeof member === "object" && Object.hasOwn(member, "__proto__"));
 const jsonDepth = (value) => value !== null && typeof value === "object" ? 1 + Math.max(0, ...Object.values(value).map(jsonDepth)) : 0;
+// The exact values of the numbers in a JSON text, in order. JSON.parse would compare the nearest doubles, which
+// are equal for texts that state different numbers.
+const exactNumbers = (text) => (text.match(/"(?:[^"\\]|\\.)*"|-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?/g) ?? [])
+  .filter((token) => token[0] !== '"').map((token) => {
+    const [, sign, whole, fraction = "", exponent = "0"] = /^(-?)(\d+)(?:\.(\d+))?(?:[eE]([+-]?\d+))?$/.exec(token);
+    const digits = (whole + fraction).replace(/^0+/, "");
+    const significant = digits.replace(/0+$/, "");
+    // A zero has one value, whatever its sign and exponent.
+    return significant === "" ? "0" : `${sign}${significant}e${BigInt(exponent) - BigInt(fraction.length) + BigInt(digits.length - significant.length)}`;
+  });
+const sameExactNumbers = (left, right) => JSON.stringify(exactNumbers(left)) === JSON.stringify(exactNumbers(right));
 const STATED_DIFFERENCES = Object.freeze({
   "integer beyond 2^53 - 1": {
     reason: "MCP receives the number already rounded to a double and refuses it anywhere in a body; the CLI reads the digits and sends them as written, or as the exact integer where it is an ID",
@@ -614,8 +635,15 @@ const STATED_DIFFERENCES = Object.freeze({
     decisions: { mcp: "accept", cli: "accept" },
     // The two texts differ, and differ only in how a number is spelled.
     holds: (probe) => probe.wireText.cli === probe.text && probe.wireText.mcp === JSON.stringify(JSON.parse(probe.text))
-      && probe.wireText.mcp !== probe.wireText.cli,
+      && probe.wireText.mcp !== probe.wireText.cli && sameExactNumbers(probe.wireText.mcp, probe.wireText.cli),
     readme: "a number outside an ID that JavaScript would spell another way",
+  },
+  "digits a double drops": {
+    reason: "MCP receives the nearest double, cannot see that digits were dropped, and sends the double; the CLI sends the digits the caller wrote",
+    decisions: { mcp: "accept", cli: "accept" },
+    holds: (probe) => probe.wireText.cli === probe.text && probe.wireText.mcp === JSON.stringify(JSON.parse(probe.text))
+      && !sameExactNumbers(probe.wireText.mcp, probe.wireText.cli),
+    readme: "a number outside an ID with digits a double drops",
   },
   "string escape": {
     reason: "both send the same string: Go's JSON encoder writes <, >, &, U+2028 and U+2029 as \\u escapes, JSON.stringify writes the characters",
@@ -633,6 +661,12 @@ const STATED_DIFFERENCES = Object.freeze({
       && sortKeys(probe.wireText.cli) === sortKeys(probe.wireText.mcp),
     readme: "an object whose keys are not in sorted order",
   },
+  "capital letters in a media type parameter": {
+    reason: "both send the same media type, but a JavaScript Blob, which carries the file for MCP, lower-cases all of it; the CLI writes the part header itself and keeps the letters of a parameter value",
+    decisions: { mcp: "accept", cli: "accept" },
+    holds: (probe) => probe.contentType.mcp !== probe.contentType.cli && probe.contentType.mcp === probe.contentType.cli.toLowerCase(),
+    readme: "capital letters in the value of a media type parameter",
+  },
   // The one class that is not about reading text: a flag value from an unset
   // shell variable is an empty entry, so the CLI refuses it on every list flag.
   "empty entry in a list of strings": {
@@ -647,7 +681,7 @@ const differs = (name) => {
   return Object.freeze({ differs: name });
 };
 // The classes whose rows are sent by both surfaces with a different JSON text.
-const TEXT_CLASSES = ["number spelling", "string escape", "object key order"];
+const TEXT_CLASSES = ["number spelling", "digits a double drops", "string escape", "object key order"];
 
 // JSON text with the members of every object sorted by key and nothing else
 // changed: each string and number keeps the characters it was written with.
@@ -705,9 +739,9 @@ const inexact = (operationId, name, text) => jsonBody(operationId, name, text, E
 // A body with an own __proto__ key, which the CLI sends as written.
 const proto = (operationId, name, text) => jsonBody(operationId, name, text, differs("own __proto__ key"), { wireText: text });
 // A number in a position that is not an ID: the value of one field.
-const spelled = (literal) => {
+const spelled = (literal, difference = "number spelling") => {
   const text = `{"value":${literal}}`;
-  return jsonBody("updateItemField", `value ${literal} as a JSON number`, text, differs("number spelling"),
+  return jsonBody("updateItemField", `value ${literal} as a JSON number`, text, differs(difference),
     { wireText: { mcp: JSON.stringify(JSON.parse(text)), cli: text } });
 };
 const nested = (levels) => `{"value":${"[".repeat(levels - 1)}${"]".repeat(levels - 1)}}`;
@@ -973,6 +1007,13 @@ const TEXT_PROBES = [
   spelled("-0"),
   spelled("1.50"),
   spelled("[1.0,2.50]"),
+  spelled("0.12345678901234567890123", "digits a double drops"),
+  spelled("1.0000000000000000001", "digits a double drops"),
+  spelled("1e-400", "digits a double drops"),
+  spelled("4.9406564584124654e-324", "digits a double drops"),
+  spelled("[1,0.30000000000000000000001]", "digits a double drops"),
+  fieldValue("numbers a double states as written", '{"value":[0.1,5e-324,1.5e-7,9007199254740991]}', "accept",
+    { wireText: '{"value":[0.1,5e-324,1.5e-7,9007199254740991]}' }),
   jsonBody("updateItemFields", "one field stated twice", '{"string-1":"a","string-1":"b"}', differs("repeated object key"),
     { wire: { "string-1": "b" } }),
   fieldValue("a key stated twice inside the value", '{"value":{"a":1,"a":2}}', differs("repeated object key"), { wire: { value: { a: 2 } } }),
@@ -1065,6 +1106,23 @@ const DECISION_PROBES = [
   uploadHeader("a b;c=d.txt"),
   uploadHeader("100%25.txt"),
   uploadHeader("utf-8''name.txt"),
+  uploadType("text/plain", "text/plain"),
+  uploadType("TEXT/PLAIN ; Charset=utf-8", "text/plain;charset=utf-8"),
+  uploadType('text/plain; name="Report.PDF"', { mcp: 'text/plain;name="report.pdf"', cli: 'text/plain;name="Report.PDF"' }),
+  uploadType("text/plain; charset=UTF-8", { mcp: "text/plain;charset=utf-8", cli: "text/plain;charset=UTF-8" }),
+  uploadType('text/plain; b="x;y"; a=1; a=2', 'text/plain;b="x;y";a=1;a=2'),
+  uploadType("text/plain; title*0=a; title*1=b", "text/plain;title*0=a;title*1=b"),
+  uploadType('text/plain; q="a\\"b"', 'text/plain;q="a\\"b"'),
+  uploadType(" text/plain ", "text/plain"),
+  uploadType("text/plain;"),
+  uploadType("text/plain; charset"),
+  uploadType("text/plain; a=b c"),
+  uploadType('text/plain; a="b'),
+  uploadType("text /plain"),
+  uploadType("text/plain/x"),
+  uploadType("text"),
+  uploadType(" "),
+  uploadType('text/plain; name="café"'),
   // An empty file name or media type is not the default of either surface.
   uploadName("", "reject"),
   {
@@ -1156,10 +1214,21 @@ test("every stated difference between raw CLI and raw MCP belongs to a declared 
       "updateItemField value 1.50 as a JSON number",
       "updateItemField value [1.0,2.50] as a JSON number",
     ],
+    "digits a double drops": [
+      "updateItemField value 0.12345678901234567890123 as a JSON number",
+      "updateItemField value 1.0000000000000000001 as a JSON number",
+      "updateItemField value 1e-400 as a JSON number",
+      "updateItemField value 4.9406564584124654e-324 as a JSON number",
+      "updateItemField value [1,0.30000000000000000000001] as a JSON number",
+    ],
     "string escape": ["updateItemField a string with <, >, & and the line separators"],
     "object key order": [
       "updateItemField keys out of order, written with whitespace",
       "updateItemFields fields out of order",
+    ],
+    "capital letters in a media type parameter": [
+      'uploadItemFile media type "text/plain; name=\\"Report.PDF\\""',
+      'uploadItemFile media type "text/plain; charset=UTF-8"',
     ],
     "empty entry in a list of strings": ["listUsers emails with one empty entry"],
   });
@@ -1225,9 +1294,11 @@ describe("raw CLI and raw MCP reach the same decision", () => {
       // A class that names its refusal is refused for that reason and no other.
       const { mcpSays } = STATED_DIFFERENCES[probe.expect.differs] ?? {};
       if (mcpSays) assert.match(mcp.said, mcpSays);
-      // Rows of the one class that differs in text alone carry the same number: -0 and 0, 1.0 and 1.
-      const sameNumbers = probe.expect.differs === "number spelling";
-      const sent = (request) => sameNumbers ? { ...request, body: JSON.parse(JSON.stringify(request.body)) } : request;
+      // Rows of the two classes of numbers parse to the same doubles, but for the sign of a zero. The exact
+      // values are compared by the class.
+      const sameNumbers = ["number spelling", "digits a double drops"].includes(probe.expect.differs);
+      const sent = (request) => sameNumbers ? { ...request, body: JSON.parse(JSON.stringify(request.body)) }
+        : probe.contentType ? { ...request, body: { ...request.body, contentType: undefined } } : request;
       for (const [surface, result] of [["MCP", mcp], ["CLI", cli]]) {
         assert.equal(result.requests.length, result.decision === "accept" ? 1 : 0,
           `${surface} ${result.decision} with ${result.requests.length} upstream requests`);
@@ -1253,6 +1324,9 @@ describe("raw CLI and raw MCP reach the same decision", () => {
         for (const result of [mcp, cli]) {
           if (result.decision === "accept") assert.deepEqual(result.requests[0].queryPairs, probe.query);
         }
+      }
+      if (probe.contentType !== undefined) {
+        assert.deepEqual({ mcp: mcp.requests[0].body.contentType, cli: cli.requests[0].body.contentType }, probe.contentType);
       }
       if (probe.disposition !== undefined) {
         assert.deepEqual({ mcp: mcp.requests[0].body.disposition, cli: cli.requests[0].body.disposition },

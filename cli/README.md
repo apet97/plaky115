@@ -163,7 +163,7 @@ A number that is not an ID is sent with the digits as written (`1.50` stays
 `1.50`), and a number whose value is outside the range of a double (`1e400`,
 `-1e999`) is refused before any request, as raw MCP and the SDK refuse it. An empty value of
 a flag that can be repeated (`--emails ""`, `--expand ""`, `--user-id ""`) is
-refused, so an unset shell variable cannot stand for "no filter" or "no
+refused, so a quoted unset shell variable cannot stand for "no filter" or "no
 subscribers". The cross-surface parity table
 (`scripts/test-cross-surface-parity.mjs`) compares each raw command with its
 raw MCP tool and states every case in which the two differ: an integer beyond
@@ -179,11 +179,16 @@ levels, which the CLI refuses and the raw MCP tool does not; a body larger
 than 16 MiB, which the CLI refuses and the raw MCP tool does not; a number
 outside an ID that JavaScript would spell another way
 (`1.0`, `1E2`, `100.00`, `-0`), which both send as the same number, the CLI as
-written and raw MCP as `1`, `100`, `100` and `0`; a string that holds `<`, `>`,
+written and raw MCP as `1`, `100`, `100` and `0`; a number outside an ID with
+digits a double drops (`0.12345678901234567890123`, `1e-400`), which the CLI
+sends as written and raw MCP as the nearest double, because it receives no
+other (`0.12345678901234568`, `0`); a string that holds `<`, `>`,
 `&`, U+2028 or U+2029, which both send as the same string, the CLI with those
 five written as `\u` escapes; an object whose keys are not in sorted order,
 which both send as the same object, the CLI with the keys sorted and raw MCP in
-the order its client's object holds them; an empty entry in a list of plain
+the order its client's object holds them; capital letters in the value of a
+media type parameter (`name="Report.PDF"`), which the CLI sends as given and raw
+MCP in lower case, because a JavaScript Blob carries it so; an empty entry in a list of plain
 strings (`--emails ""`), which the CLI refuses and raw MCP sends as `emails=`.
 In every other row of the table the two reach the same decision and send the
 same request, compared as JSON text with the keys of each object sorted.

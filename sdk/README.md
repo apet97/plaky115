@@ -152,7 +152,8 @@ holds `undefined`, a function or a symbol is left out.
 
 A write body is serialized once. Every check reads that frozen JSON copy and
 the copy is what is sent, so a getter or a `toJSON` method cannot show a check
-one value and the API another.
+one value and the API another. A number made with `JSON.rawJSON` is sent with
+the digits it was written with, also where a double would not hold them.
 
 A string with an unpaired surrogate (`"a\ud800b"`) is not well-formed Unicode,
 and encoders disagree about it: `JSON.stringify` writes an escape, while URLs,
@@ -161,9 +162,11 @@ request, with a `TypeError`, in a JSON body or dry-run plan (string values and
 property names), a request path or path segment, a query name or value, and a
 raw string body. An upload file name is refused with `UploadValidationError`.
 Use `text.toWellFormed()` first if replacing the surrogate is what you want.
-An upload `contentType` with a character outside printable ASCII is refused
-with `UploadValidationError` (`invalid-media-type`), because the multipart part
-would otherwise be sent as `application/octet-stream`. Spaces around the `;` of
+A `Blob` lower-cases its whole media type, so an upload `contentType` is sent in
+lower case, the value of a parameter included. One with a character outside
+printable ASCII is refused with `UploadValidationError`
+(`invalid-media-type`), because the multipart part would otherwise be sent as
+`application/octet-stream`. Spaces around the `;` of
 a parameter are optional, and one spelling is sent: `text/plain ; charset=utf-8`
 goes out as `text/plain;charset=utf-8`.
 

@@ -52,8 +52,8 @@ file-name rule, which allows at most 255 UTF-8 bytes. `[toolkit]`
 (`scripts/test-cross-surface-parity.mjs`)
 
 The same check refuses a body the surface could not send as it was written:
-a string or property name that is not well-formed Unicode, and a number that
-no double holds. Both are refused before any request on the SDK, raw and
+a string or property name that is not well-formed Unicode, and a number
+outside the range of a double. Both are refused before any request on the SDK, raw and
 curated MCP and the CLI, and neither is repaired. See
 [Text that is not well-formed Unicode](#text-that-is-not-well-formed-unicode)
 and [Numbers a double cannot hold](#numbers-a-double-cannot-hold). `[toolkit]`
@@ -177,9 +177,12 @@ parameter sent in the order and with the value given. `[toolkit]`
 `cli/internal/plakydx/malformed_text_test.go`,
 `cli/internal/plakysdk/text_test.go`) The SDK and the MCP server refuse an
 upload media type with a character outside printable ASCII as well, and accept
-spaces before the `;` of a parameter.
+spaces before the `;` of a parameter. They send the file as a JavaScript Blob,
+which lower-cases the whole media type, the value of a parameter included
+(`name="Report.PDF"` is sent as `name="report.pdf"`); the CLI keeps it.
 `[toolkit]` (`sdk/test/item-files.test.mjs`,
-`mcp-server/test/formal-results.test.mjs`)
+`mcp-server/test/formal-results.test.mjs`,
+`scripts/test-cross-surface-parity.mjs`)
 
 ### Repeating a write
 
@@ -553,7 +556,7 @@ field definition carries `{linkedAttributeKey, mode}`; the one observed named a
 
 ### Numbers a double cannot hold
 
-JSON text can spell a number that no IEEE double holds, such as `1e400`. These
+JSON text can spell a number outside the range of an IEEE double, such as `1e400`. These
 bodies were sent to `updateItemField` on a `NUMBER` field as hand-written JSON
 text: `[live 2026-11-29]`
 
@@ -567,12 +570,12 @@ text: `[live 2026-11-29]`
 One accepted write therefore left an item on which the read with its fields
 and each of the four field writes tried afterwards failed; the delete
 succeeded. Whether such an item recovers was not observed. This is the strongest reason
-for the toolkit policy: no surface sends a number that no double holds, `NaN` or
-`Infinity`, and each refuses the body before any request. `[toolkit]`
+for the toolkit policy: no surface sends a number outside the range of a double,
+`NaN` or `Infinity`, and each refuses the body before any request. `[toolkit]`
 
 | Surface | What refuses it | Result | Backing test |
 | --- | --- | --- | --- |
-| SDK | A JavaScript caller cannot write `1e400`; the value it holds is `Infinity`, and `JSON.stringify` would write `null`, which the API reads as a request to clear the value. The body encoder (`stringifyJsonBody` in `sdk/src/runtime/internal/request-builders.ts`), which serializes every JSON request body and every dry-run plan snapshot, refuses `NaN` and `Infinity` at any depth with a `TypeError`. | The call rejects before the request interceptor and `fetch`. `bulkUpdateItems` records that entry as failed and unattempted and keeps the completed entries before it. | `sdk/test/client.test.mjs` ("a JSON body with a non-finite number is refused before any request", "bulkUpdateItems reports a non-finite number as failed and unattempted and keeps the completed prefix"), `sdk/test/formal-preflight.test.mjs` |
+| SDK | A JavaScript number cannot be `1e400`; the value is `Infinity`, and `JSON.stringify` would write `null`, which the API reads as a request to clear the value. The body encoder (`stringifyJsonBody` in `sdk/src/runtime/internal/request-builders.ts`), which serializes every JSON request body and every dry-run plan snapshot, refuses `NaN` and `Infinity`, and a `JSON.rawJSON("1e400")`, at any depth with a `TypeError`. | The call rejects before the request interceptor and `fetch`. `bulkUpdateItems` records that entry as failed and unattempted and keeps the completed entries before it. | `sdk/test/client.test.mjs` ("a JSON body with a non-finite number is refused before any request", "bulkUpdateItems reports a non-finite number as failed and unattempted and keeps the completed prefix"), `sdk/test/formal-preflight.test.mjs` |
 | MCP, raw and curated | The client's JSON parser reads `1e400` as `Infinity`. `exactJson` tests integers only and passes it; the SDK encoder that every tool sends its body through, and that snapshots every plan, then refuses it. | A write tool returns a failed receipt with `attempted: false`. `plaky_plan_mutation` returns an error and no plan. | `mcp-server/test/http.test.mjs` ("a JSON number that overflows to Infinity is refused unattempted, never planned or sent as null"), `mcp-server/test/formal-results.test.mjs` ("a tool body that cannot be sent as written is refused before any request") |
 | CLI | The strict JSON reader in `cli/internal/plakydx/helpers.go`, which every `--body` (inline, `@file`, `@-`) and every `items-bulk-update` entry passes through, refuses a number whose value is infinite as a double and names its JSON pointer, never the number. A finite number keeps the digits as written. | Exit status 1 and no request. One such entry refuses a whole bulk file, in a `--dry-run` too. | `cli/internal/cli/nonfinite_number_test.go` |
 
@@ -598,7 +601,7 @@ only one of them still holds the digits the caller wrote. `[toolkit]`
 | --- | --- | --- |
 | Raw CLI | Sends the digits exactly. `--body` is decoded without converting numbers. | `cli/internal/cli/raw_table_test.go` |
 | MCP, raw and curated | Refuses before any request. The JSON parser has already rounded the number, so the tool cannot send what was written. | `mcp-server/test/exact-body.test.mjs` |
-| SDK | Sends what the JavaScript number holds, `9007199254740992` here. The rounding happened in the caller's program, before the SDK was called. | `sdk/test/client.test.mjs` |
+| SDK | Sends what the JavaScript number holds, `9007199254740992` here. The rounding happened in the caller's program, before the SDK was called. A value made with `JSON.rawJSON("9007199254740993")`, or returned by a `toJSON` method, is sent with its digits. | `sdk/test/client.test.mjs`, `sdk/test/formal-preflight.test.mjs` |
 
 The MCP rule covers every number in a raw tool `body` and in the `input` of
 `plaky_plan_mutation` and `plaky_execute_mutation_workflow`, at any depth: a
@@ -607,9 +610,13 @@ validation error that says it cannot be carried exactly through JSON in this
 server. The result is a failed receipt with `attempted: false`, no request is
 made and no plan is returned. Every double at or beyond 2^53 is
 integer-valued, so `1e21` and `1e308` are refused as well, although JSON would
-have carried those two unchanged. A fraction, a safe integer and a decimal
-string are sent as given, and identifier positions already take a canonical
-decimal string. `[toolkit]` (`mcp-server/test/exact-body.test.mjs`) A `NUMBER`
+have carried those two unchanged. A safe integer and a decimal string are sent
+as given, and identifier positions already take a canonical decimal string.
+`[toolkit]` (`mcp-server/test/exact-body.test.mjs`) A fraction, or a number with
+an exponent, is sent as the double the parser read. Digits a double drops
+(`0.12345678901234567890123`, `1e-400`) are gone before the tool sees the value
+and cannot be refused, where the CLI sends them as written. `[toolkit]`
+(`scripts/test-cross-surface-parity.mjs`, class "digits a double drops") A `NUMBER`
 field accepts a numeric string. `[live 2026-11-29]` Whether a numeric string
 above 2^53 is stored exactly is `[unverified]`.
 

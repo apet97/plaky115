@@ -135,7 +135,8 @@ change it, regenerate, and review the complete drift.
   worst report row (`4` ambiguous, `3` rejected, `1` nothing sent).
 - A value the caller gave is sent as given or refused, never dropped: every
   surface refuses `1e400`, MCP tools refuse an own `__proto__` key and an
-  integer outside the safe range, the SDK refuses binary data, an object JSON
+  integer outside the safe range (a fraction arrives at MCP as the nearest
+  double, which the tool cannot tell from the digits given), the SDK refuses binary data, an object JSON
   would send as `{}` although it holds something, and a header HTTP cannot
   carry (an object property that is `undefined`, a function or a symbol is left
   out, as JSON leaves it out), and the CLI refuses an empty value of a text

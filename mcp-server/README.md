@@ -97,8 +97,15 @@ and the `input` of `plaky_plan_mutation`, `plaky_execute_read_workflow` and
   the digits the caller wrote are gone. Every double at or beyond 2^53 is
   integer-valued, so `1e21` is refused too. The error says the integer cannot
   be carried exactly through JSON in this server and to send it as a decimal
-  string where the API accepts one. A safe integer, a fraction and a decimal
-  string are sent as given.
+  string where the API accepts one. A safe integer and a decimal string are
+  sent as given.
+
+A fraction or a number with an exponent is sent as the double the JSON parser
+read, which is the number given when a double holds it (`0.1`, `1.50` as `1.5`).
+Digits beyond a double are dropped by the parser before a tool sees the value
+(`0.12345678901234567890123` arrives as `0.12345678901234568`, `1e-400` as `0`),
+and the tool cannot tell that they were there: send such a number as a decimal
+string where the API accepts one.
 
 Each finding is a validation error that names its path, such as
 `body.__proto__` or `input.updates.0.body.Estimate`. The outcome is the same
@@ -207,7 +214,8 @@ dot segment, a slash or backslash, a control character, or a `name` over 255
 UTF-8 bytes is rejected before any request.
 `contentType` must be a media type (`type/subtype` with optional
 `;name=value` parameters) in printable ASCII, U+0020 to U+007E, once
-whitespace around it is trimmed. Any other character, such as the `é` in
+whitespace around it is trimmed. A JavaScript Blob carries it and lower-cases
+all of it, the value of a parameter included. Any other character, such as the `é` in
 `text/plain; name="café"`, is refused in preflight as an invalid media type
 (`code: "invalid-media-type"`, `path: "contentType"`, `attempted: false`)
 instead of being uploaded as `application/octet-stream`; the `itemFiles.upload`
