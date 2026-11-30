@@ -1108,6 +1108,32 @@ test("headers that are no headers are refused without a quote, and what is judge
       const { sent, error } = await run(place, headers);
       assert.deepEqual([error, sent[0]?.get("x-team"), sent[0]?.get("x-more")], [undefined, "2", "1"], place);
     }
+    // An idempotency key is judged whatever it was given in. Clients do not agree on the bytes of these.
+    for (const key of ["caf\u00e9", "a\tb", "a\u0080b", "a\u007fb"]) {
+      for (const headers of [new Headers({ "Idempotency-Key": key }), new Map([["Idempotency-Key", key]]), { "Idempotency-Key": key }, [["idempotency-key", key]]]) {
+        const { dispatched, sent, error } = await run(place, headers);
+        const where = `${place} ${JSON.stringify(key)} ${headers.constructor.name}`;
+        assert.match(String(error), /^TypeError: idempotencyKey must be printable ASCII/, where);
+        assert.ok(!inspect(error).includes(key), where);
+        assert.deepEqual([dispatched, sent.length], [0, 0], where);
+      }
+    }
+    // A Headers has taken the spaces off already, and an empty value in one counts as in any other source.
+    const taken = await run(place, new Headers({ "Idempotency-Key": " a ", "X-Team": "a\tb\u00e9" }));
+    assert.deepEqual([taken.error, taken.sent[0]?.get("idempotency-key"), taken.sent[0]?.get("x-team")], [undefined, "a", "a\tb\u00e9"], place);
+    const empty = await run(place, new Headers({ "Idempotency-Key": "", "X-Team": "1" }));
+    assert.deepEqual([empty.error, empty.sent[0]?.get("idempotency-key"), empty.sent[0]?.get("x-team")], [undefined, place === "interceptor" ? "" : null, "1"], place);
+    // A Headers is read once as well, and fetch is given what was judged and not the caller's own.
+    let passes = 0;
+    class Shifting extends Headers {
+      *[Symbol.iterator]() { yield ["x-team", passes++ === 0 ? "first" : "a\u0001b"]; }
+      entries() { return this[Symbol.iterator](); }
+      forEach(visit) { for (const [name, value] of this) visit(value, name, this); }
+      get() { return "a\u0001b"; }
+    }
+    const given = new Shifting();
+    const once = await run(place, given);
+    assert.deepEqual([once.error, passes, once.sent[0]?.get("x-team")], [undefined, 1, "first"], place);
     // HTTP drops the spaces around a value, so a key that has them would not be sent as given.
     for (const headers of [{ "Idempotency-Key": " a" }, { "idempotency-key": "a " }, [["IDEMPOTENCY-KEY", "a "]], new Map([["Idempotency-Key", " a"]])]) {
       const { dispatched, sent, error } = await run(place, headers);

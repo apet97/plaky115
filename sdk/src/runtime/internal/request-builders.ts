@@ -101,10 +101,10 @@ export function assertDispatchableHeaders(init: RequestInit): void {
 // Reads a source once, as text, because a list or a pair in it may be an iterator, a property may be a getter and a
 // value may answer differently each time. The platform then refuses what it would have refused in the source. The
 // runtimes differ in whether they read a property that is not enumerable. It is read here, since leaving it out
-// would drop a header that was given. The idempotency key is judged before the platform takes the spaces off it.
+// would drop a header that was given. The idempotency key is judged before the platform takes the spaces off it. A
+// Headers is a list of pairs like any other, whose platform has taken them off already.
 function readHeaders(source: unknown, assertKey: (value: string) => void): Headers {
   if (typeof source !== "object" || source === null) throw invalidHeaders();
-  if (source instanceof Headers) return platformHeaders(source);
   const pairs = Symbol.iterator in source
     ? Array.from(source as Iterable<unknown>, (pair) => {
       if (typeof pair !== "object" || pair === null || !(Symbol.iterator in pair)) throw invalidHeaders();

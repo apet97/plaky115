@@ -250,8 +250,9 @@ before any request. HTTP itself also allows a tab, DEL and U+0080 to U+00FF in
 a header, but clients do not agree on the bytes they send for them. The same
 rule applies to an `Idempotency-Key` supplied through `headers`, where a blank
 value removes the header and a value there takes precedence over
-`idempotencyKey`, and to one that a request interceptor sets in an object or a
-list of pairs, where an empty value is sent empty. On 2026-11-29 Plaky was observed not
+`idempotencyKey`, and to one that a request interceptor sets, where an empty
+value is sent empty. A `Headers` object takes the spaces around a value off
+before the SDK reads it. On 2026-11-29 Plaky was observed not
 to deduplicate on it: two `POST` requests that carried one key created two
 comments. The SDK therefore never retries a write, with or without a key. Treat
 the key as a request identifier for your own records, not as permission to
