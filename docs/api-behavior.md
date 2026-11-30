@@ -618,7 +618,7 @@ JSON text, one fresh item for each. Every write returned 200.
 | Value sent | Stored value, as code points |
 | --- | --- |
 | `"abc"` | U+0061 U+0062 U+0063 |
-| `a`, U+1F600 written as the escape pair `😀`, `b` | U+0061 U+1F600 U+0062 |
+| `a`, U+1F600 written as the escape pair `\ud83d\ude00`, `b` | U+0061 U+1F600 U+0062 |
 | The same three characters with U+1F600 as literal UTF-8 | U+0061 U+1F600 U+0062 |
 | `a`, a literal U+FFFD, `b` | U+0061 U+FFFD U+0062 |
 | `"a\ud800b"`, an unpaired high surrogate escape | U+0061 U+003F U+0062: the surrogate is stored as `?` |
@@ -689,7 +689,7 @@ them. The two SDK writers share their sorting and quoting code
 | A cell that starts with U+FEFF | Quoted. | Quoted. | Not quoted. |
 | A cell that starts with U+0085 | Not quoted. | Not quoted. | Quoted. |
 | A cell that is exactly `\.` | Not quoted. | Not quoted. | Quoted. |
-| U+2028 inside a string of an array or object cell | Written as the character. | Written as the character. | Written as ` `. |
+| U+2028 inside a string of an array or object cell | Written as the character. | Written as the character. | Written as the six characters `\u2028`. |
 
 CSV headers and string cells default to spreadsheet-safe mode. A leading apostrophe is
 added when the first non-space/tab character is `=`, `+`, `-`, or `@`, or when
@@ -843,8 +843,8 @@ spellings of a double quote were stored as `_`. `[live 2026-11-29]`
 Every surface writes the quoted form: `form-data; name="file";
 filename="<name>"`, with the name as raw UTF-8 and a double quote written as
 `%22`. The SDK and MCP send the part the platform's `FormData` serializes, and
-the Go client writes the same header by hand; it used to send a non-ASCII name
-in the `filename*` form and a quote with a backslash. `[toolkit]`
+the Go client writes the same header by hand, where Go's own multipart writer
+would escape a quote with a backslash. `[toolkit]`
 (`scripts/test-cross-surface-parity.mjs` compares the header raw MCP and the
 raw CLI send for an ASCII, an accented, a CJK and an astral name and for names
 with a quote, a semicolon and a percent sign, and the header the SDK sends for
@@ -895,6 +895,9 @@ statements above as their tags say.
   other characters are replaced, what is stored for a name with no extension
   or with several dots, and which name wins when a part states both `filename`
   and `filename*`, were not observed.
+- **An empty filter entry.** What `listUsers` returns for `emails=`, which the
+  raw MCP tool sends for `emails: [""]`; see
+  [Server-side filters](#server-side-filters).
 - **Rate limiting.** The 429 body and any `Retry-After` header.
 - **Tenant host.** Whether the generic host ever fails to route for an account,
   and the webhooks 404 on the tenant host, last observed in June 2026.

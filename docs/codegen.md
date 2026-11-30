@@ -123,6 +123,22 @@ before dispatch, matching the Zod schemas of the MCP raw tools. A
 comma-serialized array value is split before its entries are checked, so
 `--expand space,board` and two `--expand` flags behave the same.
 
+Neither generator emits code for metadata it does not understand.
+`requestDescriptorKeys` in `scripts/lib/codegen-common.mjs` lists every key an
+operation's `request` object may carry and says, for the CLI and for MCP,
+whether the generated code enforces it or ignores it and why. Both generators
+check each operation against that list before they write anything, so a
+descriptor added for one surface cannot reach the other unenforced, and an
+ignored key whose value the generated code assumes (`mediaType`, `rootKind`,
+`allowEmptyObject`) stops generation when the metadata states another value.
+The CLI generator also stops on a path or query parameter keyword the
+generated Go would not apply in full, such as `pattern`, `maxLength`,
+`multipleOf`, an exclusive bound or an array `maxItems`, and it enforces a
+required query parameter. The shared normalization stops both generators on a
+parameter outside the path and the query, on a `style` other than the one
+emitted for its location, and on an `explode` that is not a boolean.
+(`scripts/test-codegen-cli-v2.mjs`, `scripts/test-codegen-mcp-v2.mjs`)
+
 ## Pipeline
 
 ```
