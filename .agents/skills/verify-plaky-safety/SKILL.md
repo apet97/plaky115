@@ -126,7 +126,7 @@ At `02716f5`, both models and all twelve invariants were synced to the linear re
 
 ## Changes since the sync commit
 
-The tree diff from `09540ef` over the same paths touches eight files in three commits. Both installers, the generator and the metadata are unchanged. One model comment, of `CloseAfterOwedResponse`, names the close as it now stands; no transition, bound, invariant or control changed. Two independent reviewers read the range from `04b4d81` to `e5e7c13`, and these changes answer what they found.
+The tree diff from `09540ef` over the same paths touches eight files in four commits. Both installers, the generator and the metadata are unchanged. One model comment, of `CloseAfterOwedResponse`, names the close as it now stands; no transition, bound, invariant or control changed. Two independent reviewers read the range from `04b4d81` to `e5e7c13`, and these changes answer what they found.
 
 | Change | Commit | Classification | Evidence |
 | --- | --- | --- | --- |
@@ -135,6 +135,7 @@ The tree diff from `09540ef` over the same paths touches eight files in three co
 | A header source is copied once whatever it is, and a value or a pair that is no list is refused. `3fe0237` had made an array-like into a header named `undefined`. | `f1e1579` | Regression removed, no model change. `FailedBeforeSend`. | `sdk/test/client.test.mjs`. |
 | An idempotency key with spaces around it is refused. | `f1e1579` | No model change. `FailedBeforeSend`. | `formal-preflight`: the idempotency rows. |
 | `items.overrideSubscriptions` publishes both arrays as required again. `bc947a3` had made them optional in the published input schema, while a call without one was still refused in preflight. | `f1e1579` | No effect on dispatch. | `mcp-server/test/protocol.test.mjs` and `exact-body.test.mjs`. |
+| An upload plan and preview state the media type in lower case, as the Blob sends it. | `c0ceeb8` | No effect on dispatch. The bytes sent are unchanged. | `sdk/test/mutation-plans.test.mjs`, `mcp-server/test/protocol.test.mjs`. |
 | `itemFiles.upload` sends a given `contentType`, and a Unicode space around one is refused instead of dropped. | `98fbfe5` | No model change. `FailedBeforeSend`, or the part as given. | `sdk/test/item-files.test.mjs`. |
 
 ## Changes synced from `15c0ab7`
