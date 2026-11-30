@@ -369,17 +369,21 @@ BODY_KEYS = {
 }.freeze
 ID_KEYS = %w[type format].freeze
 
-def check_body_schema(raw_schema, spec, label, seen = [])
+# An ID is checked as a property of the body whose name ends in Id, and as an element of an array property of the body.
+def check_body_schema(raw_schema, spec, label, place = :body, seen = [])
   schema = fetch_ref(raw_schema, spec)
   raise ArgumentError, "#{label} must be a schema object" unless schema.is_a?(Hash)
-  return if seen.any? { |visited| visited.equal?(schema) }
+  return if seen.any? { |visited_place, visited| visited_place == place && visited.equal?(schema) }
 
-  seen += [schema]
+  seen += [[place, schema]]
   type = schema["type"]
   raise ArgumentError, "#{label} has a list of types, which is not supported" if type.is_a?(Array)
   raise ArgumentError, "#{label} has unsupported type #{type.inspect}" unless BODY_KEYS.key?(type)
 
-  allowed = type == "integer" && schema["format"] == "int64" ? ID_KEYS : BODY_KEYS.fetch(type)
+  id = type == "integer" && schema["format"] == "int64"
+  raise ArgumentError, "#{label} is an ID in a place no surface checks" if id && !%i[id element].include?(place)
+
+  allowed = id ? ID_KEYS : BODY_KEYS.fetch(type)
   items = type == "array" ? fetch_ref(schema["items"], spec) : nil
   allowed -= %w[uniqueItems] if items.is_a?(Hash) && items["format"] == "int64"
   unknown = schema.keys - allowed - DESCRIPTIVE_SCHEMA_KEYS - SCHEMA_EXTENSIONS
@@ -388,8 +392,13 @@ def check_body_schema(raw_schema, spec, label, seen = [])
     raise ArgumentError, "#{label} has unsupported additionalProperties: false"
   end
 
-  check_body_schema(schema["items"], spec, "#{label} items", seen) if type == "array"
-  schema.fetch("properties", {}).each { |name, property| check_body_schema(property, spec, "#{label} property #{name}", seen) }
+  inner = ->(of_body) { place == :body ? of_body : :nested }
+  check_body_schema(schema["items"], spec, "#{label} items", %i[id property].include?(place) ? :element : :nested, seen) if type == "array"
+  schema.fetch("properties", {}).each do |name, property|
+    check_body_schema(property, spec, "#{label} property #{name}", inner.call(name.end_with?("Id") ? :id : :property), seen)
+  end
+  additional = schema.fetch("additionalProperties", true)
+  check_body_schema(additional, spec, "#{label} additionalProperties", :nested, seen) unless additional == true
 end
 
 def multipart_parts(schema, spec)

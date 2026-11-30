@@ -690,11 +690,14 @@ class OperationMetadataV2Test < Minitest::Test
   # A shape that states one of those elsewhere would be dropped without a word.
   def test_a_request_body_shape_the_metadata_does_not_carry_stops_generation
     id = { "type" => "integer", "format" => "int64" }
-    body = lambda do |property: nil, root: {}|
+    body = lambda do |property: nil, root: {}, name: "value", media: "application/json"|
       spec = fixture("metadata-json.yaml")
       spec["components"]["schemas"]["Node"] = { "type" => "object", "properties" => { "child" => { "$ref" => "#/components/schemas/Node" } } }
-      spec.dig("paths", "/fixture/widgets/{widgetId}", "post")["requestBody"] = { "content" => { "application/json" => { "schema" => {
-        "type" => "object", "properties" => { "value" => property || {} }
+      spec["components"]["schemas"]["Ids"] = { "type" => "array", "items" => id, "uniqueItems" => true }
+      spec["components"]["schemas"]["Id"] = id
+      spec["components"]["schemas"]["Body"] = { "type" => "object", "properties" => { "parentId" => id, "child" => { "$ref" => "#/components/schemas/Body" } } }
+      spec.dig("paths", "/fixture/widgets/{widgetId}", "post")["requestBody"] = { "content" => { media => { "schema" => {
+        "type" => "object", "properties" => { name => property || {} }
       }.merge(root) } } }
       spec
     end
@@ -719,12 +722,47 @@ class OperationMetadataV2Test < Minitest::Test
       [{ property: { "type" => "array" } }, /property value items must be a schema object/],
       [{ property: { "type" => "null" } }, /property value has unsupported type "null"/],
       [{ property: { "const" => 1 } }, /property value has unsupported keyword const/],
-      [{ property: id.merge("minimum" => 1) }, /property value has unsupported keyword minimum/],
+      [{ name: "valueId", property: id.merge("minimum" => 1) }, /property valueId has unsupported keyword minimum/],
+      [{ name: "valueId", property: { "$ref" => "#/components/schemas/Id", "minimum" => 1 } }, /keyword minimum beside \$ref/],
       [{ property: { "type" => "array", "items" => id.merge("maximum" => 1) } }, /property value items has unsupported keyword maximum/],
       [{ property: { "type" => "array", "items" => id, "uniqueItems" => true } }, /property value has unsupported keyword uniqueItems/],
       [{ property: { "type" => "array", "items" => id, "minItems" => 1 } }, /property value has unsupported keyword minItems/],
+      [{ property: { "$ref" => "#/components/schemas/Ids" } }, /property value has unsupported keyword uniqueItems/],
+      [{ property: { "type" => "array", "items" => { "$ref" => "#/components/schemas/Id" }, "uniqueItems" => true } }, /property value has unsupported keyword uniqueItems/],
+      [{ property: { "type" => "array", "items" => { "type" => "string" }, "contains" => id } }, /property value has unsupported keyword contains/],
       [{ property: { "type" => "string", "contentEncoding" => "base64" } }, /property value has unsupported keyword contentEncoding/],
+      [{ media: "multipart/form-data", property: { "type" => "string", "format" => "binary", "const" => "x" } }, /multipart\/form-data request property value has unsupported keyword const/],
     ]
+    map = ->(schema) { { "type" => "object", "additionalProperties" => schema } }
+    refused += composed.map { |keyword, schemas| [{ property: map.call({ keyword => schemas }) }, /value additionalProperties has unsupported keyword #{keyword}/] }
+    refused += [
+      [{ property: map.call({ "type" => %w[string null] }) }, /value additionalProperties has a list of types/],
+      [{ property: map.call(map.call(false)) }, /value additionalProperties has unsupported additionalProperties: false/],
+      [{ property: map.call({ "$ref" => "#/components/schemas/Id", "minimum" => 1 }) }, /keyword minimum beside \$ref/],
+      [{ root: { "additionalProperties" => { "type" => "string", "const" => "x" } } }, /request additionalProperties has unsupported keyword const/],
+    ]
+    # An ID is checked as a property of the body named for one and as an element of an array property of the body.
+    inside = ->(name, schema) { { "type" => "object", "properties" => { name => schema } } }
+    ids = { "type" => "array", "items" => id }
+    refused += [
+      [{ property: id }, "property value"], [{ property: { "$ref" => "#/components/schemas/Id" } }, "property value"],
+      [{ property: map.call(id) }, "value additionalProperties"], [{ root: { "additionalProperties" => id } }, "request additionalProperties"],
+      [{ root: { "additionalProperties" => ids } }, "request additionalProperties items"],
+      [{ property: inside.call("innerId", id) }, "property value property innerId"], [{ property: inside.call("inner", ids) }, "property inner items"],
+      [{ property: { "type" => "array", "items" => inside.call("innerId", id) } }, "value items property innerId"],
+      [{ property: { "type" => "array", "items" => ids } }, "property value items items"],
+      [{ name: "valueId", property: { "$ref" => "#/components/schemas/Body" } }, "property valueId property parentId"],
+    ].map { |shape, place| [shape, /#{place} is an ID in a place no surface checks/] }
+    {
+      "request property child property parentId" => { "$ref" => "#/components/schemas/Body" },
+      "request items" => ids, "request" => id,
+    }.each do |place, schema|
+      spec = body.call
+      spec.dig("paths", "/fixture/widgets/{widgetId}", "post", "requestBody", "content", "application/json")["schema"] = schema
+      _stdout, stderr, status = run_generator_document(spec)
+      refute status.success?, place
+      assert_match(/#{place} is an ID in a place no surface checks/, stderr)
+    end
     refused.each do |shape, message|
       _stdout, stderr, status = run_generator_document(body.call(**shape))
       refute status.success?, shape.inspect
@@ -732,9 +770,11 @@ class OperationMetadataV2Test < Minitest::Test
     end
     [
       {}, { "type" => "string", "maxLength" => 3, "title" => "t" }, { "type" => "array", "uniqueItems" => true, "items" => { "type" => "object", "required" => ["x"], "properties" => { "x" => { "type" => "string" } } } },
-      { "type" => "object", "additionalProperties" => {} }, { "$ref" => "#/components/schemas/Node" },
-    ].each do |property|
-      _stdout, stderr, status = run_generator_document(body.call(property: property))
+      { "type" => "object", "additionalProperties" => {} }, { "$ref" => "#/components/schemas/Node" }, ids, { "type" => "array", "items" => { "$ref" => "#/components/schemas/Id" } },
+      map.call(map.call({ "type" => "string" })), map.call(true), [id, "valueId"], [ids, "valueId"],
+    ].each do |shape|
+      property, name = shape
+      _stdout, stderr, status = run_generator_document(body.call(property: shape.is_a?(Array) ? property : shape, name: shape.is_a?(Array) ? name : "value"))
       assert status.success?, stderr
     end
   end

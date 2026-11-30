@@ -65,8 +65,11 @@ may carry only the two schema extensions, `x-plaky115-evidence` and
 `OPERATION_EXTENSIONS` or `SCHEMA_EXTENSIONS` in the generator together with
 the code that reads it. (`scripts/test-operation-metadata-v2.rb`)
 
-A request body may use only the keywords in `BODY_KEYS`, at every depth. The
-surfaces check a required string, IDs, arrays of IDs and file names, and leave
+A request body may use only the keywords in `BODY_KEYS`, in its properties, in
+the elements of an array and in a schema under `additionalProperties`, at every
+depth. An int64 property of the body whose name does not end in `Id`, and an
+int64 anywhere but there and in an array property of the body, stops generation,
+because no surface would check it. The surfaces check a required string, IDs, arrays of IDs and file names, and leave
 the rest of a body to the API. Composition (`allOf`, `anyOf`, `oneOf`, `not`),
 `additionalProperties: false`, a list of types, a boolean schema, or a range on
 an ID stops generation, because it could hide an ID, a required property or a
