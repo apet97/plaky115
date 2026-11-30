@@ -59,7 +59,8 @@ SDK (`plaky115`):
 - A write method takes a plain object as its body: a class instance, or a
   `JSON.rawJSON` value as the whole body, is refused with a `TypeError`.
 - `headers` must be a `Headers`, a list of pairs or an object. A string, a
-  number or an array-like is refused with a `TypeError` that does not quote it.
+  number or a pair that is no list is refused with a `TypeError` that does not
+  quote it. Every own property of an object is read, once, as a header.
 - `JSON.stringify` of a `PlakyApiError` leaves out `url`, `headers` and `body`,
   which stay readable as properties.
 - Response types accept values the contract does not list. `UserShape.status`,
@@ -106,15 +107,16 @@ SDK (`plaky115`):
   Any other value, an empty string included, is refused with a `TypeError`
   that does not quote it, before the interceptor and before any request, in a
   dry run too. The same rule applies to an `Idempotency-Key` given through
-  `headers`, where a blank value removes the header. Other characters used to reach the wire as single Latin-1 bytes.
+  `headers`, where a blank value removes the header, and to one set by a request
+  interceptor. Other characters used to reach the wire as single Latin-1 bytes.
 
 CLI (`plaky115`):
 
 - Exit status `3` means the API request failed with no write left in doubt.
   Exit status `4` means a write was started and its outcome is unconfirmed.
   Both were `1` before; `1` remains for usage, validation, configuration and
-  local I/O errors. Exit status `141` means the reader of stdout closed it and
-  no write was sent.
+  local I/O errors. On macOS and Linux, exit status `141` means the reader of
+  stdout closed it and no write was sent.
 - `items-bulk-update` reports the worst outcome among its entries: `4` when any
   entry is ambiguous, `3` when the API rejected at least one and none is
   ambiguous, `1` when an entry was invalid or the run was cancelled between
@@ -205,8 +207,9 @@ MCP (`plaky115-mcp`):
   rounded value. Send a decimal string where the API accepts one.
 - `plaky_create_item` refuses a `groupId` that is no ID, the comment tools an
   empty `text`, `plaky_upload_item_file` the names `.` and `..`, and
-  `plaky_find` a `limit` above 1000. An input the tool's schema refuses is
-  answered with plain text and no structured `error`.
+  `plaky_find` a `limit` above 1000. An input the schema of a read tool
+  or of `plaky_plan_mutation` refuses is answered with plain text and no
+  structured `error`. A write tool answers with both, and with its receipts.
 - A mode and scope selection that mounts no tool (`--mode curated` without
   `--scope read`, or `--scope destructive` alone) is a usage error, on the
   command line and in `buildServer`, `createPlakyHttpHandler` and
@@ -366,8 +369,12 @@ MCP (`plaky115-mcp`):
   `test/fixtures/security/plaky-configured-key-cases.json` holds both toolkits
   to the same cases.
 - CLI: no error or report row prints a key the run was given, by flag, by either
-  environment variable or on stdin, also when the error precedes the reading of
-  the flags.
+  environment variable or on stdin, whether or not the key was accepted, also
+  when the error precedes the reading of the flags. An error that precedes the
+  reading of `--api-key-stdin` waits at most one second for that key. If it does
+  not arrive, the error leaves out every argument of at least 8 characters that
+  is no flag and no command. Nothing reads stdin after a write was sent. The rule
+  covers keys of at least 8 characters.
 - SDK: an invalid API key and rejected response bodies stay out of error
   messages, stacks and `util.inspect` output.
 - SDK: a request's own errors and request ID are redacted with its key however
