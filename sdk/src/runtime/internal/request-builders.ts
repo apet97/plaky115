@@ -71,12 +71,13 @@ export async function resolveHeaders(headers: HeaderProvider | undefined): Promi
 export function mergeHeadersInto(target: Headers, source?: HeadersInput): void {
   if (!source) return;
 
-  // Read before the platform does: its own error for a value it refuses quotes that value.
-  const entries: Iterable<readonly unknown[]> = Symbol.iterator in source ? source : Object.entries(source);
-  for (const [name, value] of entries) {
+  // Read before the platform does: its own error for a value it refuses quotes that value. The pairs are
+  // read once and handed on, because a source may be an iterator that cannot be read a second time.
+  const pairs: HeadersInput = Symbol.iterator in source ? Array.from(source as Iterable<[string, string]>) : source;
+  for (const [name, value] of Array.isArray(pairs) ? pairs : Object.entries(pairs)) {
     if (String(name).toLowerCase() === "idempotency-key") assertIdempotencyHeaderValue(String(value));
   }
-  new Headers(source).forEach((value, key) => {
+  new Headers(pairs).forEach((value, key) => {
     if (value === "") target.delete(key);
     else target.set(key, value);
   });

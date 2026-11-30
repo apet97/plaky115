@@ -166,6 +166,11 @@ test("every call that can carry an idempotency key is listed, and each sends a p
   await client.request(rawWrite, { ...options, headers: { "Idempotency-Key": "" }, idempotencyKey: "kept" });
   await client.request(rawWrite, { ...options, headers: { "Idempotency-Key": "  " } });
   assert.deepEqual(seen.keys.slice(-5), ["!~ raw", "runtime", "from headers", "kept", null]);
+  // Headers that can be read only once still arrive after the key among them has been checked.
+  const once = function* () { yield ["Idempotency-Key", "read once"]; };
+  await client.request(rawWrite, { ...options, headers: once() });
+  await client.request(rawWrite, { ...options, headers: () => new Map([["idempotency-key", "from a map"]]) });
+  assert.deepEqual(seen.keys.slice(-2), ["read once", "from a map"]);
 });
 
 test("an idempotency key that is blank or not printable ASCII is refused before the interceptor and dispatch, and never echoed", async () => {
