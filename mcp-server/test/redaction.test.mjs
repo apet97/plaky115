@@ -113,6 +113,26 @@ test("a raw tool error never returns the configured key the upstream reflected",
   }
 });
 
+test("an input refusal that names the configured key redacts it before it is cut to length", async () => {
+  mode = "data";
+  for (const padding of [0, 60, 100, 108, 112, 118, 121]) {
+    const name = "p".repeat(padding) + apiKey;
+    for (const [tool, args] of [
+      ["plaky_get_space", { spaceId: 1, [name]: 1 }],
+      ["plaky_create_item", { spaceId: 1, boardId: 2, body: {}, [name]: 1 }],
+      ["plaky_create_item", { spaceId: 1, boardId: 2, body: { [name]: 1e21 } }],
+      ["plaky_create_item", { spaceId: 1, boardId: 2, body: { fields: { [name]: { deep: 1e21 } } } }],
+    ]) {
+      const result = await callTool({ apiKey, scopes: ["read", "write"] }, tool, args);
+      const returned = JSON.stringify(result);
+      assert.equal(result.isError, true, returned);
+      for (let length = 8; length <= apiKey.length; length++) {
+        assert.ok(!returned.includes(apiKey.slice(0, length)), `${tool} with the key after ${padding} characters returns its first ${length}`);
+      }
+    }
+  }
+});
+
 test("a raw tool result never returns the configured key the upstream reflected", async () => {
   const result = await callGetSpace("data");
   assert.notEqual(result.isError, true);

@@ -325,7 +325,7 @@ function withAttemptDetails(detail: McpToolError, state: McpAttemptSnapshot | un
 
 function formatZodError(error: z.ZodError): string {
   return error.issues.slice(0, 8)
-    .map((issue) => `${issue.path.length > 0 ? issue.path.join(".").slice(0, 128) : "input"}: ${redact(issue.message).slice(0, 192)}`)
+    .map((issue) => `${issue.path.length > 0 ? redact(issue.path.join(".")).slice(0, 128) : "input"}: ${redact(issue.message).slice(0, 192)}`)
     .join("; ");
 }
 
