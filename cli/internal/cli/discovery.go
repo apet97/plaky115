@@ -28,6 +28,17 @@ func newFindCommand(getClient clientFactory) *cobra.Command {
 				return err
 			}
 			needle := strings.ToLower(query)
+			// Only an item search reads these three, and every search refuses
+			// a value an item search would refuse.
+			limit, _ := cmd.Flags().GetInt("limit")
+			if limit <= 0 {
+				return fmt.Errorf("--limit must be a positive integer")
+			}
+			page, _ := cmd.Flags().GetInt("page")
+			index, _ := cmd.Flags().GetInt("page-index")
+			if page < 1 || page > 2147483647 || index < 0 {
+				return fmt.Errorf("--page must be a positive int32 and --page-index must be non-negative")
+			}
 			ctx := cmd.Context()
 			switch typ {
 			case "space":
@@ -78,20 +89,11 @@ func newFindCommand(getClient clientFactory) *cobra.Command {
 				if err != nil {
 					return fmt.Errorf("--space-id and --board-id required when --type=item")
 				}
-				limit, _ := cmd.Flags().GetInt("limit")
 				if err := validateIDValues(
 					struct{ name, value string }{"space-id", spaceID},
 					struct{ name, value string }{"board-id", boardID},
 				); err != nil {
 					return err
-				}
-				if limit <= 0 {
-					return fmt.Errorf("--limit must be a positive integer")
-				}
-				page, _ := cmd.Flags().GetInt("page")
-				index, _ := cmd.Flags().GetInt("page-index")
-				if page < 1 || page > 2147483647 || index < 0 {
-					return fmt.Errorf("--page must be a positive int32 and --page-index must be non-negative")
 				}
 				c, err := getClient(cmd)
 				if err != nil {

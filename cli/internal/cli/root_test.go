@@ -932,7 +932,7 @@ func TestFindItemsReportsTruncationAtScanLimit(t *testing.T) {
 	out, err := executeRoot(t,
 		"--api-key", "from-flag",
 		"--server-url", server.URL,
-		"find", "--type", "item", "--query", "", "--space-id", "1", "--board-id", "2", "--limit", "1",
+		"find", "--type", "item", "--query", "first", "--space-id", "1", "--board-id", "2", "--limit", "1",
 	)
 	if err != nil {
 		t.Fatalf("find returned error: %v", err)

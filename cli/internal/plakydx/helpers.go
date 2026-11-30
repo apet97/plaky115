@@ -33,6 +33,11 @@ const (
 	MaxJSONDepth                 = 128
 )
 
+// EmptyValueAllowed is the annotation of a string flag whose empty value is a
+// value of its own. The root command refuses an empty value given to any other
+// string flag. The generator sets it where a parameter's schema admits "".
+const EmptyValueAllowed = "plaky115.empty-value-allowed"
+
 func (upload *openedUpload) Close() error {
 	if upload.close == nil {
 		return nil

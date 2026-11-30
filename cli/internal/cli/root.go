@@ -60,6 +60,9 @@ func newRootCommand(onWriteDispatch func()) (*cobra.Command, error) {
 		if err := validateRepeatedFlags(cmd); err != nil {
 			return err
 		}
+		if err := validateEmptyStringFlags(cmd); err != nil {
+			return err
+		}
 		return validateIdempotencyKeyFlag(cmd)
 	}
 
@@ -204,6 +207,22 @@ func validateRepeatedFlags(cmd *cobra.Command) error {
 	cmd.Flags().VisitAll(func(flag *pflag.Flag) {
 		list, repeated := flag.Value.(pflag.SliceValue)
 		if err == nil && repeated && slices.Contains(list.GetSlice(), "") {
+			err = fmt.Errorf("--%s: an empty value is not allowed", flag.Name)
+		}
+	})
+	return err
+}
+
+// validateEmptyStringFlags runs before every command, raw or curated, and
+// refuses an empty value given to a string flag. Read back, "" is also what a
+// flag that was not given holds, so the command would go on as if it had not
+// been: without the header, under the default name or server, with no filter.
+// A flag whose empty value is a value of its own carries the annotation
+// plakydx.EmptyValueAllowed, and its command tells the two apart by Changed.
+func validateEmptyStringFlags(cmd *cobra.Command) error {
+	var err error
+	cmd.Flags().VisitAll(func(flag *pflag.Flag) {
+		if err == nil && flag.Changed && flag.Value.Type() == "string" && flag.Value.String() == "" && flag.Annotations[plakydx.EmptyValueAllowed] == nil {
 			err = fmt.Errorf("--%s: an empty value is not allowed", flag.Name)
 		}
 	})

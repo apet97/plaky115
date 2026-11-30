@@ -123,14 +123,14 @@ func TestFindResumesWithFixedPageSize(t *testing.T) {
 		if size != 100 || page < 1 || page > 3 {
 			t.Fatalf("query %s", r.URL.RawQuery)
 		}
-		var data []map[string]int
+		var data []map[string]any
 		for i := (page - 1) * size; i < min(page*size, 205); i++ {
-			data = append(data, map[string]int{"id": i})
+			data = append(data, map[string]any{"id": i, "title": "item"})
 		}
 		raw, _ := json.Marshal(map[string]any{"data": data, "hasMore": page < 3})
 		return workflowResponse(200, string(raw)), nil
 	})
-	args := []string{"find", "--space-id", "1", "--board-id", "2", "--type", "item", "--query", ""}
+	args := []string{"find", "--space-id", "1", "--board-id", "2", "--type", "item", "--query", "item"}
 	var ids []int
 	run := func(extra ...string) (int, int) {
 		out, err := executeRoot(t, append(append([]string{}, args...), extra...)...)

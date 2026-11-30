@@ -192,6 +192,21 @@ integer flag, on raw commands and on curated ones (`--page`, `--page-index`,
 accepts only a canonical decimal integer: `0x10`, `0b1`, `1_0`, `010`, and `+1`
 are rejected.
 
+A flag that is given is sent, refused, or takes the effect its value names. It
+is never read as if it had not been given. An empty value of a text flag
+(`--idempotency-key ""`, `--filename ""`, `--content-type ""`, `--ranking ""`,
+`--query ""`, `--server-url ""`, `--timeout ""`, `--user-agent ""`) is refused
+before any request, on raw and curated commands alike, with
+`--<flag>: an empty value is not allowed`. An unset shell variable therefore
+cannot stand for "no header", "the default name", "the public API" or "every
+record". A zero given to an integer flag is sent where it is a value of the
+parameter (`--parent-id 0`, `--board-view-id 0`), refused where the range of
+the flag excludes it (`--page 0`, `--page-size 0`, `--limit 0`,
+`--max-items 0`, `--max-bytes 0`), and means what the flag says for
+`--page-index 0` (the first item, the default) and `--max-retries 0` (no
+retry). `find` checks `--page`, `--page-index` and `--limit` for every
+`--type`, although only an item search reads them.
+
 Text that is not well-formed Unicode is refused before any request and never
 repaired. That covers a JSON body (inline, `@file`, `@-`, or an
 `items-bulk-update` entry) whose string or property name has an escape in the
