@@ -309,6 +309,8 @@ test("a bounded array reports bad elements at their own index and leaves good on
   assert.deepEqual(schema.parse([]), []);
   assert.deepEqual(issues([good, {}, good, { name: 1 }, { name: "n", extra: 1 }]), ["1.name", "3.name", "4"]);
   assert.deepEqual(issues(Array(20).fill({})), Array.from({ length: 8 }, (_, index) => `${index}.name`));
+  assert.deepEqual(issues([good, ...Array(19).fill({})]), Array.from({ length: 8 }, (_, index) => `${index + 1}.name`));
+  assert.deepEqual(issues([{ extra: 1 }, { name: "n", one: 1 }]), ["0.name", "0", "1"]);
   assert.deepEqual(issues(Array(21).fill(good)), [""]);
   for (const value of [undefined, null, "text", {}, { 0: good, length: 1 }]) assert.deepEqual(issues(value), [""], String(value));
   assert.deepEqual(z.toJSONSchema(schema, { io: "input" }), z.toJSONSchema(z.array(z.strictObject({ name: z.string().min(1) })).max(20), { io: "input" }));
