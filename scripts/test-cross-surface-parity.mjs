@@ -1065,6 +1065,12 @@ const DECISION_PROBES = [
   uploadHeader("a b;c=d.txt"),
   uploadHeader("100%25.txt"),
   uploadHeader("utf-8''name.txt"),
+  // An empty file name or media type is not the default of either surface.
+  uploadName("", "reject"),
+  {
+    name: "uploadItemFile media type empty", operationId: "uploadItemFile", expect: "reject",
+    mcp: { fileBase64: uploadBytes, fileName: "note.txt", contentType: "" }, cli: ["--file", UPLOAD, "--filename", "note.txt", "--content-type", ""],
+  },
   // A renamed file follows the upload file-name rule (request.fileNameProperties):
   // no dot segment, slash, backslash or control character, and at most 255
   // UTF-8 bytes.
