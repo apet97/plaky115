@@ -1,9 +1,9 @@
 // Coupled traces for the MutationReceipts model: the configured key is replaced by exact value in everything the
 // server delivers, and the words of the result envelope are the server's own (MCP_ENVELOPE_NAMES and
 // MCP_ENVELOPE_VALUES in serializeForMcp). A key that spells one of them must not change what a caller is told
-// about a write (ConfirmedEffectReported, NoBlindRetryAfterDispatch).
+// about a write (ConfirmedEffectReported, AmbiguousNeverRetryable).
 // The configured key is process-wide state in the SDK, so every key gets a server process of its own.
-// scripts/verify-formal.mjs binds the exact titles, and reports the traces marked todo as open findings.
+// scripts/verify-formal.mjs binds the exact titles.
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { createServer } from "node:http";

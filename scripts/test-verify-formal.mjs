@@ -142,6 +142,14 @@ test("a todo trace is reported only from a file listed as an open finding, and a
   assert.deepEqual(lines, ["open-finding traces: none in 1 trace files", "open.test.mjs: 2 open-finding traces, 1 still failing"]);
   assert.throws(() => openFindings(["closed.test.mjs", "open.test.mjs"], [], dir), /open\.test\.mjs holds a todo trace that is not listed as an open finding/);
   assert.throws(() => openFindings(["closed.test.mjs"], ["closed.test.mjs"], dir), /closed\.test\.mjs is listed as holding open-finding traces and has none/);
+  assert.throws(() => openFindings(["closed.test.mjs"], ["open.test.mjs"], dir), /An open-finding file is not a trace file/);
+  for (const marked of ['test.todo("x")', 'test("x", t => t.todo("x"))', 'test("x", { "todo": true }, () => {})', 'const todo = true; test("x", { todo }, () => {})']) {
+    writeFileSync(join(dir, "marked.test.mjs"), 'import { test } from "node:test";\n' + marked + ";\n");
+    assert.throws(() => openFindings(["marked.test.mjs"], [], dir), /marked\.test\.mjs holds a todo trace that is not listed as an open finding/, marked);
+  }
+  for (const directory of ["mcp-server/test", "sdk/test"]) mkdirSync(join(dir, directory), { recursive: true });
+  writeFileSync(join(dir, "sdk/test/formal-new.test.mjs"), 'test.todo("x");\n');
+  assert.throws(() => openFindings(undefined, [], dir), /formal-new\.test\.mjs holds a todo trace/);
 });
 
 test("the full verifier exits cleanly with both complete graphs and every named control killed", t => {

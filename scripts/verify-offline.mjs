@@ -84,6 +84,7 @@ async function runGate(gate, context) {
       cwd,
       env,
       signal: context.signal,
+      timeoutMs: gate.timeoutMs,
       label: record.command,
     });
     writeOutput(result);

@@ -186,12 +186,9 @@ function realTests(path, titles, extra = []) {
   console.log(path + ": " + titles.length + " coupled traces passed");
 }
 
-// The trace files this runner owns, and those among them that hold todo traces for a finding that is open now.
-const formalFiles = [
-  "mcp-server/test/formal-abort.test.mjs", "mcp-server/test/formal-http.test.mjs", "mcp-server/test/formal-results.test.mjs",
-  "mcp-server/test/formal-redaction.test.mjs", "mcp-server/test/formal-cli.test.mjs", "mcp-server/test/formal-envelope.test.mjs",
-  "sdk/test/formal-cause.test.mjs", "sdk/test/formal-preflight.test.mjs", "sdk/test/formal-redaction.test.mjs",
-];
+// The trace files, as the directories hold them, and those among them with todo traces for a finding that is open now.
+const formalFiles = (base = root) => ["mcp-server/test", "sdk/test"].flatMap(directory =>
+  readdirSync(join(base, directory)).filter(name => /^formal-.*\.test\.mjs$/.test(name)).sort().map(name => directory + "/" + name));
 const openFindingFiles = [];
 
 // A trace marked todo asserts a promise that an open finding breaks. It is reported and never counted as passed.
@@ -203,10 +200,13 @@ function openFindingTraces(path, extra = [], base = root) {
 }
 
 // A todo trace outside the listed files would run in the package tests and never be reported here, so the
-// source of every trace file is held to the list in both directions.
-export function openFindings(files = formalFiles, open = openFindingFiles, base = root) {
+// source of every trace file is held to the list in both directions. There are several ways to mark a trace
+// (an option, test.todo, t.todo()), so an unlisted file may not hold the word at all.
+export function openFindings(listed, open = openFindingFiles, base = root) {
+  const files = listed ?? formalFiles(base);
+  assert.deepEqual(open.filter(path => !files.includes(path)), [], "An open-finding file is not a trace file");
   for (const path of files) {
-    const marked = /\btodo\s*:/.test(readFileSync(join(base, path), "utf8"));
+    const marked = /\btodo\b/i.test(readFileSync(join(base, path), "utf8"));
     assert.equal(marked, open.includes(path), marked
       ? path + " holds a todo trace that is not listed as an open finding"
       : path + " is listed as holding open-finding traces and has none");

@@ -1,4 +1,4 @@
-const npmGate = (id, script) => Object.freeze({ id, kind: "npm-script", script, phase: "check" });
+const npmGate = (id, script, options = {}) => Object.freeze({ id, kind: "npm-script", script, phase: "check", timeoutMs: options.timeoutMs });
 const commandGate = (id, command, args, options = {}) => Object.freeze({
   id,
   kind: "command",
@@ -18,7 +18,8 @@ export const verificationPlan = Object.freeze([
   npmGate("release-network", "release:network:test"),
   npmGate("npm-publication", "npm:publication:test"),
   npmGate("compatibility-inventory", "compatibility:inventory:test"),
-  npmGate("formal-tests", "verify:formal:test"),
+  // Both complete TLC graphs and every control run in this gate, whose own child processes may take ten minutes each.
+  npmGate("formal-tests", "verify:formal:test", { timeoutMs: 1_200_000 }),
   npmGate("installers", "installer:test"),
   npmGate("contract-source", "contract:source:test"),
   npmGate("contract-inventory", "contract:inventory:test"),
