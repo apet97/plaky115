@@ -70,7 +70,9 @@ HttpAdmission(i,c) ==
 \* unsupported Expect, and "connection: close" before the route, Host, authentication and dispatch. A request
 \* that follows the earlier response is keep-alive reuse and continues at HttpAdmission. A refusal that stays open
 \* while its request body is discarded is still owed, so a request parsed behind that body is refused the same
-\* way. The sharedConnection scenario arrives on the peer's connection.
+\* way. refuse() answers the first such request on a connection only and detaches node:http's parser, so the bytes
+\* behind it are read and dropped and no later request on that connection is emitted. The sharedConnection scenario
+\* arrives on the peer's connection.
 ConnectionClaim(i,c) ==
     /\ c.pc = "connectionClaim"
     /\ LET owed == calls[3-i].pc # "done" IN
@@ -81,7 +83,8 @@ ConnectionClaim(i,c) ==
 \* response's "close" event instead of ending it at once. Both end the connection only after the owed response
 \* closed. Ending it earlier severs that response. The listener destroys a connection at once only for an error
 \* in a served request that is still arriving and already has its answer, the state of a discarded body. A
-\* request is read to its end before it dispatches, so no response in that state carries a receipt.
+\* request is read to its end before it dispatches, so no response in that state carries a receipt. When the
+\* caller's side ended inside a message the listener ends the socket, which is ClientDisconnect.
 CloseAfterOwedResponse(i,c) ==
     /\ c.pc = "refused" /\ calls[3-i].pc = "done"
     /\ LET earlier == calls[3-i] IN
@@ -92,7 +95,8 @@ CloseAfterOwedResponse(i,c) ==
 \* signal. PerRequestHTTPServerTransport.close() runs Protocol._onclose(), which aborts the handler's
 \* mcpReq.signal. Stdio reaches the same Protocol abort through notifications/cancelled or a transport close.
 \* Two server-side events are the same step: drain() at the end of MCP_HTTP_SHUTDOWN_GRACE_MS closes the handler
-\* and every connection, and node:http destroys a connection that carries a pipelined CONNECT.
+\* and every connection, and node:http destroys a connection that carries a pipelined CONNECT. So is the end of the
+\* caller's side: between messages node:http ends the socket, and inside a message the "clientError" listener does.
 McpKinds == {"bulk","curated","raw","preview","denied","httpRejected","sharedConnection"}
 ClientDisconnect(i,c) ==
     /\ c.kind \in McpKinds /\ c.connected /\ c.pc # "done"
@@ -148,12 +152,14 @@ PrepareWrite(i,c) ==
     /\ SetCall(i, [c EXCEPT !.pc = "intercept", !.phase = "preflight"])
 \* A failure before the send includes a generated tool's input schema refusing a request body: an incomplete one,
 \* or an ID array or stored file name the operation metadata names (mcp-server/src/runtime/ids.ts int64IdArrays,
-\* mcp-server/src/runtime/upload.ts uploadFileName), or a JSON body or curated input the server could not send as
+\* mcp-server/src/runtime/upload.ts uploadFileName; an array reports at most eight bad elements through boundedArray
+\* in mcp-server/src/runtime/bounded-array.ts), or a JSON body or curated input the server could not send as
 \* its caller wrote it: an integer outside the safe range or an own "__proto__" key
 \* (mcp-server/src/runtime/exact-json.ts refuseInexactJson, through exactJson and workflowSchema). It also
 \* includes the SDK refusing a request it cannot send as written: sdk/src/runtime/internal/request-builders.ts
 \* stringifyJsonBody, called by serializeBody and by snapshotJson in sdk/src/workflows/mutation-plans.ts, which
-\* jsonBody and snapshotBody use to take the one frozen copy that is judged and sent, the binary-data, no-JSON-form
+\* jsonBody (in every normalize*Plan and in reactions.replace) and snapshotBody use to take the one frozen copy that
+\* is judged and sent, a raw JSON number or string included, the binary-data, no-JSON-form
 \* and unpaired-surrogate checks in buildUrl, serializeBody and pathSegment, assertIdempotencyKey, fieldValueBody in
 \* sdk/src/client/items.ts and normalizeOverrideSubscriptionsPlan. Each runs before the request interceptor and
 \* onBeforeDispatch. assertDispatchableHeaders in sdk/src/runtime/http.ts runs after the interceptor, whose headers

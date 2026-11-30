@@ -585,6 +585,8 @@ async function runTraces() {
     "HTTP refusal keeps an admitted caller's connection claimed until its body is discarded and closes any other at once",
     "HTTP write whose caller left while its token verifier was pending is never dispatched, whatever the verifier does then",
     "HTTP disconnect is still observed behind a refused request whose body is unread",
+    "HTTP disconnect is observed, and a connected caller answered, behind whatever the caller pipelined",
+    "HTTP bytes already written to a caller are still flushed when its side ends inside another message",
     "HTTP malformed bytes behind a dispatched write do not cost the write its receipt",
     "HTTP requests that each follow the previous response on one connection are all served",
     "HTTP pipelined CONNECT is observed as a disconnect and no later write is dispatched",
