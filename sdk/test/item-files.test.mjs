@@ -261,6 +261,16 @@ test("a media type the multipart part cannot carry is refused instead of being r
   }
 });
 
+test("the cost of judging a media type grows with its length and no faster", () => {
+  const spaces = " ".repeat(64_000);
+  const started = performance.now();
+  for (const contentType of [`a${spaces}b`, `text/plain${spaces}x;a=b`, `text/plain;${spaces}`, `text/plain;a=${spaces}b c`, `text/plain;a="${spaces}`]) {
+    assert.throws(() => normalizeUploadMediaType(contentType), { code: "invalid-media-type" });
+  }
+  assert.equal(normalizeUploadMediaType(`text/plain${spaces};${spaces}a=b`), "text/plain;a=b");
+  assert.ok(performance.now() - started < 1_000);
+});
+
 test("optional spaces around the ; of a media type parameter are accepted and one spelling is sent", async () => {
   const parts = [];
   const client = clientWith(async (_url, init) => {

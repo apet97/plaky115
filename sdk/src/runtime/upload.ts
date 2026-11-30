@@ -93,9 +93,13 @@ export function normalizeUploadMediaType(contentType: unknown): string {
   }
   const segments = splitMediaType(contentType.trim());
   // RFC 9110 allows optional whitespace before the ";" of a parameter as well
-  // as after it, so the type may be followed by spaces.
-  const head = segments.shift()?.replace(/ +$/, "");
-  if (head === undefined) throw invalidMediaType();
+  // as after it, so the type may be followed by spaces. A pattern such as / +$/
+  // would retry at every space of a long run, and this reads text of any length.
+  const type = segments.shift();
+  if (type === undefined) throw invalidMediaType();
+  let end = type.length;
+  while (end > 0 && type[end - 1] === " ") end--;
+  const head = type.slice(0, end);
   const slash = head.indexOf("/");
   if (slash <= 0 || slash !== head.lastIndexOf("/") || !TOKEN.test(head.slice(0, slash)) || !TOKEN.test(head.slice(slash + 1))) {
     throw invalidMediaType();
