@@ -75,9 +75,16 @@ func TestNoErrorPrintsAKeyTheRunWasGiven(t *testing.T) {
 		{"a refused padded key", " " + key + " \n", nil, []string{"doctor", "--api-key-stdin", "--max-retries", key}},
 		{"a key assigned to the stdin flag", "", nil, []string{"doctor", "--api-key-stdin=" + key}},
 		{"a key behind the stdin flag", "", nil, []string{"doctor", "--api-key-stdin", key}},
+		{"a key behind the stdin flag beside one on stdin", other, nil, []string{"doctor", "--api-key-stdin", key}},
 		{"a key behind one dash", "", nil, []string{"doctor", "-api-key=" + key}},
 		{"a key Go quotes otherwise than JSON", "", nil, []string{"doctor", "--api-key", key + "\x7f\u00ad\u2028", "--max-retries", key + "\x7f\u00ad\u2028"}},
 		{"a key on stdin the flag says twice", key, nil, []string{"doctor", "--api-key-stdin=false", "--api-key-stdin=1", "--max-retries", key}},
+		{"a key on stdin behind the flag that said no", key, nil, []string{"doctor", "--api-key-stdin=false", "--max-retries", key, "--api-key-stdin"}},
+		{"a key on stdin among more than is read", key + "\n" + strings.Repeat("x", 9000), nil, []string{"doctor", "--api-key-stdin", "--max-retries", key}},
+		{"no key on stdin", "", nil, []string{"doctor", "--api-key-stdin", "--max-retries", key}},
+		{"no key on stdin and a file", "", nil, []string{"raw", "create-item", "--space-id", "1", "--board-id", "1", "--body", "@" + key, "--api-key-stdin"}},
+		{"a key behind an empty assigned flag", "", nil, []string{"doctor", "--api-key=", key}},
+		{"a key as a duration", "", nil, []string{"doctor", "--api-key", key + "é", "--timeout", key + "é"}},
 		{"a key in the environment and a refused report row", "", []string{"PLAKY115_API_KEY=" + key}, []string{"items-bulk-update", "--file", entry}},
 	} {
 		for _, flags := range [][]string{nil, {"--json"}} {
@@ -96,9 +103,12 @@ func TestNoErrorPrintsAKeyTheRunWasGiven(t *testing.T) {
 // A pipe that its writer holds open withholds neither the outcome of a write nor
 // an error, and a key that did not arrive is not printed.
 func TestAHeldStdinWithholdsNothing(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusServiceUnavailable) }))
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusServiceUnavailable)
+		_, _ = fmt.Fprintf(w, `{"message":"about %s"}`, r.Header.Get("Idempotency-Key"))
+	}))
 	defer server.Close()
-	const key = "fixture-key-abcdef01"
+	const key, argument = "fixture-key-abcdef01", "fixture-argument-1"
 	write := []string{"--server-url", server.URL, "raw", "create-item", "--space-id", "1", "--board-id", "1", "--body", `{"title":"t","groupId":3}`}
 	for _, test := range []struct {
 		name  string
@@ -108,6 +118,8 @@ func TestAHeldStdinWithholdsNothing(t *testing.T) {
 	}{
 		{"a write", 4, "503", write},
 		{"a write that says it has no key on stdin", 4, "503", append([]string{"--api-key-stdin=false"}, write...)},
+		{"a write whose arguments may say it has a key on stdin", 4, argument, append([]string{"--user-agent", "-api-key-stdin"}, append(write, "--idempotency-key", argument)...)},
+		{"the same write as JSON", 4, argument, append([]string{"--json", "--user-agent", "-api-key-stdin"}, append(write, "--idempotency-key", argument)...)},
 		{"an unknown command", 1, `unknown command "REDACTED" for "plaky115"`, []string{key, "--api-key-stdin"}},
 		{"an unknown flag", 1, "unknown flag: --bogus", []string{"doctor", "--bogus", "--api-key-stdin"}},
 		{"an unknown flag value", 1, `"REDACTED" for "--page"`, []string{"raw", "list-spaces", "--page=" + key, "--api-key-stdin"}},

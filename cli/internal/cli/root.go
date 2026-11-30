@@ -149,7 +149,9 @@ func (s *keySource) fromStdin() (string, error) {
 // all returns every key this run was given. An error can precede the read of
 // --api-key-stdin, so that read is made up for here, except after a write was
 // sent, whose outcome waits for nothing, and from a terminal, where nothing has
-// been typed yet. When no key arrives in time, any argument may be that key.
+// been typed yet. The flags may have been parsed in part, so every argument that
+// is spelled like that flag counts. When no line was read, any argument may be
+// the key.
 func (s *keySource) all(writeSent bool) []string {
 	flags := s.root.PersistentFlags()
 	flag, _ := flags.GetString("api-key")
@@ -167,7 +169,7 @@ func (s *keySource) all(writeSent bool) []string {
 		switch strings.TrimLeft(name, "-") {
 		case "api-key":
 			keys = append(keys, value)
-			if !assigned {
+			if value == "" {
 				keys = append(keys, next)
 			}
 		case "api-key-stdin":
@@ -181,26 +183,26 @@ func (s *keySource) all(writeSent bool) []string {
 			}
 		}
 	}
-	if flags.Changed("api-key-stdin") {
-		stdin, _ = flags.GetBool("api-key-stdin")
-	}
 	if stdin && s.stdin == nil && !writeSent && !isTerminal(s.root.InOrStdin()) {
 		arrived := make(chan *stdinKey, 1)
 		go func() { arrived <- readAPIKey(s.root) }()
 		select {
 		case s.stdin = <-arrived:
 		case <-time.After(lateStdinWait):
-			s.stdin = &stdinKey{lines: s.values(), err: fmt.Errorf("--api-key-stdin: no key arrived")}
+			s.stdin = &stdinKey{err: fmt.Errorf("--api-key-stdin: no key arrived")}
 		}
 	}
 	if s.stdin != nil {
 		keys = append(keys, s.stdin.lines...)
 	}
+	if stdin && !writeSent && (s.stdin == nil || len(s.stdin.lines) == 0) {
+		keys = append(keys, s.values()...)
+	}
 	return keys
 }
 
 // values returns the arguments, and the values assigned to a flag in one, that
-// do not name a command.
+// do not name a command, with and without the @ that marks a file.
 func (s *keySource) values() []string {
 	var values []string
 	for _, arg := range s.args {
@@ -208,7 +210,7 @@ func (s *keySource) values() []string {
 			_, arg, _ = strings.Cut(arg, "=")
 		}
 		if !isCommandName(s.root, arg) {
-			values = append(values, arg)
+			values = append(values, arg, strings.TrimPrefix(arg, "@"))
 		}
 	}
 	return values
@@ -277,7 +279,8 @@ func clientOptions(keys *keySource) (plakysdk.ClientOptions, error) {
 	if timeoutText != "" {
 		parsed, err := time.ParseDuration(timeoutText)
 		if err != nil {
-			return plakysdk.ClientOptions{}, fmt.Errorf("invalid --timeout: %w", err)
+			// Its own error escapes a character byte by byte, as nothing else here does.
+			return plakysdk.ClientOptions{}, fmt.Errorf("invalid --timeout: invalid duration %q", timeoutText)
 		}
 		if parsed < 0 {
 			return plakysdk.ClientOptions{}, fmt.Errorf("--timeout must be non-negative")

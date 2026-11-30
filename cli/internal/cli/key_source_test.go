@@ -6,6 +6,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"testing/iotest"
 	"time"
 )
 
@@ -32,7 +33,8 @@ func TestNoErrorReadsStdinAfterAWriteOrAgainstTheFlag(t *testing.T) {
 	}{
 		{"after a write", []string{"--api-key-stdin", "doctor"}, true, 0},
 		{"the flag says no", []string{"doctor", "--api-key-stdin=false"}, false, 0},
-		{"the flag says no and a value says yes", []string{"--user-agent", "--api-key-stdin", "--api-key-stdin=false", "doctor"}, false, 0},
+		{"a value spelled like the flag", []string{"--user-agent", "--api-key-stdin", "--api-key-stdin=false", "doctor"}, false, 1},
+		{"the flag behind an assigned no", []string{"--api-key-stdin=false", "--bogus", "--api-key-stdin"}, false, 1},
 		{"an assigned no that was not parsed", []string{"--bogus", "--api-key-stdin=false"}, false, 0},
 		{"no flag", []string{"doctor", key}, false, 0},
 		{"a word that is no flag", []string{"api-key-stdin", "doctor"}, false, 0},
@@ -51,14 +53,34 @@ func TestNoErrorReadsStdinAfterAWriteOrAgainstTheFlag(t *testing.T) {
 		for range 2 {
 			printer(test.writeSent)
 		}
-		if reads := input.reads.Load(); reads != test.reads || time.Since(started) > 10*time.Second {
-			t.Errorf("%s: %d reads, want %d, in %s", test.name, reads, test.reads, time.Since(started))
+		took, wait := time.Since(started), time.Duration(test.reads)*time.Second
+		if reads := input.reads.Load(); reads != test.reads || took < wait || took > wait+2*time.Second {
+			t.Errorf("%s: %d reads, want %d, in %s", test.name, reads, test.reads, took)
 		}
 		close(input.released)
 	}
 }
 
-// Nothing has been typed at a terminal when an error precedes the read.
+// A key that arrived late is read once, however many errors are printed, and no
+// argument is taken for it.
+func TestALateKeyIsReadOnce(t *testing.T) {
+	const key = "fixture-key-abcdef01"
+	root, printer, err := newRootCommand([]string{"unknown-command", "--bogus", "--api-key-stdin"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	input := iotest.DataErrReader(strings.NewReader(key + "\n"))
+	root.SetIn(input)
+	for range 2 {
+		if text := printer(false).format(errors.New("unknown-command about " + key)); text != "unknown-command about [REDACTED_PLAKY_API_KEY]" {
+			t.Fatalf("printed %q", text)
+		}
+		root.SetIn(strings.NewReader("another\n"))
+	}
+}
+
+// Nothing has been typed at a terminal when an error precedes the read, and an
+// argument may be the key.
 func TestNoErrorWaitsForATerminal(t *testing.T) {
 	terminal, err := os.OpenFile("/dev/ptmx", os.O_RDWR, 0)
 	if err != nil {
@@ -71,7 +93,8 @@ func TestNoErrorWaitsForATerminal(t *testing.T) {
 		t.Fatal(err)
 	}
 	root.SetIn(terminal)
-	if text := printer(false).format(errors.New("unknown-command")); !strings.Contains(text, "unknown-command") {
-		t.Fatalf("printed %q", text)
+	started := time.Now()
+	if text := printer(false).format(errors.New("about unknown-command")); text != "about [REDACTED_PLAKY_API_KEY]" || time.Since(started) > lateStdinWait {
+		t.Fatalf("printed %q in %s", text, time.Since(started))
 	}
 }
