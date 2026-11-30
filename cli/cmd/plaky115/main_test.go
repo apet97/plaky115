@@ -44,6 +44,10 @@ func TestNoErrorPrintsAKeyTheRunWasGiven(t *testing.T) {
 	if err := os.WriteFile(number, []byte(`[{"spaceId":"1","boardId":"1","itemId":`+digits+`,"body":{}}]`), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	ready := filepath.Join(t.TempDir(), "ready.json")
+	if err := os.WriteFile(ready, []byte(`[{"spaceId":"1","boardId":"1","itemId":"1","body":{}}]`), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	fromEnv := []string{"PLAKY115_API_KEY=" + other}
 	for _, test := range []struct {
 		name, stdin string
@@ -62,6 +66,7 @@ func TestNoErrorPrintsAKeyTheRunWasGiven(t *testing.T) {
 		{"a key on stdin and an invalid timeout", key, nil, []string{"--api-key-stdin", "--timeout", key, "raw", "list-spaces"}},
 		{"a key on stdin and an invalid ID", key, nil, []string{"--api-key-stdin", "raw", "get-space", "--space-id", key}},
 		{"a key on stdin and a refused report row", key, nil, []string{"--api-key-stdin", "items-bulk-update", "--file", entry}},
+		{"a key on stdin and a client the report row says could not be set up", key, nil, []string{"--api-key-stdin", "--timeout", key, "items-bulk-update", "--file", ready}},
 		{"a key made of digits and a report row holding that number", "", []string{"PLAKY115_API_KEY=" + digits}, []string{"items-bulk-update", "--file", number}},
 		{"a key in the environment and a refused report row", "", []string{"PLAKY115_API_KEY=" + key}, []string{"items-bulk-update", "--file", entry}},
 	} {

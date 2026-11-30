@@ -60,7 +60,7 @@ export async function runVerification(options = {}) {
   }
 }
 
-async function runGate(gate, context) {
+export async function runGate(gate, context) {
   const command = gate.kind === "npm-script" ? npmCommand() : resolveToken(gate.command, context.cliBinary);
   const args = gate.kind === "npm-script"
     ? ["run", gate.script]

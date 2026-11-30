@@ -103,13 +103,14 @@ func TestValidateUploadMetadataRefusesAMediaTypeOutsidePrintableASCII(t *testing
 		`text/plain; n*=unknown''x; n*=utf-8''y`: `text/plain;n*=unknown''x;n*=utf-8''y`,
 		`text/plain ; a="x;y\"z\\"`:              `text/plain;a="x;y\"z\\"`,
 		` text/plain `:                           `text/plain`,
+		`text/plain; a =  b  ; c = "d" `:         `text/plain;a=b;c="d"`,
 	} {
 		if got, err := ValidateUploadMetadata("note.txt", given); err != nil || got != want {
 			t.Fatalf("%q = %q, %v; want %q", given, got, err, want)
 		}
 	}
 	for _, given := range []string{
-		" ", "text", "/plain", "text/", "text/plain/x", "text /plain", "text/ plain", "a(b/c", "text/plain;", "text/plain; a", "text/plain; =1",
+		" ", "text", "/plain", "text/", "text/plain/x", "text /plain", "text/ plain", "a(b/c", "a[b/c", "a]b/c", `a\b/c`, "a{b/c", "a}b/c", "text/a[b", "text/plain; a[b]=1", "text/plain; a={b}", "text/plain;", "text/plain; a", "text/plain; =1",
 		"text/plain; a=", "text/plain; a b=1", "text/plain; a=b c", `text/plain; a="b`, `text/plain; a="b\"`, `text/plain; a="b"c"d"`, "text/plain,text/html",
 	} {
 		if got, err := ValidateUploadMetadata("note.txt", given); err == nil || err.Error() != "upload content type must be a valid media type" {
