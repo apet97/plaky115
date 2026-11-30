@@ -14,6 +14,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 )
 
 // The test binary is the CLI when this variable is set, so that a signal, a
@@ -68,6 +69,15 @@ func TestNoErrorPrintsAKeyTheRunWasGiven(t *testing.T) {
 		{"a key on stdin and a refused report row", key, nil, []string{"--api-key-stdin", "items-bulk-update", "--file", entry}},
 		{"a key on stdin and a client the report row says could not be set up", key, nil, []string{"--api-key-stdin", "--timeout", key, "items-bulk-update", "--file", ready}},
 		{"a key made of digits and a report row holding that number", "", []string{"PLAKY115_API_KEY=" + digits}, []string{"items-bulk-update", "--file", number}},
+		{"a refused key of two lines", key + "\nsecond\n", nil, []string{"doctor", "--api-key-stdin", "--max-retries", key}},
+		{"the second line of a refused key", "first\r\n" + key + "\r\n", nil, []string{"doctor", "--api-key-stdin", "--max-retries", key}},
+		{"a refused key behind a lone carriage return", "first\r" + key, nil, []string{"doctor", "--api-key-stdin", "--max-retries", key}},
+		{"a refused padded key", " " + key + " \n", nil, []string{"doctor", "--api-key-stdin", "--max-retries", key}},
+		{"a key assigned to the stdin flag", "", nil, []string{"doctor", "--api-key-stdin=" + key}},
+		{"a key behind the stdin flag", "", nil, []string{"doctor", "--api-key-stdin", key}},
+		{"a key behind one dash", "", nil, []string{"doctor", "-api-key=" + key}},
+		{"a key Go quotes otherwise than JSON", "", nil, []string{"doctor", "--api-key", key + "\x7f\u00ad\u2028", "--max-retries", key + "\x7f\u00ad\u2028"}},
+		{"a key on stdin the flag says twice", key, nil, []string{"doctor", "--api-key-stdin=false", "--api-key-stdin=1", "--max-retries", key}},
 		{"a key in the environment and a refused report row", "", []string{"PLAKY115_API_KEY=" + key}, []string{"items-bulk-update", "--file", entry}},
 	} {
 		for _, flags := range [][]string{nil, {"--json"}} {
@@ -79,6 +89,50 @@ func TestNoErrorPrintsAKeyTheRunWasGiven(t *testing.T) {
 			if code := cmd.ProcessState.ExitCode(); err == nil || code != 1 || strings.Contains(printed, key) || strings.Contains(printed, digits) || !strings.Contains(printed, "REDACTED") {
 				t.Errorf("%s %v: exit %d, printed %s", test.name, flags, code, printed)
 			}
+		}
+	}
+}
+
+// A pipe that its writer holds open withholds neither the outcome of a write nor
+// an error, and a key that did not arrive is not printed.
+func TestAHeldStdinWithholdsNothing(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusServiceUnavailable) }))
+	defer server.Close()
+	const key = "fixture-key-abcdef01"
+	write := []string{"--server-url", server.URL, "raw", "create-item", "--space-id", "1", "--board-id", "1", "--body", `{"title":"t","groupId":3}`}
+	for _, test := range []struct {
+		name  string
+		code  int
+		print string
+		args  []string
+	}{
+		{"a write", 4, "503", write},
+		{"a write that says it has no key on stdin", 4, "503", append([]string{"--api-key-stdin=false"}, write...)},
+		{"an unknown command", 1, `unknown command "REDACTED" for "plaky115"`, []string{key, "--api-key-stdin"}},
+		{"an unknown flag", 1, "unknown flag: --bogus", []string{"doctor", "--bogus", "--api-key-stdin"}},
+		{"an unknown flag value", 1, `"REDACTED" for "--page"`, []string{"raw", "list-spaces", "--page=" + key, "--api-key-stdin"}},
+		{"an unknown subcommand", 1, `unknown command "REDACTED" for "plaky115 raw list-spaces"`, []string{"raw", "list-spaces", key, "--api-key-stdin"}},
+		{"a command behind the flag", 1, `for "plaky115 items-export"`, []string{"--api-key-stdin", "items-export", "zz"}},
+		{"both key flags", 1, "cannot be used together", []string{"doctor", "--api-key", "fixture-key-other-11", "--api-key-stdin"}},
+	} {
+		reader, writer, err := os.Pipe()
+		if err != nil {
+			t.Fatal(err)
+		}
+		var stderr bytes.Buffer
+		cmd := command("", []string{"PLAKY115_API_KEY=fixture-key-second-22"}, test.args...)
+		cmd.Stdin, cmd.Stderr = reader, &stderr
+		if err := cmd.Start(); err != nil {
+			t.Fatal(err)
+		}
+		_ = reader.Close()
+		stuck := time.AfterFunc(20*time.Second, func() { _ = cmd.Process.Kill() })
+		_ = cmd.Wait()
+		stuck.Stop()
+		_ = writer.Close()
+		got := strings.ReplaceAll(stderr.String(), "[REDACTED_PLAKY_API_KEY]", "REDACTED")
+		if code := cmd.ProcessState.ExitCode(); code != test.code || !strings.Contains(got, test.print) || strings.Contains(got, key) {
+			t.Errorf("%s: exit %d, stderr %q", test.name, code, got)
 		}
 	}
 }
@@ -123,6 +177,8 @@ func TestAClosedStdoutLeavesTheOutcomeOfAWrite(t *testing.T) {
 		{"refused batch", 1, 0, `"attempted":false`, []string{"items-bulk-update", "--file", entries("x")}},
 		{"single write", 4, 1, `"mayHaveCommitted":true`, []string{"items-create-simple", "--space-id", "1", "--board-id", "1", "--title", "t"}},
 		{"read", 141, 0, "", []string{"raw", "list-spaces"}},
+		{"help", 141, 0, "", []string{"--help"}},
+		{"help of a command", 141, 0, "", []string{"raw", "create-item", "--help"}},
 		{"dry run", 141, 0, "", []string{"items-create-simple", "--space-id", "1", "--board-id", "1", "--title", "t", "--dry-run"}},
 	} {
 		writes.Store(0)

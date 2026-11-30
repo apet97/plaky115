@@ -38,11 +38,15 @@ func RunContext(ctx context.Context, args []string, stdout, stderr io.Writer) in
 			return ExitClosedPipe
 		}
 		if asJSON {
-			printer().printJSON(stderr, err, sent, uncertain)
+			printer(sent).printJSON(stderr, err, sent, uncertain)
 		} else {
-			fmt.Fprintln(stderr, printer().format(err))
+			fmt.Fprintln(stderr, printer(sent).format(err))
 		}
 		return exitCode(err, uncertain)
+	}
+	// Help is printed without looking at what came of it.
+	if out.closed && !writeSent.Load() {
+		return ExitClosedPipe
 	}
 	return 0
 }

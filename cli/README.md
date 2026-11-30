@@ -273,9 +273,9 @@ rule, read from the report rows:
 | At least one entry is `ambiguous`: its write was sent and has no confirmed outcome. | `4` |
 | The report could not be written, because the reader of stdout had closed it for example, and at least one entry was sent and not rejected: what became of it is known only to the API. | `4` |
 
-A command that sent no write and finds stdout closed by its reader
-(`items-export ... | head`) ends silently with status `141`, the status a shell
-gives a process that SIGPIPE ends. A command that sent a write reports its
+On macOS and Linux a command that sent no write and finds stdout closed by its
+reader (`items-export ... | head`, `--help` too) ends silently with status
+`141`, the status a shell gives a process that SIGPIPE ends. A command that sent a write reports its
 outcome on stderr and by the statuses above.
 
 A status of `1` or `3` therefore does not mean that nothing was written: the
@@ -286,9 +286,12 @@ anything shaped like a Plaky API key with `[REDACTED_PLAKY_API_KEY]`. It also
 replaces the exact configured key, whatever its shape, by the rule the SDK
 uses: the key is trimmed, and it is matched as written and as JSON escapes it
 when it is at least 8 characters long. That holds for every key the run was
-given, by `--api-key`, by either environment variable or on stdin, used or not,
-and for an error raised before the flags were read. Successful response data on stdout is
-never redacted.
+given, by `--api-key`, by either environment variable or on stdin, used, unused
+or refused, and for an error raised before the flags were read. An error raised
+before `--api-key-stdin` was read waits at most one second for the key, and
+when none arrives leaves out every argument of at least 8 characters that is no
+flag and no command. After a write was sent nothing reads stdin. Successful
+response data on stdout is never redacted.
 
 Response data is decoded and written again, not copied byte for byte. JSON
 output sorts object keys, keeps the last of a repeated key, and writes `<`,

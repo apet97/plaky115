@@ -82,7 +82,7 @@ func newItemsCreateSimpleCommand(getClient clientFactory) *cobra.Command {
 	return cmd
 }
 
-func newItemsBulkUpdateCommand(getClient clientFactory, printer func() errorPrinter) *cobra.Command {
+func newItemsBulkUpdateCommand(getClient clientFactory, printer func(writeSent bool) errorPrinter) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "items-bulk-update",
 		Short: "Update many items in one pass from a JSON file (dry-run aware).",
@@ -110,7 +110,7 @@ func newItemsBulkUpdateCommand(getClient clientFactory, printer func() errorPrin
 			if !invalid && !dry && ctx.Err() == nil && len(updates) > 0 {
 				c, setupErr = getClient(cmd)
 			}
-			printer := printer()
+			printer := printer(false)
 			results := make([]map[string]any, len(updates))
 			outcome := PartialBatchError{Total: len(updates)}
 			for i, u := range updates {

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -38,7 +39,7 @@ func NewRootCommand() (*cobra.Command, error) {
 // the HTTP client, which lets the caller tell a failure before any write apart
 // from one that may have been applied. The second result presents errors with
 // the keys this run was given.
-func newRootCommand(args []string, onWriteDispatch func()) (*cobra.Command, func() errorPrinter, error) {
+func newRootCommand(args []string, onWriteDispatch func()) (*cobra.Command, func(bool) errorPrinter, error) {
 	root := &cobra.Command{
 		Use:           "plaky115",
 		Short:         "Unofficial Plaky115 CLI (hand-crafted toolkit).",
@@ -83,7 +84,15 @@ func newRootCommand(args []string, onWriteDispatch func()) (*cobra.Command, func
 		}
 		return client.WithWriteDispatchObserver(onWriteDispatch), nil
 	}
-	printer := func() errorPrinter { return errorPrinter{redactor: plakysdk.NewRedactor(keys.all()...)} }
+	printer := func(writeSent bool) errorPrinter {
+		spellings := keys.all(writeSent)
+		for _, key := range spellings {
+			// As %q spells it in an error, which differs from JSON for a character that does not print.
+			quoted := strconv.Quote(key)
+			spellings = append(spellings, quoted[1:len(quoted)-1])
+		}
+		return errorPrinter{redactor: plakysdk.NewRedactor(spellings...)}
+	}
 
 	root.AddCommand(raw.NewRawRoot(getClient))
 	root.AddCommand(newDoctorCommand(keys))
@@ -112,45 +121,103 @@ func newRootCommand(args []string, onWriteDispatch func()) (*cobra.Command, func
 // may have been given others, on a command line that was refused before its flags
 // were applied for example, and no error may print any of them.
 type keySource struct {
-	root     *cobra.Command
-	args     []string
-	read     bool
-	stdinKey string
-	stdinErr error
+	root  *cobra.Command
+	args  []string
+	stdin *stdinKey
 }
+
+// stdinKey is the outcome of the one read of --api-key-stdin. The lines are what
+// was on it, whether or not they were accepted as a key.
+type stdinKey struct {
+	key   string
+	lines []string
+	err   error
+}
+
+// lateStdinWait bounds the read that an error makes up for, so that a pipe its
+// writer holds open does not withhold the error.
+const lateStdinWait = time.Second
 
 // fromStdin reads the key of --api-key-stdin once.
 func (s *keySource) fromStdin() (string, error) {
-	if !s.read {
-		s.read = true
-		s.stdinKey, s.stdinErr = readAPIKey(s.root)
+	if s.stdin == nil {
+		s.stdin = readAPIKey(s.root)
 	}
-	return s.stdinKey, s.stdinErr
+	return s.stdin.key, s.stdin.err
 }
 
 // all returns every key this run was given. An error can precede the read of
-// --api-key-stdin, so that read is made up for here, except from a terminal,
-// where nothing has been typed yet.
-func (s *keySource) all() []string {
-	flag, _ := s.root.PersistentFlags().GetString("api-key")
+// --api-key-stdin, so that read is made up for here, except after a write was
+// sent, whose outcome waits for nothing, and from a terminal, where nothing has
+// been typed yet. When no key arrives in time, any argument may be that key.
+func (s *keySource) all(writeSent bool) []string {
+	flags := s.root.PersistentFlags()
+	flag, _ := flags.GetString("api-key")
 	keys := []string{flag, os.Getenv("PLAKY115_API_KEY"), os.Getenv("PLAKY115_API_KEY_AUTH")}
-	stdin, _ := s.root.PersistentFlags().GetBool("api-key-stdin")
+	stdin := false
 	for index, arg := range s.args {
+		if !strings.HasPrefix(arg, "-") {
+			continue
+		}
 		name, value, assigned := strings.Cut(arg, "=")
-		switch {
-		case name == "--api-key" && assigned:
+		next := ""
+		if index+1 < len(s.args) {
+			next = s.args[index+1]
+		}
+		switch strings.TrimLeft(name, "-") {
+		case "api-key":
 			keys = append(keys, value)
-		case name == "--api-key" && index+1 < len(s.args):
-			keys = append(keys, s.args[index+1])
-		case name == "--api-key-stdin":
-			stdin = true
+			if !assigned {
+				keys = append(keys, next)
+			}
+		case "api-key-stdin":
+			keys = append(keys, value)
+			if given, err := strconv.ParseBool(value); !assigned || (err == nil && given) {
+				stdin = true
+			}
+			// A key given as if this flag took a value is an argument of the command.
+			if !assigned && !strings.HasPrefix(next, "-") && !isCommandName(s.root, next) {
+				keys = append(keys, next)
+			}
 		}
 	}
-	if stdin && (s.read || !isTerminal(s.root.InOrStdin())) {
-		key, _ := s.fromStdin()
-		keys = append(keys, key)
+	if flags.Changed("api-key-stdin") {
+		stdin, _ = flags.GetBool("api-key-stdin")
+	}
+	if stdin && s.stdin == nil && !writeSent && !isTerminal(s.root.InOrStdin()) {
+		arrived := make(chan *stdinKey, 1)
+		go func() { arrived <- readAPIKey(s.root) }()
+		select {
+		case s.stdin = <-arrived:
+		case <-time.After(lateStdinWait):
+			s.stdin = &stdinKey{lines: s.values(), err: fmt.Errorf("--api-key-stdin: no key arrived")}
+		}
+	}
+	if s.stdin != nil {
+		keys = append(keys, s.stdin.lines...)
 	}
 	return keys
+}
+
+// values returns the arguments, and the values assigned to a flag in one, that
+// do not name a command.
+func (s *keySource) values() []string {
+	var values []string
+	for _, arg := range s.args {
+		if strings.HasPrefix(arg, "-") {
+			_, arg, _ = strings.Cut(arg, "=")
+		}
+		if !isCommandName(s.root, arg) {
+			values = append(values, arg)
+		}
+	}
+	return values
+}
+
+func isCommandName(root *cobra.Command, name string) bool {
+	return slices.ContainsFunc(root.Commands(), func(command *cobra.Command) bool {
+		return command.Name() == name || isCommandName(command, name)
+	})
 }
 
 func isTerminal(input any) bool {
@@ -237,11 +304,16 @@ func warnDeprecatedFlag(root *cobra.Command, flag, message string) {
 	_, _ = fmt.Fprintln(root.ErrOrStderr(), string(line))
 }
 
-func readAPIKey(cmd *cobra.Command) (string, error) {
+func readAPIKey(cmd *cobra.Command) *stdinKey {
 	data, err := plakydx.ReadBoundedStdin(cmd, maxAPIKeyBytes, "--api-key-stdin")
 	if err != nil {
-		return "", err
+		return &stdinKey{err: err}
 	}
+	key, err := parseAPIKey(data)
+	return &stdinKey{key: key, lines: strings.FieldsFunc(string(data), func(r rune) bool { return r == '\n' || r == '\r' }), err: err}
+}
+
+func parseAPIKey(data []byte) (string, error) {
 	if newline := bytes.IndexByte(data, '\n'); newline >= 0 {
 		if newline != len(data)-1 {
 			return "", fmt.Errorf("--api-key-stdin accepts exactly one line")

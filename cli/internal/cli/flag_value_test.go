@@ -96,7 +96,11 @@ func TestARequestRefusedBeforeItIsSentIsNotAFailedRequest(t *testing.T) {
 // HTTP drops the spaces around a header value, so a padded one could not be sent as given.
 func TestAHeaderFlagWithSpacesAroundItIsRefused(t *testing.T) {
 	for _, name := range []string{"--idempotency-key", "--user-agent"} {
-		for value, want := range map[string]string{" a": "spaces around", "a ": "spaces around", " ": "blank value", "a b": ""} {
+		values := map[string]string{" a": "spaces around", "a ": "spaces around", " ": "blank value", "a b": ""}
+		if name == "--user-agent" {
+			values["a\t"], values["\ta"], values["\t"], values["a\tb"] = "spaces around", "spaces around", "blank value", ""
+		}
+		for value, want := range values {
 			root, _, err := newRootCommand(nil, nil)
 			if err != nil {
 				t.Fatal(err)
