@@ -136,7 +136,7 @@ func TestValidateUploadMetadataMatchesUploadPolicy(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got != "text/plain; charset=utf-8" {
+	if got != "text/plain;charset=utf-8" {
 		t.Fatalf("normalized media type = %q", got)
 	}
 

@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"io"
 	"math"
-	"mime"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -585,16 +584,84 @@ func ValidateUploadMetadata(fileName, contentType string) (string, error) {
 			return "", fmt.Errorf("upload content type must not contain control characters")
 		}
 	}
-	// mime.FormatMediaType would rewrite any other character as an RFC 2231
-	// extended parameter, which the SDK and MCP surfaces never send.
+	// A Blob drops a type with any other character, so the SDK refuses it too.
 	if !plakysdk.IsPrintableASCII(contentType) {
 		return "", fmt.Errorf("upload content type must use printable ASCII only")
 	}
-	mediaType, params, err := mime.ParseMediaType(contentType)
-	if err != nil || mediaType == "" {
+	mediaType, ok := normalizeMediaType(contentType)
+	if !ok {
 		return "", fmt.Errorf("upload content type must be a valid media type")
 	}
-	return mime.FormatMediaType(mediaType, params), nil
+	return mediaType, nil
+}
+
+// normalizeMediaType is the SDK's normalizeUploadMediaType: the type and the
+// parameter names are lower-cased and the spaces around them dropped, and every
+// parameter is sent in the order and with the value it was given. The mime
+// package would sort the parameters, requote their values and drop what it
+// cannot read.
+func normalizeMediaType(contentType string) (string, bool) {
+	segments, ok := splitMediaType(strings.TrimSpace(contentType))
+	if !ok {
+		return "", false
+	}
+	head := strings.TrimRight(segments[0], " ")
+	kind, subtype, found := strings.Cut(head, "/")
+	if !found || !isMediaToken(kind) || !isMediaToken(subtype) {
+		return "", false
+	}
+	var normalized strings.Builder
+	normalized.WriteString(strings.ToLower(head))
+	for _, segment := range segments[1:] {
+		name, value, found := strings.Cut(segment, "=")
+		name, value = strings.TrimSpace(name), strings.TrimSpace(value)
+		if !found || !isMediaToken(name) || !isMediaParameterValue(value) {
+			return "", false
+		}
+		normalized.WriteString(";" + strings.ToLower(name) + "=" + value)
+	}
+	return normalized.String(), true
+}
+
+// splitMediaType cuts at each semicolon outside a quoted string.
+func splitMediaType(value string) ([]string, bool) {
+	var segments []string
+	start, quoted, escaped := 0, false, false
+	for index := 0; index < len(value); index++ {
+		switch character := value[index]; {
+		case escaped:
+			escaped = false
+		case character == '\\' && quoted:
+			escaped = true
+		case character == '"':
+			quoted = !quoted
+		case character == ';' && !quoted:
+			segments = append(segments, value[start:index])
+			start = index + 1
+		}
+	}
+	return append(segments, value[start:]), !quoted && !escaped
+}
+
+func isMediaToken(value string) bool {
+	return value != "" && !strings.ContainsFunc(value, func(r rune) bool {
+		return r <= ' ' || r >= 0x7f || strings.ContainsRune(`"(),/:;<=>?@[\]{}`, r)
+	})
+}
+
+func isMediaParameterValue(value string) bool {
+	if isMediaToken(value) {
+		return true
+	}
+	if len(value) < 2 || value[0] != '"' || value[len(value)-1] != '"' {
+		return false
+	}
+	for index := 1; index < len(value)-1; index++ {
+		if value[index] == '"' && value[index-1] != '\\' {
+			return false
+		}
+	}
+	return true
 }
 
 func confirmationFlag(cmd *cobra.Command) error {
