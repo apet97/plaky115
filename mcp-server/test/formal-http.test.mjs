@@ -182,6 +182,7 @@ function rawConnection(t, server, options = {}) {
     socket,
     closed: closed.promise,
     bytes: () => received.length,
+    text: () => received.toString("latin1"),
     write: text => socket.write(text, "latin1"),
     responses: count => new Promise(resolve => { waiters.push({ count, resolve }); settle(); }),
   };
@@ -474,6 +475,27 @@ test("HTTP refusal keeps an admitted caller's connection claimed until its body 
     assert.deepEqual(consulted, verified, label);
     assert.deepEqual(upstream.wire(), [], label);
   }
+
+  // A response to HEAD has no body to write, and its headers are sent at once all the same.
+  const headOnly = rawConnection(t, server);
+  headOnly.write(head(declared).replace(/^POST /, "HEAD ") + body.slice(0, 1024));
+  await settled();
+  assert.match(headOnly.text(), /^HTTP\/1\.1 413 [^]*\r\n\r\n$/);
+  assert.equal(await Promise.race([headOnly.closed.then(() => "closed"), settled().then(() => "open")]), "open");
+  headOnly.write(body.slice(1024));
+  await headOnly.closed;
+  assert.equal(headOnly.text().match(/HTTP\/1\.1 /g).length, 1);
+
+  // A caller that leaves while its body is being discarded takes the discard's timer with it.
+  const timers = () => process.getActiveResourcesInfo().filter(kind => kind === "Timeout").length;
+  const idle = timers();
+  const leaving = rawConnection(t, server);
+  leaving.write(head(declared) + body.slice(0, 1024));
+  await leaving.responses(1);
+  assert.equal(timers(), idle + 1);
+  leaving.socket.destroy();
+  await settled();
+  assert.equal(timers(), idle);
 
   // Malformed bytes in a body that is being discarded: the 413 already written stays the only answer.
   const connection = rawConnection(t, server);

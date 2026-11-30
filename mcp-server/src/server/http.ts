@@ -296,6 +296,8 @@ async function serveRequest(
       const body = Buffer.from(await response.arrayBuffer());
       res.writeHead(response.status, { ...Object.fromEntries(response.headers), "content-length": body.length });
       res.write(body);
+      // Writing the body of a response to HEAD sends nothing, the headers included.
+      res.flushHeaders();
       discardRequestBody(req, res);
     } else {
       await sendResponse(res, response);
