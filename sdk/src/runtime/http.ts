@@ -1,5 +1,5 @@
 import { PlakyError, PlakyReadOnlyError, PlakyUnexpectedStatusError, PlakyAbortError, PlakyConnectionError, PlakyDecodeError, PlakyResponseTooLargeError, PlakyTimeoutError, classify } from "./errors.js";
-import { buildHeaders, buildUrl, serializeBody } from "./internal/request-builders.js";
+import { assertDispatchableHeaders, buildHeaders, buildUrl, serializeBody } from "./internal/request-builders.js";
 import { onDispatchPhase, requestFailures, attemptError, createAttemptDeadline, doFetch, getFetch, withAttemptDeadline, type AttemptDeadline } from "./internal/fetcher.js";
 import { assertCreatedId, getRequestId, parseErrorBody, parseResponse } from "./internal/responses.js";
 import { canRetry, canRetryError, parseRetryAfter, retryDelay, shouldRetryResponse } from "./internal/retry-policy.js";
@@ -99,6 +99,7 @@ async function send<T>(req: RawRequest, opts: PlakyRequestOptions, keys: ApiKeyH
       effectiveMethod = method;
       if (readOnly && method !== "GET") throw new PlakyReadOnlyError("Read-only requests require an effective GET method.");
       if (method !== originalMethod) throw new PlakyError("Request interceptor cannot change HTTP method.");
+      assertDispatchableHeaders(finalInit);
       const maxRetries = canRetry({ method: originalMethod }, opts, method) ? validated.maxRetries : 0;
 
       let response: Response;

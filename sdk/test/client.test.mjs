@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import { test, beforeEach } from "node:test";
+import { inspect } from "node:util";
+import { runInNewContext } from "node:vm";
 import { PlakyClient, PlakyDecodeError, PlakyPartialMutationError, PlakyUnexpectedStatusError, PlakyResponseContractError, PlakyTimeoutError, SpaceId, bulkUpdateItems, normalizeOverrideSubscriptionsPlan, redact, redactRecord } from "../esm/index.js";
 
 beforeEach(() => {
@@ -537,8 +539,11 @@ test("updateField refuses a body that would reach the API without value", async 
     { value: 1, toJSON() { return {}; } }, new URLSearchParams("value=1"),
   ];
   for (const [index, body] of incomplete.entries()) {
+    // An object whose own state JSON cannot see is refused for that reason first; neither message lets it through.
+    const opaque = body instanceof URLSearchParams || (body !== null && typeof body === "object" && Object.getPrototypeOf(body)?.value === 1);
     await assert.rejects(client.items.updateField({ ...field, body }, options), error =>
-      error instanceof TypeError && error.message === "body.value is required; pass { value: null } to clear the field",
+      error instanceof TypeError && (opaque ? /^Request body contains an object with no JSON form/.test(error.message)
+        : error.message === "body.value is required; pass { value: null } to clear the field"),
     `incomplete body ${index}`);
   }
   // A Blob has no JSON form at all, so it is refused as binary data and not as an empty object.
@@ -967,4 +972,81 @@ test("binary data is refused as a JSON body, at the root and nested, before any 
   assert.equal(await seen.fetch.at(-1)[1].text(), "raw");
   await client.itemFiles.upload({ ...scope, file: new Blob([new Uint8Array([1, 2, 3])]), fileName: "bytes.bin" }, options);
   assert.deepEqual([...new Uint8Array(await seen.fetch.at(-1)[1].get("file").arrayBuffer())], [1, 2, 3]);
+});
+
+test("an object JSON would send as {} whatever it holds is refused before any request", async () => {
+  const { client, seen, options } = countingClient();
+  class Sealed { #amount = 5; get amount() { return this.#amount; } }
+  const values = [
+    new Map([["a", 1]]), new Set(["1f44d"]), new WeakMap(), new WeakSet(), /a/, new Error("lost"), Promise.resolve(1),
+    new URLSearchParams("a=1"), new FormData(), new ReadableStream(), new Headers({ a: "1" }), new Sealed(), [1][Symbol.iterator](),
+  ];
+  const refused = /^TypeError: Request body contains an object with no JSON form/;
+  for (const [index, value] of values.entries()) {
+    for (const [call, run] of [
+      () => client.items.updateField({ ...scope, itemFieldKey: "f", body: { value } }, options),
+      () => client.items.updateFields({ ...scope, body: { f: value } }, options),
+      () => client.items.updateFields({ ...scope, body: { f: [{ deep: value }] } }, options),
+      () => client.items.updateFields({ ...scope, dryRun: true, body: { f: value } }, options),
+      () => client.items.create({ ...scope, body: { title: "t", fields: { f: value } } }, options),
+      () => client.comments.create({ ...scope, body: { text: "t", extra: value } }, options),
+      () => client.reactions.replace({ ...scope, itemCommentId: 4, body: { reactions: value } }, options),
+      () => client.request({ method: "POST", path: "/v1/public/echo", body: { f: value } }, options),
+      () => client.request({ method: "POST", path: "/v1/public/echo", operationId: "createItem", body: { f: value } }, options),
+    ].entries()) await assert.rejects(run(), refused, `value ${index} call ${call}`);
+  }
+  // An unhandled rejection would fail the run, so the stored Promise above must stay an ordinary resolved one.
+  assert.deepEqual(seen, { fetch: [], interceptor: 0, dispatch: 0 });
+
+  // What JSON does carry is sent as before: plain objects of any realm, empty ones too, a class instance with
+  // enumerable properties, anything with toJSON, and boxed primitives.
+  class Money { constructor() { this.amount = 5; } }
+  class Coded { toJSON() { return { code: 1 }; } }
+  for (const [value, text] of [
+    [{}, "{}"], [Object.create(null), "{}"], [runInNewContext("({})"), "{}"], [runInNewContext("[]"), "[]"], [new Money(), '{"amount":5}'],
+    [new Coded(), '{"code":1}'], [new Date(0), '"1970-01-01T00:00:00.000Z"'], [new URL("https://a.test/"), '"https://a.test/"'],
+    [Object("text"), '"text"'], [Object(""), '""'], [Object(5), "5"], [Object(false), "false"], [[], "[]"],
+  ]) {
+    await client.items.updateFields({ ...scope, body: { f: value } }, options);
+    assert.deepEqual(seen.fetch.at(-1), ["PATCH", `{"f":${text}}`], text);
+  }
+});
+
+test("a header HTTP cannot carry is refused before dispatch, by name only, wherever it comes from", async () => {
+  const secret = "header-value-that-must-not-be-quoted";
+  for (const bad of ["\u0001", "\b", "\v", "\f", "\u001b", "\u001f", "\u007f", "\0", "\n", "\r\n", "\u0100"]) {
+    const value = `${secret}a${bad}b`;
+    const inner = (run) => (message) => { assert.ok(!message.includes(secret), `${run}: ${JSON.stringify(message)}`); return true; };
+    for (const [name, make] of Object.entries({
+      "client headers": (o) => [new PlakyClient({ ...o, headers: { "X-Team": value } }), {}],
+      "client header pairs": (o) => [new PlakyClient({ ...o, headers: () => [["X-Team", value]][Symbol.iterator]() }), {}],
+      "call headers": (o) => [new PlakyClient(o), { headers: { "X-Team": value } }],
+      "user agent": (o) => [new PlakyClient({ ...o, userAgent: value }), {}],
+      "interceptor Headers": (o) => [new PlakyClient({ ...o, interceptors: { request: ({ url, init }) => {
+        if (/[\0\n\u0100]/.test(bad)) return { url, init: { ...init, headers: { "X-Team": value } } };
+        init.headers.set("X-Team", value);
+        return { url, init };
+      } } }), {}],
+      "interceptor object": (o) => [new PlakyClient({ ...o, interceptors: { request: ({ url, init }) => ({ url, init: { ...init, headers: { "X-Team": value } } }) } }), {}],
+      "interceptor iterator": (o) => [new PlakyClient({ ...o, interceptors: { request: ({ url, init }) => ({ url, init: { ...init, headers: [["X-Team", value]][Symbol.iterator]() } }) } }), {}],
+    })) {
+      let fetched = 0;
+      let dispatched = 0;
+      const [client, call] = make({ apiKey: "fixture", serverURL: "https://example.test", fetch: async () => { fetched++; return Response.json({ id: 3 }); } });
+      const where = `${name} ${JSON.stringify(bad)}`;
+      await assert.rejects(client.items.updateFields({ ...scope, body: { f: 1 } }, { ...call, onBeforeDispatch: () => { dispatched++; } }), (error) => {
+        assert.ok(error instanceof TypeError, `${where}: ${error}`);
+        assert.ok(inner(where)(inspect(error, { depth: 6 })));
+        return true;
+      });
+      assert.deepEqual([fetched, dispatched], [0, 0], where);
+    }
+  }
+  // Tab and Latin-1 are legal in a header value and stay as they were, and every header of a read-once source arrives.
+  const sent = [];
+  const client = new PlakyClient({ apiKey: "fixture", serverURL: "https://example.test",
+    fetch: async (_url, init) => { sent.push(new Headers(init.headers)); return Response.json({ id: 3 }); },
+    interceptors: { request: ({ url, init }) => ({ url, init: { ...init, headers: [...init.headers, ["X-Team", "a\tb\u00e9"], ["X-More", "1"]][Symbol.iterator]() } }) } });
+  await client.items.updateFields({ ...scope, body: { f: 1 } });
+  assert.deepEqual([sent[0].get("x-team"), sent[0].get("x-more"), sent[0].get("x-api-key")], ["a\tb\u00e9", "1", "fixture"]);
 });

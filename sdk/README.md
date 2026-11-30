@@ -143,6 +143,13 @@ a file with `client.itemFiles.upload`. An `ArrayBuffer` or a `Blob` passed as
 the whole body of `client.request` is a raw body, as a string is: its bytes are
 sent as they are and no JSON content type is added.
 
+An object whose own state JSON cannot see is refused the same way: a `Map`, a
+`Set`, a `RegExp`, an `Error`, a `Promise`, a stream or an instance that keeps
+its state in private fields, all of which JSON would send as `{}`. Plain
+objects, arrays, objects with `toJSON` and instances with enumerable
+properties are sent as JSON writes them. As in JSON, an object property that
+holds `undefined`, a function or a symbol is left out.
+
 A write body is serialized once. Every check reads that frozen JSON copy and
 the copy is what is sent, so a getter or a `toJSON` method cannot show a check
 one value and the API another.
@@ -433,6 +440,11 @@ const client = new PlakyClient({
 
 Headers can be static or async. Per-request headers override client headers.
 An empty string deletes an inherited header.
+
+A header value with a control character other than tab, or a name or value the
+platform refuses, is a `TypeError` before the request is dispatched, wherever
+the header comes from (client, call or request interceptor). The message never
+quotes the value.
 
 ```ts
 const client = new PlakyClient({

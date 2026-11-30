@@ -11,7 +11,11 @@ type BodyInput = NonNullable<RequestInit["body"]>;
 export async function buildHeaders(req: RawRequest, opts: PlakyRequestOptions, keys?: ApiKeyHold): Promise<Headers> {
   const headers = new Headers();
   headers.set("Accept", "application/json");
-  headers.set("User-Agent", opts.userAgent ?? buildUserAgent());
+  try {
+    headers.set("User-Agent", opts.userAgent ?? buildUserAgent());
+  } catch {
+    throw invalidHeaders();
+  }
 
   const apiKey = await resolveApiKey(opts.apiKey, keys);
   mergeHeadersInto(headers, await resolveHeaders(opts.headers));
@@ -77,10 +81,41 @@ export function mergeHeadersInto(target: Headers, source?: HeadersInput): void {
   for (const [name, value] of Array.isArray(pairs) ? pairs : Object.entries(pairs)) {
     if (String(name).toLowerCase() === "idempotency-key") assertIdempotencyHeaderValue(String(value));
   }
-  new Headers(pairs).forEach((value, key) => {
+  platformHeaders(pairs).forEach((value, key) => {
     if (value === "") target.delete(key);
     else target.set(key, value);
   });
+}
+
+// Headers accepts every control character except NUL, CR and LF, and fetch refuses them only once it is called.
+// By then the request counts as dispatched, so a write that never left would be reported as possibly committed.
+// Read here, after the interceptor and before the dispatch hook. A source that can be read only once is replaced
+// by the pairs read from it, and a source the caller can read again is handed to fetch as it is.
+export function assertDispatchableHeaders(init: RequestInit): void {
+  const source = init.headers;
+  if (source === undefined || source === null) return;
+  if (!(source instanceof Headers) && !Array.isArray(source) && Symbol.iterator in source) {
+    init.headers = Array.from(source as Iterable<[string, string]>);
+  }
+  platformHeaders(init.headers as HeadersInput).forEach((value, name) => {
+    // eslint-disable-next-line no-control-regex
+    if (/[\x00-\x08\x0a-\x1f\x7f]/.test(value)) {
+      throw new TypeError(`Request header ${name} contains a control character, which HTTP cannot carry`);
+    }
+  });
+}
+
+// The platform's own error quotes the value it refuses, which is the caller's and may be a secret.
+function platformHeaders(source: HeadersInput): Headers {
+  try {
+    return new Headers(source);
+  } catch {
+    throw invalidHeaders();
+  }
+}
+
+function invalidHeaders(): TypeError {
+  return new TypeError("Request headers contain a name or a value that HTTP cannot carry");
 }
 
 export function serializeBody(body: unknown, headers: Headers, operationId?: string): BodyInput | undefined {
@@ -99,6 +134,7 @@ export function serializeBody(body: unknown, headers: Headers, operationId?: str
 
   const idFields = operationId === undefined ? undefined : bodyIdFields.get(operationId);
   if (!idFields || typeof body !== "object" || Array.isArray(body)) return stringifyJsonBody(body);
+  if (hasNoJsonForm(body)) throw noJsonForm();
   const entries: string[] = [];
   for (const [key, value] of Object.entries(body)) {
     if (value === undefined) continue;
@@ -137,6 +173,11 @@ export function serializeBody(body: unknown, headers: Headers, operationId?: str
 // Binary data has no JSON form: a typed array becomes an object of indexes, a
 // Buffer `{ type, data }`, and an ArrayBuffer, a Blob or a File `{}`.
 //
+// Any other object whose own state JSON cannot see becomes {} whatever it holds:
+// a Map, a Set, a RegExp, an Error, a Promise, a stream, an instance that keeps
+// its state in private fields. A plain object, an array, a boxed primitive, an
+// object with toJSON and an instance with enumerable properties are not affected.
+//
 // The replacer returns every value unchanged, so all other output is what
 // JSON.stringify alone produces.
 export function stringifyJsonBody(value: unknown): string {
@@ -160,6 +201,7 @@ function refuseUnfaithfulValue(this: unknown, key: string, value: unknown): unkn
     throw new TypeError(`Request body contains ${found}, which JSON sends as null; pass null to clear a value`);
   }
   if (isBinary(value) || (isSerializedBuffer(value) && ArrayBuffer.isView((this as Record<string, unknown>)[key]))) throw binaryBody();
+  if (hasNoJsonForm(value)) throw noJsonForm();
   if (!omitted && !key.isWellFormed()) throw unpairedSurrogate(BODY_PROPERTY_NAME);
   if ((typeof value === "string" || value instanceof String) && !String(value).isWellFormed()) {
     throw unpairedSurrogate("body contains a string with");
@@ -173,10 +215,23 @@ function binaryBody(): TypeError {
   return new TypeError("Request body contains binary data (an ArrayBuffer, a typed array, a Buffer, a Blob or a File), which JSON cannot carry");
 }
 
+function noJsonForm(): TypeError {
+  return new TypeError("Request body contains an object with no JSON form (such as a Map, a Set, a RegExp, an Error or a Promise), which JSON sends as {}");
+}
+
 function isBinary(value: unknown): boolean {
   return ArrayBuffer.isView(value) || value instanceof ArrayBuffer ||
     (typeof SharedArrayBuffer !== "undefined" && value instanceof SharedArrayBuffer) ||
     (typeof Blob !== "undefined" && value instanceof Blob);
+}
+
+// A prototype whose own prototype is null is the Object.prototype of some realm, so a plain object of another
+// realm is plain here too. JSON.stringify unwraps a boxed primitive, and Array.isArray holds across realms.
+function hasNoJsonForm(value: unknown): boolean {
+  if (value === null || typeof value !== "object" || Array.isArray(value)) return false;
+  if (value instanceof Number || value instanceof String || value instanceof Boolean) return false;
+  const prototype: unknown = Object.getPrototypeOf(value);
+  return prototype !== null && Object.getPrototypeOf(prototype) !== null && Object.keys(value).length === 0;
 }
 
 // What Buffer.prototype.toJSON returns. The replacer sees this in place of the
