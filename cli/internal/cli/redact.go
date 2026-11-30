@@ -9,29 +9,38 @@ import (
 	"github.com/apet97/plaky115-cli/internal/plakysdk"
 )
 
-func FormatError(err error) string {
-	if err == nil {
-		return ""
-	}
-	return plakysdk.SafeErrorText(err.Error())
-}
+// FormatError and PrintError redact by key shape. A command and RunContext use
+// the errorPrinter of their run, which also knows the configured key.
+func FormatError(err error) string { return errorPrinter{}.format(err) }
 
 func PrintError(w io.Writer, err error, asJSON bool) {
 	if err == nil {
 		return
 	}
 	if asJSON {
-		printErrorJSON(w, err, false, false)
+		errorPrinter{}.printJSON(w, err, false, false)
 		return
 	}
 	fmt.Fprintln(w, FormatError(err))
 }
 
-// printErrorJSON writes the error envelope. writeSent and uncertain describe
-// the single write of the failed command: once it was handed to the HTTP
-// client the envelope states attempted and whether it may have been applied.
-func printErrorJSON(w io.Writer, err error, writeSent, uncertain bool) {
-	envelope := map[string]any{"message": FormatError(err)}
+// errorPrinter presents errors with the configured key removed. The client
+// removes it from what a response contributes; an error the CLI builds itself
+// can quote it too, from the caller's input or from a response.
+type errorPrinter struct{ redactor plakysdk.Redactor }
+
+func (p errorPrinter) format(err error) string {
+	if err == nil {
+		return ""
+	}
+	return p.redactor.SafeErrorText(err.Error())
+}
+
+// printJSON writes the error envelope. writeSent and uncertain describe the
+// single write of the failed command: once it was handed to the HTTP client the
+// envelope states attempted and whether it may have been applied.
+func (p errorPrinter) printJSON(w io.Writer, err error, writeSent, uncertain bool) {
+	envelope := map[string]any{"message": p.format(err)}
 	if writeSent {
 		envelope["attempted"] = true
 		envelope["mayHaveCommitted"] = uncertain
@@ -44,22 +53,21 @@ func printErrorJSON(w io.Writer, err error, writeSent, uncertain bool) {
 			envelope["retryAfterMs"] = *apiErr.RetryAfterMs
 		}
 		if apiErr.RequestID != "" {
-			envelope["requestId"] = plakysdk.SafeErrorText(apiErr.RequestID)
+			envelope["requestId"] = p.redactor.SafeErrorText(apiErr.RequestID)
 		}
-		// The API's own error fields. The client has already removed the
-		// configured key from them.
+		// The API's own error fields.
 		if apiErr.Code != nil {
 			envelope["code"] = *apiErr.Code
 		}
 		if apiErr.Label != "" {
-			envelope["label"] = plakysdk.SafeErrorText(apiErr.Label)
+			envelope["label"] = p.redactor.SafeErrorText(apiErr.Label)
 		}
 		if len(apiErr.Violations) > 0 {
 			violations := make([]plakysdk.Violation, len(apiErr.Violations))
 			for index, violation := range apiErr.Violations {
 				violations[index] = plakysdk.Violation{
-					FieldName: plakysdk.SafeErrorText(violation.FieldName),
-					Message:   plakysdk.SafeErrorText(violation.Message),
+					FieldName: p.redactor.SafeErrorText(violation.FieldName),
+					Message:   p.redactor.SafeErrorText(violation.Message),
 				}
 			}
 			envelope["violations"] = violations
@@ -70,7 +78,7 @@ func printErrorJSON(w io.Writer, err error, writeSent, uncertain bool) {
 		envelope["category"] = "decode"
 		envelope["status"] = decodeErr.Status
 		if decodeErr.RequestID != "" {
-			envelope["requestId"] = plakysdk.SafeErrorText(decodeErr.RequestID)
+			envelope["requestId"] = p.redactor.SafeErrorText(decodeErr.RequestID)
 		}
 	}
 	var unexpected *plakysdk.UnexpectedStatusError
@@ -80,7 +88,7 @@ func printErrorJSON(w io.Writer, err error, writeSent, uncertain bool) {
 		envelope["attempted"] = true
 		envelope["mayHaveCommitted"] = true
 		if unexpected.RequestID != "" {
-			envelope["requestId"] = plakysdk.SafeErrorText(unexpected.RequestID)
+			envelope["requestId"] = p.redactor.SafeErrorText(unexpected.RequestID)
 		}
 	}
 	var schema *csvSchemaChangeError
@@ -96,7 +104,7 @@ func printErrorJSON(w io.Writer, err error, writeSent, uncertain bool) {
 		// Derived from the report rows: whether any entry's write was sent,
 		// and whether any sent entry has no confirmed outcome.
 		envelope["attempted"] = partial.Attempted > 0
-		envelope["mayHaveCommitted"] = partial.Unconfirmed > 0
+		envelope["mayHaveCommitted"] = partial.uncertain()
 	}
 	var truncated *exportTruncatedError
 	if errors.As(err, &truncated) {

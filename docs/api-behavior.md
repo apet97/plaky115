@@ -168,10 +168,12 @@ write in doubt. `[toolkit]` (`sdk/test/idempotency.test.mjs`,
 The CLI accepts an `--idempotency-key` of printable ASCII only (U+0020 to
 U+007E) and refuses any other value before any request. The check runs
 before the command itself, so before a `--dry-run` plan as well, though the
-tests run it without `--dry-run`. It holds the upload `--content-type` to the
-same characters, where
-Go would otherwise rewrite a non-ASCII parameter in another form. `[toolkit]`
-(`cli/internal/cli/malformed_text_test.go`,
+tests run it without `--dry-run`. It also refuses a blank `--idempotency-key`
+or `--user-agent`. It holds the upload `--content-type` to the SDK's rule: the
+same characters, the type and the parameter names lower-cased, and every
+parameter sent in the order and with the value given. `[toolkit]`
+(`cli/internal/cli/flag_value_test.go`,
+`cli/internal/cli/malformed_text_test.go`,
 `cli/internal/plakydx/malformed_text_test.go`,
 `cli/internal/plakysdk/text_test.go`) The SDK and the MCP server refuse an
 upload media type with a character outside printable ASCII as well, and accept
@@ -500,8 +502,10 @@ returns 400. `[live 2026-11-29]`
 The two generated surfaces treat an empty entry of a list differently. The CLI
 refuses an empty value of any flag that can be repeated (`--emails ""`,
 `--expand ""`, `--user-id ""`), on raw and curated commands, before any
-request and before a `--dry-run` plan, so an unset shell variable cannot stand
-for "no filter" or "no subscribers". The raw MCP tool accepts `emails: [""]`
+request and before a `--dry-run` plan, so a quoted unset shell variable cannot
+stand for "no filter" or "no subscribers". An unquoted one leaves no argument,
+and the CLI refuses the next flag as a value (`--title --dry-run`).
+(`cli/internal/cli/flag_value_test.go`) The raw MCP tool accepts `emails: [""]`
 and sends `emails=`. `[toolkit]` (`cli/internal/cli/repeated_flag_test.go`;
 `scripts/test-cross-surface-parity.mjs`, row "listUsers emails with one empty
 entry") What the API returns for `emails=` is `[unverified]`.

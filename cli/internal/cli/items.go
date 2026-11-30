@@ -81,7 +81,7 @@ func newItemsCreateSimpleCommand(getClient clientFactory) *cobra.Command {
 	return cmd
 }
 
-func newItemsBulkUpdateCommand(getClient clientFactory) *cobra.Command {
+func newItemsBulkUpdateCommand(getClient clientFactory, printer func() errorPrinter) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "items-bulk-update",
 		Short: "Update many items in one pass from a JSON file (dry-run aware).",
@@ -109,16 +109,17 @@ func newItemsBulkUpdateCommand(getClient clientFactory) *cobra.Command {
 			if !invalid && !dry && ctx.Err() == nil && len(updates) > 0 {
 				c, setupErr = getClient(cmd)
 			}
+			printer := printer()
 			results := make([]map[string]any, len(updates))
 			outcome := PartialBatchError{Total: len(updates)}
 			for i, u := range updates {
-				row := map[string]any{"itemId": u.reportedItemID(), "attempted": false, "mayHaveCommitted": false}
+				row := map[string]any{"itemId": u.reportedItemID(printer.redactor), "attempted": false, "mayHaveCommitted": false}
 				results[i] = row
 				switch {
 				case validationErrors[i] != "":
 					row["status"], row["detail"] = "failed", validationErrors[i]
 				case setupErr != nil:
-					row["status"], row["detail"] = "failed", FormatError(setupErr)
+					row["status"], row["detail"] = "failed", printer.format(setupErr)
 				case ctx.Err() != nil:
 					row["status"], row["detail"] = "unattempted", ctx.Err().Error()
 				case invalid:
@@ -143,7 +144,7 @@ func newItemsBulkUpdateCommand(getClient clientFactory) *cobra.Command {
 						continue
 					}
 					// A failed entry does not stop the batch: the next entry is still sent.
-					row["status"], row["detail"] = "failed", FormatError(err)
+					row["status"], row["detail"] = "failed", printer.format(err)
 					switch {
 					case attempted && !definiteRejection(err):
 						row["status"], row["mayHaveCommitted"] = "ambiguous", true
@@ -154,11 +155,14 @@ func newItemsBulkUpdateCommand(getClient clientFactory) *cobra.Command {
 				}
 				outcome.Incomplete++
 			}
-			if err := plakydx.EmitJSON(cmd, results); err != nil {
-				return err
-			}
-			if outcome.Incomplete > 0 {
+			// Without its report a batch still reports by its exit status and
+			// error whether a write was sent and may have been applied.
+			outcome.ReportErr = plakydx.EmitJSON(cmd, results)
+			if outcome.Incomplete > 0 || outcome.Attempted > 0 && outcome.ReportErr != nil {
 				return &outcome
+			}
+			if outcome.ReportErr != nil {
+				return outcome.ReportErr
 			}
 			return ctx.Err()
 		},
@@ -174,11 +178,28 @@ func newItemsBulkUpdateCommand(getClient clientFactory) *cobra.Command {
 // from the report rows. Attempted counts the entries whose write was sent,
 // whatever its outcome. Rejected counts the sent entries the API refused
 // outright (status "failed" with attempted true) and Unconfirmed those with no
-// confirmed outcome (status "ambiguous").
-type PartialBatchError struct{ Incomplete, Total, Attempted, Rejected, Unconfirmed int }
+// confirmed outcome (status "ambiguous"). ReportErr is why the report could not
+// be written, which leaves the caller without the outcome of every sent entry.
+type PartialBatchError struct {
+	Incomplete, Total, Attempted, Rejected, Unconfirmed int
+	ReportErr                                           error
+}
 
 func (e *PartialBatchError) Error() string {
-	return fmt.Sprintf("bulk update: %d of %d entries incomplete", e.Incomplete, e.Total)
+	text := fmt.Sprintf("bulk update: %d of %d entries incomplete", e.Incomplete, e.Total)
+	if e.ReportErr != nil {
+		text += "; the report could not be written: " + e.ReportErr.Error()
+	}
+	return text
+}
+
+func (e *PartialBatchError) Unwrap() error { return e.ReportErr }
+
+// uncertain reports whether a write may have been applied without the caller
+// knowing it: an ambiguous entry, or any entry the API did not reject when the
+// report that names its outcome was lost.
+func (e *PartialBatchError) uncertain() bool {
+	return e.Unconfirmed > 0 || e.ReportErr != nil && e.Attempted > e.Rejected
 }
 
 type bulkUpdate struct {
@@ -193,19 +214,25 @@ type bulkUpdate struct {
 // reportedItemID is the itemId a report row prints. A valid ID is the caller's
 // own digits. An invalid one is printed as given: a number, boolean or null as
 // written, a string as text, and an array or object as its JSON text, with the
-// redaction, escaping and length bound of other error text.
-func (u bulkUpdate) reportedItemID() any {
+// redaction, escaping and length bound of other error text. An ID or a number
+// is one token, replaced only when all of it is the configured key.
+func (u bulkUpdate) reportedItemID(redactor plakysdk.Redactor) any {
 	if u.ItemID != "" {
-		return u.ItemID
+		return redactor.RedactToken(u.ItemID)
 	}
 	switch given := u.givenItemID.(type) {
-	case nil, bool, json.Number:
+	case nil, bool:
+		return given
+	case json.Number:
+		if text := redactor.RedactToken(given.String()); text != given.String() {
+			return text
+		}
 		return given
 	case string:
-		return plakysdk.SafeErrorText(given)
+		return redactor.SafeErrorText(given)
 	default:
 		text, _ := canonicalJSON(given)
-		return plakysdk.SafeErrorText(text)
+		return redactor.SafeErrorText(text)
 	}
 }
 

@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"strconv"
 	"strings"
@@ -14,7 +15,7 @@ func Run(args []string, stdout, stderr io.Writer) int {
 
 func RunContext(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	var writeSent atomic.Bool
-	root, err := newRootCommand(func() { writeSent.Store(true) })
+	root, printer, err := newRootCommand(func() { writeSent.Store(true) })
 	if err != nil {
 		PrintError(stderr, err, false)
 		return ExitError
@@ -30,9 +31,9 @@ func RunContext(ctx context.Context, args []string, stdout, stderr io.Writer) in
 		sent := writeSent.Load()
 		uncertain := sent && !definiteRejection(err)
 		if asJSON {
-			printErrorJSON(stderr, err, sent, uncertain)
+			printer().printJSON(stderr, err, sent, uncertain)
 		} else {
-			PrintError(stderr, err, false)
+			fmt.Fprintln(stderr, printer().format(err))
 		}
 		return exitCode(err, uncertain)
 	}

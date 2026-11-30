@@ -248,6 +248,103 @@ func reflectingServer(t *testing.T) *httptest.Server {
 	return server
 }
 
+// The errors the CLI builds itself quote what the caller or the API gave, and
+// that can hold the configured key too.
+func TestConfiguredAPIKeyIsRedactedInErrorsTheCLIBuilds(t *testing.T) {
+	const key = "not-a-prefixed-fixture-value"
+	// A list whose second page has a column the header does not.
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case !strings.HasSuffix(r.URL.Path, "/items"):
+			_, _ = w.Write([]byte(`{"id":2,"fields":[]}`))
+		case r.URL.Query().Get("page") == "2":
+			_, _ = w.Write([]byte(`{"data":[{"id":2,"` + key + `":1}],"hasMore":false}`))
+		default:
+			_, _ = w.Write([]byte(`{"data":[{"id":1}],"hasMore":true}`))
+		}
+	}))
+	t.Cleanup(server.Close)
+	file := func(text string) string {
+		path := filepath.Join(t.TempDir(), "input.json")
+		if err := os.WriteFile(path, []byte(text), 0600); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	entry := func(id, body string) string {
+		return `[{"spaceId":1,"boardId":2,"itemId":` + id + `,"body":` + body + `}]`
+	}
+	commands := map[string][]string{
+		"unknown flag":          {"doctor", "--" + key},
+		"unknown command":       {"raw", key},
+		"duplicate property":    {"raw", "create-item", "--space-id", "1", "--board-id", "2", "--body", `{"` + key + `":1,"` + key + `":2}`},
+		"missing file":          {"items-bulk-update", "--file", "/nonexistent/" + key},
+		"schema change":         {"items-export", "--space-id", "1", "--board-id", "2", "--format", "csv", "--page-size", "1"},
+		"bulk item ID, text":    {"items-bulk-update", "--file", file(entry(`"`+key+`"`, "{}"))},
+		"bulk item ID, object":  {"items-bulk-update", "--file", file(entry(`{"`+key+`":1}`, "{}"))},
+		"bulk item ID, dry run": {"items-bulk-update", "--dry-run", "--file", file(entry(`"`+key+`"`, "{}"))},
+		"bulk body property":    {"items-bulk-update", "--file", file(entry("3", `{"`+key+`":"\ud800"}`))},
+	}
+	for name, command := range commands {
+		for _, asJSON := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s json=%t", name, asJSON), func(t *testing.T) {
+				t.Setenv("PLAKY115_API_KEY", key)
+				args := append([]string{"--server-url", server.URL}, command...)
+				if asJSON {
+					args = append([]string{"--json"}, args...)
+				}
+				var stdout, stderr bytes.Buffer
+				code := Run(args, &stdout, &stderr)
+				if output := stdout.String() + stderr.String(); code != ExitError || strings.Contains(output, key) || !strings.Contains(output, "[REDACTED_PLAKY_API_KEY]") {
+					t.Fatalf("exit %d, output %q", code, output)
+				}
+			})
+		}
+	}
+
+	// A digits-only key is replaced where an ID or a number is the key, and an
+	// ID that only contains its digits is printed as given.
+	t.Run("digits-only key", func(t *testing.T) {
+		const digits = "444477777"
+		t.Setenv("PLAKY115_API_KEY", digits)
+		path := file(`[` + strings.Trim(entry(digits, "5"), "[]") + `,` + strings.Trim(entry(`"9`+digits+`1"`, "5"), "[]") + `,` + strings.Trim(entry("-"+digits, "5"), "[]") + `,` + strings.Trim(entry(digits+".0", "5"), "[]") + `]`)
+		var stdout, stderr bytes.Buffer
+		code := Run([]string{"items-bulk-update", "--file", path}, &stdout, &stderr)
+		var rows []struct {
+			ItemID json.RawMessage `json:"itemId"`
+		}
+		if err := json.Unmarshal(stdout.Bytes(), &rows); err != nil || code != ExitError || len(rows) != 4 {
+			t.Fatalf("exit %d, %v, report %q", code, err, &stdout)
+		}
+		for index, want := range []string{`"[REDACTED_PLAKY_API_KEY]"`, `"9` + digits + `1"`, "-" + digits, digits + ".0"} {
+			if string(rows[index].ItemID) != want {
+				t.Fatalf("row %d: itemId %s, want %s", index, rows[index].ItemID, want)
+			}
+		}
+	})
+	t.Run("the key of --api-key and of stdin", func(t *testing.T) {
+		t.Setenv("PLAKY115_API_KEY", "")
+		t.Setenv("PLAKY115_API_KEY_AUTH", "")
+		export := []string{"--server-url", server.URL, "items-export", "--space-id", "1", "--board-id", "2", "--format", "csv", "--page-size", "1"}
+		for name, args := range map[string][]string{"flag": append([]string{"--api-key", key}, export...), "stdin": append([]string{"--api-key-stdin"}, export...)} {
+			root, printer, err := newRootCommand(nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var stdout, stderr bytes.Buffer
+			root.SetOut(&stdout)
+			root.SetErr(&stderr)
+			root.SetIn(strings.NewReader(key + "\n"))
+			root.SetArgs(args)
+			err = root.Execute()
+			if text := printer().format(err); err == nil || strings.Contains(text, key) || !strings.Contains(text, "no column for") {
+				t.Fatalf("%s: %q", name, text)
+			}
+		}
+	})
+}
+
 // The configured key has no recognizable shape here, so only its exact value
 // identifies it. It must not reach stdout, stderr or the JSON envelope from
 // any of the three places a key is configured.

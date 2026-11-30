@@ -29,13 +29,15 @@ const (
 )
 
 func NewRootCommand() (*cobra.Command, error) {
-	return newRootCommand(nil)
+	root, _, err := newRootCommand(nil)
+	return root, err
 }
 
 // newRootCommand builds the command tree. onWriteDispatch, when set, runs each
 // time a command hands a write to the HTTP client, which lets the caller tell
-// a failure before any write apart from one that may have been applied.
-func newRootCommand(onWriteDispatch func()) (*cobra.Command, error) {
+// a failure before any write apart from one that may have been applied. The
+// second result presents errors with the key this run is configured with.
+func newRootCommand(onWriteDispatch func()) (*cobra.Command, func() errorPrinter, error) {
 	root := &cobra.Command{
 		Use:           "plaky115",
 		Short:         "Unofficial Plaky115 CLI (hand-crafted toolkit).",
@@ -63,15 +65,32 @@ func newRootCommand(onWriteDispatch func()) (*cobra.Command, error) {
 		if err := validateEmptyStringFlags(cmd); err != nil {
 			return err
 		}
-		return validateIdempotencyKeyFlag(cmd)
+		if err := validateFlagValues(cmd); err != nil {
+			return err
+		}
+		return validateHeaderFlags(cmd)
 	}
 
+	// The key read from stdin is known once the client is built. The others can
+	// be read at any time, and so before a command has failed.
+	stdinKey := ""
 	getClient := func(cmd *cobra.Command) (*plakysdk.Client, error) {
 		client, err := buildClient(cmd.Root())
-		if err != nil || onWriteDispatch == nil {
-			return client, err
+		if err != nil {
+			return nil, err
+		}
+		stdinKey = client.APIKey()
+		if onWriteDispatch == nil {
+			return client, nil
 		}
 		return client.WithWriteDispatchObserver(onWriteDispatch), nil
+	}
+	printer := func() errorPrinter {
+		key := stdinKey
+		if key == "" {
+			key = givenAPIKey(root)
+		}
+		return errorPrinter{redactor: plakysdk.NewRedactor(key)}
 	}
 
 	root.AddCommand(raw.NewRawRoot(getClient))
@@ -87,14 +106,25 @@ func newRootCommand(onWriteDispatch func()) (*cobra.Command, error) {
 	root.AddCommand(newItemFilesListCommand(getClient))
 	root.AddCommand(newItemFilesUploadCommand(getClient))
 	root.AddCommand(newItemFilesDownloadLinkCommand(getClient))
-	root.AddCommand(newItemsBulkUpdateCommand(getClient))
+	root.AddCommand(newItemsBulkUpdateCommand(getClient, printer))
 	root.AddCommand(newItemsExportCommand(getClient))
 	root.AddCommand(newCommentsAddCommand(getClient))
 	root.AddCommand(newCommentsThreadCommand(getClient))
 	root.AddCommand(newReactionsReplaceCommand(getClient))
 	root.AddCommand(newCompletionCommand(root))
 
-	return root, nil
+	return root, printer, nil
+}
+
+// givenAPIKey is the key given by flag or by environment.
+func givenAPIKey(root *cobra.Command) string {
+	if key, _ := root.PersistentFlags().GetString("api-key"); key != "" {
+		return key
+	}
+	if key := os.Getenv("PLAKY115_API_KEY"); key != "" {
+		return key
+	}
+	return os.Getenv("PLAKY115_API_KEY_AUTH")
 }
 
 func buildClient(root *cobra.Command) (*plakysdk.Client, error) {
@@ -109,7 +139,7 @@ func buildClient(root *cobra.Command) (*plakysdk.Client, error) {
 }
 
 func clientOptions(root *cobra.Command) (plakysdk.ClientOptions, error) {
-	apiKey, _ := root.PersistentFlags().GetString("api-key")
+	apiKey := givenAPIKey(root)
 	readStdin, _ := root.PersistentFlags().GetBool("api-key-stdin")
 	if root.PersistentFlags().Changed("api-key") {
 		if readStdin {
@@ -122,11 +152,6 @@ func clientOptions(root *cobra.Command) (plakysdk.ClientOptions, error) {
 			return plakysdk.ClientOptions{}, err
 		}
 		apiKey = value
-	} else {
-		apiKey = os.Getenv("PLAKY115_API_KEY")
-		if apiKey == "" {
-			apiKey = os.Getenv("PLAKY115_API_KEY_AUTH")
-		}
 	}
 	serverURL, _ := root.PersistentFlags().GetString("server-url")
 	timeoutText, _ := root.PersistentFlags().GetString("timeout")
@@ -187,15 +212,42 @@ func readAPIKey(cmd *cobra.Command) (string, error) {
 	return key, nil
 }
 
-// validateIdempotencyKeyFlag runs before every command that has the flag, raw
-// or curated, so a --dry-run refuses the key that execution would refuse. Go
-// would send any other character as UTF-8 bytes, where a fetch client sends
-// Latin-1 or refuses the value.
-func validateIdempotencyKeyFlag(cmd *cobra.Command) error {
+// validateHeaderFlags runs before every command that has the flag, raw or
+// curated, so a --dry-run refuses the key that execution would refuse. Go would
+// send any other character as UTF-8 bytes, where a fetch client sends Latin-1
+// or refuses the value, and a value of spaces alone as an empty header.
+func validateHeaderFlags(cmd *cobra.Command) error {
 	if flag := cmd.Flags().Lookup("idempotency-key"); flag != nil && !plakysdk.IsPrintableASCII(flag.Value.String()) {
 		return fmt.Errorf("--idempotency-key must use printable ASCII only")
 	}
+	for _, name := range []string{"idempotency-key", "user-agent"} {
+		if flag := cmd.Flags().Lookup(name); flag != nil && flag.Changed && strings.TrimSpace(flag.Value.String()) == "" {
+			return fmt.Errorf("--%s: a blank value is not allowed", name)
+		}
+	}
 	return nil
+}
+
+// validateFlagValues runs before every command, raw or curated, and refuses a
+// value that is itself a flag of the command. pflag takes whatever follows a
+// flag as its value, so in --title $UNSET --dry-run the title would be
+// "--dry-run" and the write would be sent.
+func validateFlagValues(cmd *cobra.Command) error {
+	names := map[string]bool{"-h": true, "--help": true}
+	cmd.Flags().VisitAll(func(flag *pflag.Flag) { names["--"+flag.Name] = true })
+	var err error
+	cmd.Flags().Visit(func(flag *pflag.Flag) {
+		values := []string{flag.Value.String()}
+		if list, repeated := flag.Value.(pflag.SliceValue); repeated {
+			values = list.GetSlice()
+		}
+		for _, value := range values {
+			if name, _, _ := strings.Cut(value, "="); err == nil && names[name] {
+				err = fmt.Errorf("--%s: the value is the flag %s; give --%s a value, or leave it out", flag.Name, name, flag.Name)
+			}
+		}
+	})
+	return err
 }
 
 // validateRepeatedFlags runs before every command, raw or curated, and refuses

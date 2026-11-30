@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -138,6 +139,59 @@ func TestBulkUpdateOutcomeDecidesTheExitStatusAndTheEnvelope(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// When the report cannot be written, the exit status and the envelope are all a
+// caller has: they still say whether a write was sent and may have been applied.
+func TestBulkUpdateWhoseReportCannotBeWrittenStillReportsItsOutcome(t *testing.T) {
+	for name, test := range map[string]struct {
+		statuses             []int
+		dryRun               bool
+		code                 int
+		attempted, committed bool
+	}{
+		"every entry completed":         {statuses: []int{200, 200}, code: ExitUncertainWrite, attempted: true, committed: true},
+		"every entry rejected":          {statuses: []int{400, 404}, code: ExitAPI, attempted: true},
+		"one completed, one rejected":   {statuses: []int{200, 400}, code: ExitUncertainWrite, attempted: true, committed: true},
+		"one ambiguous, one rejected":   {statuses: []int{500, 400}, code: ExitUncertainWrite, attempted: true, committed: true},
+		"a dry run, so nothing is sent": {statuses: []int{200, 200}, dryRun: true, code: ExitError},
+	} {
+		t.Run(name, func(t *testing.T) {
+			calls := 0
+			useWorkflowTransport(t, func(*http.Request) (*http.Response, error) {
+				calls++
+				return workflowResponse(test.statuses[calls-1], "{}"), nil
+			})
+			path := filepath.Join(t.TempDir(), "batch.json")
+			if err := os.WriteFile(path, []byte(`[{"spaceId":1,"boardId":2,"itemId":3,"body":{}},{"spaceId":1,"boardId":2,"itemId":4,"body":{}}]`), 0600); err != nil {
+				t.Fatal(err)
+			}
+			args := []string{"--json", "items-bulk-update", "--file", path}
+			if test.dryRun {
+				args = append(args, "--dry-run")
+			}
+			stdout, writer := io.Pipe()
+			_ = stdout.CloseWithError(errors.New("report sink failed"))
+			var stderr bytes.Buffer
+			code := Run(args, writer, &stderr)
+			var envelope struct {
+				Error struct {
+					Message, Category           string
+					Attempted, MayHaveCommitted bool
+				}
+			}
+			if err := json.Unmarshal(stderr.Bytes(), &envelope); err != nil {
+				t.Fatalf("stderr %q: %v", &stderr, err)
+			}
+			got := envelope.Error
+			if code != test.code || got.Attempted != test.attempted || got.MayHaveCommitted != test.committed || !strings.Contains(got.Message, "report sink failed") || (got.Category == "partial") == test.dryRun {
+				t.Fatalf("exit %d, stderr %q", code, &stderr)
+			}
+			if wantCalls := len(test.statuses); test.dryRun != (calls == 0) || !test.dryRun && calls != wantCalls {
+				t.Fatalf("%d request(s)", calls)
+			}
+		})
 	}
 }
 

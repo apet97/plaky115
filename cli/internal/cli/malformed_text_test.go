@@ -32,7 +32,7 @@ func runMalformed(t *testing.T, stdin string, args ...string) (int, string, *raw
 	server, rec := rawRecorder(t)
 	defer server.Close()
 	sent := false
-	root, err := newRootCommand(func() { sent = true })
+	root, _, err := newRootCommand(func() { sent = true })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -200,7 +200,7 @@ func TestWellFormedTextIsSentAsWritten(t *testing.T) {
 		{name: "idempotency key", args: append(append([]string{"items-move-to-group"}, item...), "--item-group-id", "4", "--idempotency-key", "order 42 ~!"),
 			sent: func(rec *rawRecording) string { return rec.idempotency }, want: "order 42 ~!"},
 		{name: "media type with a quoted parameter", args: append(append([]string{"item-files-upload"}, item...), "--file", upload, "--content-type", `text/plain; note="a b"`),
-			sent: func(rec *rawRecording) string { return rec.multipart.contentType }, want: `text/plain; note="a b"`},
+			sent: func(rec *rawRecording) string { return rec.multipart.contentType }, want: `text/plain;note="a b"`},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			code, out, rec := runMalformed(t, "", test.args...)

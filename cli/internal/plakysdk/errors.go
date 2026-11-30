@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -105,6 +106,15 @@ func (r Redactor) Redact(s string) string {
 		s = strings.ReplaceAll(s, form, apiKeyRedactionMarker)
 	}
 	return apiKeyPattern.ReplaceAllString(s, apiKeyRedactionMarker)
+}
+
+// RedactToken returns the marker when s as a whole is the configured key, and s
+// itself otherwise: an ID that merely contains a digits-only key is not the key.
+func (r Redactor) RedactToken(s string) string {
+	if slices.Contains(r.forms, s) {
+		return apiKeyRedactionMarker
+	}
+	return s
 }
 
 // SafeErrorText redacts s, escapes control characters and bounds the result.

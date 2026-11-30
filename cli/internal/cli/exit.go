@@ -33,7 +33,7 @@ func exitCode(err error, uncertainWrite bool) int {
 	var partial *PartialBatchError
 	if errors.As(err, &partial) {
 		switch {
-		case partial.Unconfirmed > 0:
+		case partial.uncertain():
 			return ExitUncertainWrite
 		case partial.Rejected > 0:
 			return ExitAPI

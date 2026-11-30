@@ -202,9 +202,14 @@ never read as if the flag had not been given. An empty value of a text flag
 (`--idempotency-key ""`, `--filename ""`, `--content-type ""`, `--ranking ""`,
 `--query ""`, `--server-url ""`, `--timeout ""`, `--user-agent ""`) is refused
 before any request, on raw and curated commands alike, with
-`--<flag>: an empty value is not allowed`. An unset shell variable therefore
-cannot stand for "no header", "the default name", "the public API" or "every
-record". A zero given to an integer flag is sent where it is a value of the
+`--<flag>: an empty value is not allowed`. A quoted unset shell variable
+therefore cannot stand for "no header", "the default name", "the public API" or
+"every record". An unquoted one leaves no argument at all, and the next flag
+would be taken as the value: a value that is the name of a flag of the same
+command (`--title --dry-run`, also with `=...` behind the name, or `-h`) is
+refused the same way. Text that only looks like a flag is sent as text. A value
+of spaces alone is refused for `--idempotency-key` and `--user-agent`, which
+HTTP would carry as an empty header. A zero given to an integer flag is sent where it is a value of the
 parameter (`--parent-id 0`, `--board-view-id 0`), refused where the range of
 the flag excludes it (`--page 0`, `--page-size 0`, `--limit 0`,
 `--max-items 0`, `--max-bytes 0`), and means what the flag says for
@@ -227,7 +232,9 @@ property, a query value, a path segment or an upload file name. The error says
 what was found and where (a JSON pointer such as `$/title`, the query
 parameter, or the request path) and never prints the value, and the exit status
 is 1. `--idempotency-key` and the upload `--content-type` accept printable
-ASCII only (U+0020 to U+007E).
+ASCII only (U+0020 to U+007E). `--content-type` follows the SDK's rule: the
+type and the parameter names are lower-cased, the spaces around them are
+dropped, and every parameter is sent in the order and with the value given.
 
 ## Exit Status and Errors
 
@@ -253,6 +260,7 @@ rule, read from the report rows:
 | No entry was rejected by the API and none is `ambiguous`: an entry failed validation or the client could not be set up (nothing is sent), or the run was cancelled between entries (the rest are `unattempted`). | `1` |
 | The API rejected at least one entry (`failed` with `attempted: true`) and no entry is `ambiguous`, whether the other entries completed or were rejected too. | `3` |
 | At least one entry is `ambiguous`: its write was sent and has no confirmed outcome. | `4` |
+| The report could not be written, and at least one entry was sent and not rejected: what became of it is known only to the API. | `4` |
 
 A status of `1` or `3` therefore does not mean that nothing was written: the
 rows with `status: "completed"` were applied.
@@ -266,8 +274,8 @@ never redacted.
 
 Response data is decoded and written again, not copied byte for byte. JSON
 output sorts object keys, keeps the last of a repeated key, and writes `<`,
-`>`, `&`, U+2028 and U+2029 inside strings as `<`, `>`, `&`,
-` ` and ` `; a string escape that is not a valid surrogate pair is
+`>`, `&`, U+2028 and U+2029 inside strings as `\u003c`, `\u003e`, `\u0026`,
+`\u2028` and `\u2029`; a string escape that is not a valid surrogate pair is
 read as U+FFFD. A number keeps the spelling
 the API sent (`1.50`, `1E2`, `-0`), with one exception: an integer outside
 −(2^53−1)…2^53−1, which a JSON reader that uses doubles would round, is printed
@@ -287,7 +295,9 @@ that leaves an entry incomplete always prints `"category":"partial"` with
 the rows that are not `completed`, `attempted` is true when at least one
 entry's write was sent, and `mayHaveCommitted` is true when at least one row is
 `ambiguous`. `total - incomplete` entries completed, and `mayHaveCommitted:
-false` says only that no outcome is in doubt. When the API's error body states them, it also adds `code`
+false` says only that no outcome is in doubt. A report that could not be
+written is named in `message`, and `mayHaveCommitted` is then true unless every
+sent entry was rejected. When the API's error body states them, it also adds `code`
 (the numeric `errorCode`), `label` (the `errorLabel`), and `violations` (at
 most 100 entries of `{"fieldName":"...","message":"..."}`). A problem-details
 body (`detail`, `instance`, `status`, `title`) states none of the three, and a
