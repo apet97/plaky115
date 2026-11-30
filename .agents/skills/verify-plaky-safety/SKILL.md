@@ -50,9 +50,9 @@ TLC exhausts a bounded graph. A pass shows that no state inside the bounds below
 
 ## Coverage record
 
-**Sync commit for both models and all twelve invariants** `02716f594c08a8399e7afc41ad3a9bb90b4d5be8`. The models and configurations are paired under `verification/tla/`.
+**Sync commit for both models and all fourteen invariants** `15c0ab70ce396917efc51e7f31efd4d5191171d3`. The previous one was `02716f594c08a8399e7afc41ad3a9bb90b4d5be8`. The models and configurations are paired under `verification/tla/`.
 
-The MCP HTTP rows, the HTTP admission and shared-connection scenarios, NoDispatchAfterDisconnect, ConnectedResultReachesWire, and the generated-body, exact-JSON, raw-payload, redaction, envelope-word, SDK body-refusal, body-limit option and PowerShell archive rows were added after that commit and are recorded under changes since the sync commit.
+Everything below describes the code at that commit. What was added since `02716f5` is listed under changes synced from it.
 
 | Model | Product source | Boundary |
 | --- | --- | --- |
@@ -111,13 +111,19 @@ TLC uses one worker, iterative deepening with a ceiling of 100, fixed fingerprin
 - **Overlapping refusals.** Two pre-dispatch refusals are enforced twice, and the traces show that such a body is refused before any request, not which copy refused it. The generated ID-array refinement sits in front of `idPathSegment` in the SDK serializer, which refuses the same arrays. Removing the refinement alone leaves every trace passing, so no trace pins the generated `int64IdArrays` check by itself. Removing the serializer's check alone leaves the refused rows passing and fails only the row that expects an int64 ID to be sent as an exact integer. Removing both fails the refused rows. The curated `items.overrideSubscriptions` input schema requires both arrays in front of `normalizeOverrideSubscriptionsPlan`, which only the SDK trace reaches.
 - **Runtimes.** The HTTP, result, cause, preflight, redaction and command-line traces passed on Node 22.12.0, 24.22.3 and 26.13.0 on macOS. The PowerShell fixtures ran under `pwsh` 7.7.0 on macOS. Native Windows file locking, `[System.IO.File]::Move` overwrite semantics on NTFS and Windows PowerShell path handling are unverified.
 
-## Changes at the sync commit
+## Changes at the sync commits
 
-At `02716f5`, both models and all twelve invariants are synced to the linear release-candidate commit covering all 35 operations, pre-dispatch interceptor method rejection in both directions, `sensitiveOutput` GET decode-error redaction, bulk PATCH-to-GET preflight failure, raw MCP rounded-ID and oversized-400 classifications, and PowerShell 7.2 version guards, with unchanged bounds.
+At `15c0ab7`, both models and all fourteen invariants are synced to the 2.0.0 candidate. Every commit from `02716f5` that touches a covered path was read, the models gained the HTTP admission, disconnect, delivery and shared-connection steps listed below, and no commit after them changes a modeled transition. `npm run verify:formal` and `npm run verify:formal:test` passed at this commit: 1320104 generated and 22932 distinct states for MutationReceipts, 189418 and 6375 for InstallerReplacement, 29 of 29 control runs killed, and every coupled trace, with and without `pwsh` on macOS. Independent review of the changes from `c505fe3` had not taken place at this commit.
+
+At `02716f5`, both models and all twelve invariants were synced to the linear release-candidate commit covering all 35 operations, pre-dispatch interceptor method rejection in both directions, `sensitiveOutput` GET decode-error redaction, bulk PATCH-to-GET preflight failure, raw MCP rounded-ID and oversized-400 classifications, and PowerShell 7.2 version guards, with unchanged bounds.
 
 ## Changes since the sync commit
 
-The tree diff from `02716f5` to `dffe9e2` over `sdk/src`, `mcp-server/src`, `cli/scripts`, `scripts/lib/codegen-mcp.mjs` and `openapi/plaky115-operation-metadata.json` touches 84 files. It was read in four parts: 71 files up to `522122b`, 25 files from there to `0f4c45c`, 38 files from there to `c505fe3`, and 13 files from there to `dffe9e2`. `cli/scripts/install.sh` is unchanged since the sync commit and `cli/scripts/install.ps1` since `522122b`.
+None.
+
+## Changes synced from `02716f5`
+
+The tree diff from `02716f5` to `15c0ab7` over `sdk/src`, `mcp-server/src`, `cli/scripts`, `scripts/lib/codegen-mcp.mjs` and `openapi/plaky115-operation-metadata.json` touches 84 files. It was read in four parts: 71 files up to `522122b`, 25 files from there to `0f4c45c`, 38 files from there to `c505fe3`, and 14 files from there to `15c0ab7`, of which the last commit changes only the bundled docs index. `cli/scripts/install.sh` is unchanged since `02716f5` and `cli/scripts/install.ps1` since `522122b`.
 
 ### Model changes
 
@@ -131,7 +137,7 @@ MutationReceipts no longer described the code twice: when `06d959c` added the HT
 | `ConnectionClaim` sends the `sharedConnection` scenario to `refused` while the peer's response is owed, and to `HttpAdmission` once it is not. | `claim` and the `request` and `checkExpectation` listeners of `startPlakyHttpServer` in `mcp-server/src/server/http.ts`. | Serving the request while a response is owed violates DryRunAndDeniedZeroWrites (`pipelined request served`). |
 | `CloseAfterOwedResponse` ends the shared connection only after the peer's response closed. | The refusal that node:http queues behind the owed response, and the `faulted` deferral in the `clientError` listener of `startPlakyHttpServer`. | Ending the connection under an owed response violates ConnectedResultReachesWire (`connection closed under an owed response`). |
 
-DryRunAndDeniedZeroWrites changed twice: from "a preview or a read-scope call sends no write" to also cover a request rejected at HTTP admission, and then a request refused because an earlier response on its connection was owed. The second change follows the product's stated rule in `mcp-server/README.md` ("A connection serves one request at a time"). ConnectedResultReachesWire keeps its formula and its ProtocolSend step now also requires that the connection was not ended under the response. The ConfirmedEffectReported row now says "with its target ID". Its formula is unchanged and always required the delivered receipt to equal the completed receipt of that target. The other earlier invariants are unchanged. The graph grew from 632680 generated and 11988 distinct states at the sync commit to 1289988 and 22014 with the HTTP transport, and to 1320104 and 22932 with the shared connection. InstallerReplacement is unchanged at 189418 and 6375. The controls grew from 27 to 29. The changes from `522122b` to `0f4c45c` added no step, scenario, invariant or control and left both graphs at the same counts: each is a refusal the model already has as `FailedBeforeSend` or `HttpAdmission`, or sits inside `Respond`. Two model comments now name the new source locations. The changes from `0f4c45c` to `c505fe3` again added no step, scenario, invariant or control and left both graphs at the same counts. A 413 whose body is discarded is still the `HttpAdmission` rejection, it stays owed for `ConnectionClaim` while its response is open, and the new `clientError` branch destroys a connection only in a state no dispatched request can be in. The exact-JSON, binary-data and snapshot refusals are `FailedBeforeSend`. The changes from `c505fe3` to `dffe9e2` again added no step, scenario, invariant or control and left both graphs at the same counts. A refused request whose body is discarded is the same `HttpAdmission` rejection whatever its status, a request whose verifier is pending has dispatched nothing, the header and opaque-object refusals are `FailedBeforeSend`, and what a receipt keeps of its own words sits inside `RecordReceipt` and `Respond`. The comments of `HttpAdmission`, `ConnectionClaim`, `CloseAfterOwedResponse` and `FailedBeforeSend` name the code as it now stands.
+DryRunAndDeniedZeroWrites changed twice: from "a preview or a read-scope call sends no write" to also cover a request rejected at HTTP admission, and then a request refused because an earlier response on its connection was owed. The second change follows the product's stated rule in `mcp-server/README.md` ("A connection serves one request at a time"). ConnectedResultReachesWire keeps its formula and its ProtocolSend step now also requires that the connection was not ended under the response. The ConfirmedEffectReported row now says "with its target ID". Its formula is unchanged and always required the delivered receipt to equal the completed receipt of that target. The other earlier invariants are unchanged. The graph grew from 632680 generated and 11988 distinct states at `02716f5` to 1289988 and 22014 with the HTTP transport, and to 1320104 and 22932 with the shared connection. InstallerReplacement is unchanged at 189418 and 6375. The controls grew from 27 to 29. The changes from `522122b` to `0f4c45c` added no step, scenario, invariant or control and left both graphs at the same counts: each is a refusal the model already has as `FailedBeforeSend` or `HttpAdmission`, or sits inside `Respond`. Two model comments now name the new source locations. The changes from `0f4c45c` to `c505fe3` again added no step, scenario, invariant or control and left both graphs at the same counts. A 413 whose body is discarded is still the `HttpAdmission` rejection, it stays owed for `ConnectionClaim` while its response is open, and the new `clientError` branch destroys a connection only in a state no dispatched request can be in. The exact-JSON, binary-data and snapshot refusals are `FailedBeforeSend`. The changes from `c505fe3` to `dffe9e2` again added no step, scenario, invariant or control and left both graphs at the same counts. A refused request whose body is discarded is the same `HttpAdmission` rejection whatever its status, a request whose verifier is pending has dispatched nothing, the header and opaque-object refusals are `FailedBeforeSend`, and what a receipt keeps of its own words sits inside `RecordReceipt` and `Respond`. The comments of `HttpAdmission`, `ConnectionClaim`, `CloseAfterOwedResponse` and `FailedBeforeSend` name the code as it now stands.
 
 ### Covered changes that needed no model change
 
@@ -176,13 +182,13 @@ DryRunAndDeniedZeroWrites changed twice: from "a preview or a read-scope call se
 
 - Each TLC run passes `-Djava.io.tmpdir` inside its run directory. TLC unpacks `Naturals.tla` into the Java temporary directory and deletes it at exit, and the JVM ignores `TMPDIR` on macOS, so concurrent verifiers shared one copy and a run could fail with `Cannot find source file for module Naturals`.
 - The trace stage holds a lock, because it rebuilds both packages in place.
-- The runner test allows the full verifier 600 seconds. It was 180 at the sync commit and 300 with the HTTP transport.
+- The runner test allows the full verifier 600 seconds. It was 180 at `02716f5` and 300 with the HTTP transport.
 - The open-finding report reads a list of trace files, `openFindingFiles`, which is empty now. The runner holds the source of every `formal-*` file to that list in both directions, so a `todo` trace cannot run in the package tests without being reported here, and the runner test holds the report line to its exact text.
 - The trace stage binds `formal-cli`, `formal-preflight`, the SDK `formal-redaction` file and `formal-envelope`. `formal-cli` and `formal-envelope` start the packaged MCP entry point as a child process.
 
 ## Open findings
 
-None at `dffe9e2`.
+None at `15c0ab7`.
 
 ## Earlier findings
 
