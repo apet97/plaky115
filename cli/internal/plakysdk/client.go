@@ -205,12 +205,12 @@ func validateResponseShape(operationID, kind string, value any, requiredProperti
 }
 
 // ValidateOptionalArrays checks that each named property of a decoded response
-// object is an array when it is present. A failure is a response-contract
-// failure, like one from ValidateResponseShape.
+// object is an array when it is present and not null. A failure is a
+// response-contract failure, like one from ValidateResponseShape.
 func ValidateOptionalArrays(operationID string, value any, properties ...string) error {
 	record, _ := value.(map[string]any)
 	for _, property := range properties {
-		if entry, present := record[property]; present {
+		if entry := record[property]; entry != nil {
 			if _, ok := entry.([]any); !ok {
 				return &responseFailure{fmt.Errorf("%s: %s must be an array", operationID, property)}
 			}
@@ -256,7 +256,9 @@ func (c *Client) Do(ctx context.Context, req Request, out any) error {
 		return err
 	}
 	err := c.redactor.redactError(c.doWithRetries(ctx, req, out))
-	if !req.SensitiveOutput || err == nil || err == context.Canceled || err == context.DeadlineExceeded {
+	// An error from before the exchange holds nothing the API sent, so it is
+	// reported as it is, and not as a failed request.
+	if !req.SensitiveOutput || !IsRequestFailure(err) || err == context.Canceled || err == context.DeadlineExceeded {
 		return err
 	}
 	var apiErr *APIError

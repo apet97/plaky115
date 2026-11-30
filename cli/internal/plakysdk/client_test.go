@@ -884,6 +884,39 @@ func TestMalformedCreatedIDsAndSignedMetadataFailAtOperationBoundary(t *testing.
 	}
 }
 
+// A success that arrives before the file was read to its end is no success: the
+// API may have stored part of it.
+func TestMultipartEarlySuccessIsNotACompletedUpload(t *testing.T) {
+	for name, readAll := range map[string]bool{"before the body": false, "after the body": true} {
+		client := testClient(t, roundTripperFunc(func(r *http.Request) (*http.Response, error) {
+			if readAll {
+				_, _ = io.Copy(io.Discard, r.Body)
+			} else {
+				_, _ = io.ReadFull(r.Body, make([]byte, 64))
+			}
+			return &http.Response{StatusCode: 201, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(`{"id":5}`))}, nil
+		}))
+		var out any
+		err := client.Do(t.Context(), Request{Method: "POST", Path: "/upload", Multipart: &MultipartFileBody{FileName: "test", Reader: strings.NewReader(strings.Repeat("x", 1<<20))}}, &out)
+		if readAll && err != nil || !readAll && (!errors.Is(err, io.ErrUnexpectedEOF) || out != nil) {
+			t.Fatalf("%s: out %v, error %v", name, out, err)
+		}
+	}
+}
+
+func TestOptionalArraysMayBeNullOrAbsent(t *testing.T) {
+	for text, valid := range map[string]bool{`{}`: true, `{"a":null}`: true, `{"a":[]}`: true, `{"a":[null]}`: true, `{"a":{}}`: false, `{"a":""}`: false, `{"a":0}`: false, `{"a":false}`: false} {
+		var value any
+		if err := json.Unmarshal([]byte(text), &value); err != nil {
+			t.Fatal(err)
+		}
+		err := ValidateOptionalArrays("op", value, "a")
+		if (err == nil) != valid || err != nil && !IsRequestFailure(err) {
+			t.Fatalf("%s: %v", text, err)
+		}
+	}
+}
+
 func TestMultipartEarlyRejectionClosesResponse(t *testing.T) {
 	b := &trackedResponseBody{Reader: strings.NewReader("rejected")}
 	client := testClient(t, roundTripperFunc(func(*http.Request) (*http.Response, error) {
