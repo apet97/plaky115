@@ -14,12 +14,13 @@ or ambiguous human-readable entity references.
   redacted with its key whatever else the process does. A key equal to a word
   of the MCP result envelope does not hide the outcome of a write. See
   `security/plaky-api-key-grammar.md`.
-- No surface sends a request body it could not send as written. Text that is
-  not well-formed Unicode, a number no double holds, and on MCP an integer the
-  JSON parser has rounded or an own `__proto__` key, are refused before any
-  request and are never repaired. On 2026-11-29 the API answered 200 to an
-  unpaired surrogate and stored `?` in its place, and answered 200 to `1e400`
-  and then failed reads of that item. See `docs/api-behavior.md`.
+- Text that is not well-formed Unicode and a number no double holds are
+  refused on every surface before any request, and so are, on MCP, an integer
+  the JSON parser has rounded and an own `__proto__` key. None is repaired or
+  replaced. On 2026-11-29 the API answered 200 to an unpaired surrogate and
+  stored `?` in its place, and answered 200 to `1e400`, after which a read of
+  that item with its fields and later field writes to it returned 500. See
+  `docs/api-behavior.md`.
 - Remote HTTP is rejected; literal loopback HTTP is a development exception.
   Credential-bearing SDK and Go requests use manual/no redirect behavior, and
   SDK interceptors cannot change the configured origin or HTTP method.
@@ -102,8 +103,8 @@ size or its timing.
   whatever the allowed-hostname, `Origin` and authentication checks say, so
   the limit is observable without the token, and a programmatic
   `tokenVerifier` is called for such a request when it carries a well-formed
-  bearer. Only the 413 has this discard
-  today. (`mcp-server/test/http-body-limit.test.mjs`)
+  bearer. This bounded discard follows the 413 only; no other status keeps a
+  connection open for it. (`mcp-server/test/http-body-limit.test.mjs`)
 - Lost receipts: shutdown drains in-flight requests for up to 10 seconds. A
   client disconnect after dispatch, or a write that outlives the grace period,
   leaves an outcome the caller must read back. A connection serves one request

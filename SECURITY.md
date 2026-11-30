@@ -33,7 +33,9 @@ The MCP server can also listen on HTTP for a single operator; see
   the grammar and sole marker in `security/plaky-api-key-grammar.md`. Keys
   never belong in screenshots or docs. Successful response data is passed
   through: the CLI prints it on stdout and the SDK returns it to its caller
-  without redaction.
+  without redaction. An MCP tool result is redacted as decoded data, except
+  that a word of the server's own result envelope stays readable in its own
+  position when the configured key equals it; see the grammar document.
 - An SDK client configured with a string key keeps it inside a provider
   function, so `client.options.apiKey` is a function and logging, inspecting,
   serializing, cloning or spreading the client, a resource or an options
@@ -222,7 +224,8 @@ Controls:
     `tokenVerifier` is called for a declared over-limit request that carries a
     well-formed bearer; its answer decides only whether the body is discarded.
 
-  Only the `413` has this discard today.
+  This bounded discard follows the `413` only; no other status keeps a
+  connection open for it.
   (`mcp-server/test/http-body-limit.test.mjs`,
   `mcp-server/test/formal-http.test.mjs`)
 - Rejections are fixed strings. Responses, the startup line and errors never

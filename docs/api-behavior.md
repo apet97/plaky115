@@ -34,7 +34,7 @@ contract; `archiveItemGroup` was exercised separately. `[live 2026-11-29]`
 | `createItemGroup` | Only `title` is required. `[documented]` | `{title}` and `{title, ranking}` return HTTP 500 `INTERNAL_SERVER_ERROR`, and no group was created. `{title, color}` returns 201 with a server-assigned `ranking`. `[live 2026-11-29]` | SDK, raw CLI and raw MCP require `color` before dispatch. `[toolkit]` (`scripts/test-overlay-application.rb`, `sdk/test/mutation-plans.test.mjs`) |
 | `updateItemGroup` | `title` and `ranking` are required. `[documented]` | `{title}` returns 400 `INVALID_ARGUMENT`. `{title, ranking}` returns HTTP 500. `{title, color, ranking}` returns 200. `[live 2026-11-29]` | SDK, raw CLI and raw MCP require `title`, `ranking` and `color` before dispatch. `[toolkit]` |
 | `updateItemField` | The body has no required property. `[documented]` | `{}` returns 200 and clears the value. Omitting `value` equals `{"value": null}`. `[live 2026-11-29]` | Toolkit policy on every surface, stricter than the API, because the live API clears the field for a body without `value` and a mistyped body would do that silently. The overlay requires `value`, so raw MCP, raw CLI and the generated Go client reject a body without it before dispatch. `client.items.updateField` rejects with a `TypeError` before any request when the one serialization of the body that would be sent has no own top-level `value` (`body.value is required; pass { value: null } to clear the field`). Curated MCP has no single-field workflow: `items.updateFields` sends a map of field key to value. `{"value": null}` is still sent and is the explicit way to clear. `[toolkit]` (`scripts/test-overlay-application.rb`, `mcp-server/test/raw-tools.test.mjs`, `sdk/test/client.test.mjs`) |
-| `updateItemField` | A 200 response returns the updated item. `[documented]` | `{"value":1e400}` on a `NUMBER` field returns 200, and a later `GET` of that item with `expand=fields` returns HTTP 500 until the item is deleted. `[live 2026-11-29]` | No surface sends a number that no double holds. See [Numbers a double cannot hold](#numbers-a-double-cannot-hold). `[toolkit]` |
+| `updateItemField` | A 200 response returns the updated item. `[documented]` | `{"value":1e400}` on a `NUMBER` field returned 200. A `GET` of that item with `expand=fields` and four later field writes to it then returned HTTP 500; deleting the item returned 200. `[live 2026-11-29]` | No surface sends a number that no double holds. See [Numbers a double cannot hold](#numbers-a-double-cannot-hold). `[toolkit]` |
 | `overrideSubscriptions` | Neither array is required. `[documented]` | An omitted array behaves as an empty array. `{}` returns 200 and removes every subscriber. `[live 2026-11-29]` | Toolkit policy on every surface, stricter than the API, because the live API reads an omitted array as empty and removes those subscribers. The overlay requires `userIds` and `teamIds`, so raw MCP, raw CLI and the generated Go client reject a body missing either before dispatch. `client.items.overrideSubscriptions` rejects with a `TypeError`, and the synchronous `normalizeOverrideSubscriptionsPlan` throws one, when either is absent or `undefined`, in a dry run too. The curated MCP workflow requires both arrays, and the curated CLI command always sends both and needs `--clear` to send two empty ones. Explicit empty arrays are still sent and remove every subscriber. `[toolkit]` (`scripts/test-overlay-application.rb`, `mcp-server/test/raw-tools.test.mjs`, `mcp-server/test/protocol.test.mjs`, `cli/internal/cli/item_workflows_test.go`, `sdk/test/client.test.mjs`) |
 | `deleteItemGroup` | "Delete item group", with no stated effect on its items. `[documented]` | Deleting a group deletes the items in it. A second delete returns 400 `ITEM_GROUP_ALREADY_DELETED`, not 404. `[live 2026-11-29]` | Requires the destructive scope on MCP and `--confirm` on the raw CLI. The raw MCP tool description, raw CLI help and the docs-index entry state the cascade. `[toolkit]` (`scripts/test-operation-metadata-v2.rb`, `mcp-server/test/raw-tools.test.mjs`, `scripts/test-codegen-cli-v2.mjs`) |
 | `createItemComment`, `updateItemComment` | `text` is required with no minimum length. `[documented]` | Empty `text` returns 200 on create and on update, where the stored content has length 0 and `updatedAt` is set. Whitespace-only `text` returns 200 on update. Missing `text` returns 400 on create. `[live 2026-11-29]` | Toolkit policy, stricter than the API: the overlay sets `minLength: 1`, so the SDK, raw MCP and the raw CLI reject empty `text` on create and update before dispatch. `[toolkit]` (`mcp-server/test/protocol.test.mjs`, `scripts/test-cross-surface-parity.mjs`) |
@@ -516,7 +516,7 @@ and `DEPENDENCY` fields.
 | --- | --- | --- | --- |
 | `STRING` | A string, stored exactly, including the empty string and a 70,000-character value; an unpaired surrogate escape is the one exception seen, and is stored as `?` (see [Text that is not well-formed Unicode](#text-that-is-not-well-formed-unicode)). A number or boolean is stored as its string form. An object or array returns 400 `ILLEGAL_ATTRIBUTE_VALUE`. | String | Clears to `null` |
 | `RICH_TEXT` | A string. Plain text, Markdown-looking text, newlines and simple HTML (`<p>`, `<b>`, `<a href>`) are stored and returned verbatim. A value containing `<script>` and an `onerror` attribute returns 400 `INVALID_CONSTRAINT`. A number is stored as its string form. An object returns 400. | String, in both the short and expanded forms | Clears to `null` |
-| `NUMBER` | A number or a numeric string. A non-numeric value returns 400 `ILLEGAL_ATTRIBUTE_VALUE`. `9007199254740993` is stored and returned exactly, `9223372036854775807` returns 400 `INVALID_PROPERTY_VALUE`, and `1e400` is accepted and leaves the item unreadable; the sections after this table say what each surface does with such numbers. | Number | Clears to `null` |
+| `NUMBER` | A number or a numeric string. A non-numeric value returns 400 `ILLEGAL_ATTRIBUTE_VALUE`. `9007199254740993` is stored and returned exactly, `9223372036854775807` returns 400 `INVALID_PROPERTY_VALUE`, and `1e400` returns 200, after which a read of the item with its fields and later field writes returned 500; the sections after this table say what each surface does with such numbers. | Number | Clears to `null` |
 | `DATE_TIME` | A full ISO date-time. A date without a time returns 400. | Date-time | Clears to `null` |
 | `STATUS` | An option key or title. An unknown option returns 400. | The key string, or `{key, label, color}` when fields are expanded | 400 |
 | `TAG` | Keys or titles, as an array or a single scalar. | An array of key strings, or `[{key, label, color}]` when expanded | `[]` |
@@ -553,9 +553,10 @@ text: `[live 2026-11-29]`
 | `{"value":-1e400}` | 400 `INVALID_PROPERTY_VALUE` (4007003) | Not read back. |
 | `{"value":9223372036854775807}` | 400 `INVALID_PROPERTY_VALUE` (4007003) | Not read back. |
 
-One accepted write therefore left an item that could not be read with its
-fields, or written to, until it was deleted. This is the strongest reason for
-the toolkit policy: no surface sends a number that no double holds, `NaN` or
+One accepted write therefore left an item on which the read with its fields
+and each of the four field writes tried afterwards failed; the delete
+succeeded. Whether such an item recovers was not observed. This is the strongest reason
+for the toolkit policy: no surface sends a number that no double holds, `NaN` or
 `Infinity`, and each refuses the body before any request. `[toolkit]`
 
 | Surface | What refuses it | Result | Backing test |
@@ -662,7 +663,8 @@ three, top-level columns come first in sorted order and one column per field
 follows, sorted by label. Field columns use field keys as identity and
 disambiguate duplicate labels, missing keys, and labels that collide with
 top-level columns. Arrays and objects use canonical JSON with sorted object
-keys and preserved array order, and the output ends with one newline.
+keys and preserved array order, and whatever is written ends with one
+newline.
 
 SDK `exportItems` and CLI `items-export` write the same bytes for the fixture
 in `scripts/test-cross-surface-csv.mjs`, which `npm run parity:test` runs. One
