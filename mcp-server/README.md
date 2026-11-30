@@ -385,7 +385,12 @@ npx --yes plaky115-mcp --transport http --host 0.0.0.0 \
   the connection closes after the earlier response, so a dispatched write
   still returns its receipt. Malformed input behind a fully received request
   gets no answer of its own; the connection closes after that request's
-  response. A pipelined `CONNECT` drops the connection at once and counts as a
+  response. A connection that is closed while its caller still sends is reset,
+  and the reset can discard a response the caller has not read. For an admitted
+  caller the listener therefore ends its own side first and discards what still
+  arrives, at most 64 MiB for at most 30 seconds; a caller that sends more, or
+  that has not read its response when a shutdown closes the connection, can
+  still lose it. A pipelined `CONNECT` drops the connection at once and counts as a
   cancellation.
 - **Cancellation.** Closing the connection before the response completes
   cancels that request. An in-flight Plaky read is aborted and a write that

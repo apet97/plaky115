@@ -6,6 +6,7 @@ import {
 import { createHash, timingSafeEqual } from "node:crypto";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { isIP } from "node:net";
+import type { Socket } from "node:net";
 import type { Duplex } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { redact } from "plaky115";
@@ -51,6 +52,8 @@ const securityHeaders = {
 // Requests that passed the route, Host, Origin and authentication checks of a handler created here. When one of
 // these is refused while its body is still arriving, the listener discards the rest of the body, and only then.
 const admitted = new WeakSet<Request>();
+// The connections whose served request was admitted, and so may be owed the receipt of a write.
+const admittedSockets = new WeakSet<Duplex>();
 
 function hardened(response: Response): Response {
   const headers = new Headers(response.headers);
@@ -256,6 +259,7 @@ async function dispatchNodeRequest(
   const response = declaredTooLarge || overflow ? rejection(413, "Payload too large") : answer;
   // The handler refuses a method other than POST and a media type other than JSON from the headers, with the body
   // unread, and reads a body it serves to its end. A refusal is short and complete, so it can be written whole.
+  if (admitted.has(request)) admittedSockets.add(req.socket);
   return { response, discard: response.status >= 400 && admitted.has(request) };
 }
 
@@ -326,33 +330,62 @@ export async function startPlakyHttpServer(opts: HttpServerOptions): Promise<Pla
   // still owns the socket and can close it, which would drop the response of a write that was already dispatched.
   // `outstanding` holds the last exchange started on each connection until its response closes, and whether it
   // is served or was refused; `faulted` marks a connection to drop once a response on it has closed, and `refused`
-  // one on which a pipelined request was refused.
+  // one whose further bytes are no longer parsed, because a pipelined request was refused or it faulted.
   const outstanding = new WeakMap<Duplex, { req: IncomingMessage; res: ServerResponse; served: boolean }>();
   const faulted = new WeakSet<Duplex>();
   const refused = new WeakSet<Duplex>();
+  const lingering = new WeakSet<Duplex>();
   const claim = (req: IncomingMessage, res: ServerResponse): boolean => {
     const { socket } = req;
     const served = socket.writable && !outstanding.has(socket);
+    if (served) admittedSockets.delete(socket);
     outstanding.set(socket, { req, res, served });
     res.once("close", () => {
       if (outstanding.get(socket)?.res === res) outstanding.delete(socket);
-      if (faulted.has(socket)) socket.destroy();
+      if (!faulted.has(socket)) return;
+      if (admittedSockets.has(socket)) linger(socket);
+      else socket.destroy();
     });
     return served;
+  };
+  // Closes a connection whose admitted caller may still be sending. A socket closed while it receives is reset, and
+  // the reset discards the responses its caller has not read yet, the receipt of a write among them. The end of this
+  // side follows the responses, and what still arrives is read and dropped until the caller closes,
+  // MCP_HTTP_REFUSED_BODY_DISCARD_BYTES were dropped or MCP_HTTP_REFUSED_BODY_DISCARD_MS passed.
+  const linger = (socket: Socket): void => {
+    if (socket.destroyed || lingering.has(socket)) return;
+    lingering.add(socket);
+    let dropped = 0;
+    socket.on("data", (chunk: Buffer) => {
+      dropped += chunk.length;
+      if (dropped > MCP_HTTP_REFUSED_BODY_DISCARD_BYTES) socket.destroy();
+    });
+    const closed = new Promise<void>(resolve => {
+      const timer = setTimeout(() => socket.destroy(), MCP_HTTP_REFUSED_BODY_DISCARD_MS);
+      socket.once("close", () => { clearTimeout(timer); draining.delete(closed); resolve(); });
+    });
+    draining.add(closed);
+    socket.end();
+  };
+  // What follows on this connection is read and thrown away unparsed. Adding a listener makes Node hand its own
+  // reads back to the socket. Node closes a connection after its last response through destroySoon.
+  const ignoreRest = (socket: Socket): void => {
+    refused.add(socket);
+    const parsers = socket.listeners("data") as ((chunk: Buffer) => void)[];
+    socket.on("data", () => undefined);
+    for (const parser of parsers) socket.off("data", parser);
+    const closeSoon = socket.destroySoon.bind(socket);
+    socket.destroySoon = () => admittedSockets.has(socket) ? linger(socket) : closeSoon();
   };
   // Refuses a request that was pipelined behind another, before any check. It is never served, and neither is
   // anything behind it, so the first refusal on a connection is its only one, and the bytes that follow are read
   // and thrown away unparsed. They have to be read: a connection that Node stops reading, because a body is left
   // unread or because the refusals queued on it are too large, does not report that its caller has gone, and the
-  // call in flight would keep writing. Adding a listener makes Node hand its own reads back to the socket. The send
-  // may never settle, so nothing awaits it.
+  // call in flight would keep writing. The send may never settle, so nothing awaits it.
   const refuse = (req: IncomingMessage, res: ServerResponse, status: number, message: string): void => {
     const { socket } = req;
     if (refused.has(socket)) return;
-    refused.add(socket);
-    const parsers = socket.listeners("data") as ((chunk: Buffer) => void)[];
-    socket.on("data", () => undefined);
-    for (const parser of parsers) socket.off("data", parser);
+    ignoreRest(socket);
     res.setHeader("connection", "close");
     void sendResponse(res, rejection(status, message)).catch(() => res.destroy());
   };
@@ -369,7 +402,8 @@ export async function startPlakyHttpServer(opts: HttpServerOptions): Promise<Pla
     res.setHeader("connection", "close");
     void sendResponse(res, rejection(417, "Expectation failed")).catch(() => res.destroy());
   });
-  server.on("clientError", (_err, socket) => {
+  server.on("clientError", (_err, duplex) => {
+    const socket = duplex as Socket;
     const last = outstanding.get(socket);
     // An error while the served request is still arriving belongs to that request, which has dispatched nothing,
     // and is answered at once. Any other error lies behind a response that is still owed: writing here would
@@ -379,6 +413,7 @@ export async function startPlakyHttpServer(opts: HttpServerOptions): Promise<Pla
     if (last && (!last.served || last.req.complete)) {
       if (socket.readableEnded) return socket.end();
       faulted.add(socket);
+      if (!refused.has(socket)) ignoreRest(socket);
       return;
     }
     // A response already written for this exchange is its only answer. That is the state while a refused body

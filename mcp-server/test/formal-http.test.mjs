@@ -691,6 +691,74 @@ test("HTTP malformed bytes behind a dispatched write do not cost the write its r
   }
 });
 
+// Closing a socket that still receives resets it, and the reset discards what its caller has not read yet. The caller
+// here reads nothing until it has sent everything.
+test("HTTP caller still sending when its write completes reads the receipt, and one that was not admitted is closed at once", { timeout: 60_000 }, async t => {
+  const hold = heldReplies();
+  const upstream = await upstreamFixture(t, hold.reply);
+  const server = await mcpFixture(t, upstream, { responseMode: "json" });
+  const call = toolCall("plaky_create_item", createItem);
+  const block = Buffer.alloc(1024 * 1024, "x");
+  const total = 24 * block.length;
+  const behind = rawRequest(server, { ...call, body: "" }, { "content-length": String(total) });
+  const badChunk = rawRequest(server, { ...call, body: "zz\r\n" }, { "content-length": undefined, "transfer-encoding": "chunked" });
+  // Sends in steps that wait for the socket to take them. Resolves to the number of blocks it took.
+  const send = async (socket, from, to) => {
+    for (let sent = from; sent < to; sent++) {
+      if (socket.destroyed) return sent;
+      if (!socket.write(block)) {
+        await new Promise(resolve => { socket.once("drain", resolve); socket.once("close", resolve); });
+      }
+    }
+    return socket.destroyed ? -1 : to;
+  };
+  const start = (target, text) => {
+    const socket = connect({ port: target.port, host: "127.0.0.1" });
+    socket.pause();
+    socket.on("error", () => undefined);
+    t.after(() => socket.destroy());
+    socket.write(text);
+    return socket;
+  };
+  const read = socket => new Promise(resolve => {
+    const parts = [];
+    socket.on("data", part => parts.push(part)).on("close", () => resolve(wireResponses(Buffer.concat(parts)))).resume();
+  });
+  for (const [index, [label, headers, rest]] of [
+    ["a request body", {}, behind],
+    ["a request body behind a call that closes the connection", { connection: "close" }, behind],
+    ["bytes that are not a request", {}, "NOT HTTP\r\n\r\n"],
+    ["bytes that are not a request behind a call that closes the connection", { connection: "close" }, "NOT HTTP\r\n\r\n"],
+    ["a request with a malformed chunk size", {}, badChunk],
+  ].entries()) {
+    const socket = start(server, rawRequest(server, call, headers));
+    await upstream.arrived(index + 1);
+    socket.write(rest);
+    assert.equal(await send(socket, 0, 2), 2, label);
+    hold.release();
+    await settled();
+    assert.equal(await send(socket, 2, 24), 24, label);
+    const [served] = await read(socket);
+    assert.equal(served?.status, 200, label);
+    assert.deepEqual(receiptsOf(served), completedCreate, label);
+    assert.equal(upstream.requests.length, index + 1, label);
+  }
+
+  for (const rest of [behind, "NOT HTTP\r\n\r\n"]) {
+    const verdict = Promise.withResolvers();
+    const asked = Promise.withResolvers();
+    const guarded = await mcpFixture(t, upstream, { authToken: undefined, tokenVerifier: () => { asked.resolve(); return verdict.promise; } });
+    const socket = start(guarded, rawRequest(guarded, call));
+    await asked.promise;
+    socket.write(rest);
+    await settled();
+    verdict.resolve(undefined);
+    await settled();
+    assert.notEqual(await send(socket, 0, 24), 24, rest.slice(0, 8));
+  }
+  assert.equal(upstream.requests.length, 5);
+});
+
 test("HTTP requests that each follow the previous response on one connection are all served", { timeout: 30_000 }, async t => {
   const upstream = await upstreamFixture(t);
   const server = await mcpFixture(t, upstream, { responseMode: "json" });

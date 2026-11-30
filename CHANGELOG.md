@@ -24,7 +24,9 @@ SDK (`plaky115`):
   reads, and takes `text` as another name for it, where it used to return
   `{url, text}`. `timelineField` refuses a `start` or `end` that is not an ISO
   date or date-time, and `personField` a selector without a valid ID or a
-  non-empty email or title, with a `TypeError`.
+  non-empty email or title, with a `TypeError`; `linkField` refuses a blank
+  `url`. `timelineField`, `personField` and `linkField` build their value from
+  the members their types name and no others.
 - `readItemExportChunk` and `iterateItemExportChunks` with `format: "csv"`
   always write the 17 documented item columns other than `fields`, empty where
   an item states none, before one column per board field. They used to write
@@ -45,9 +47,20 @@ SDK (`plaky115`):
   before any request, on reads as well as writes: in a JSON body or dry-run
   plan (string values and property names), a raw string body, a request path,
   a query name or value, and an upload or rename file name. The surfaces used
-  to disagree on what reached the API. An upload media type with a character
+  to disagree on what reached the API. An upload `contentType` with a character
   outside printable ASCII is refused instead of being sent as
-  `application/octet-stream`.
+  `application/octet-stream`. A `Blob` built with such a type has none, and is
+  sent as `application/octet-stream` as before.
+- `users.list` refuses repeated `emails` and a `status` or `type` the contract
+  does not list with a `RangeError`. A read answered with a 2xx status the
+  contract does not document, and a create answered without a canonical ID,
+  throw instead of returning the body.
+- A write method takes a plain object as its body: a class instance, or a
+  `JSON.rawJSON` value as the whole body, is refused with a `TypeError`.
+- `headers` must be a `Headers`, a list of pairs or an object. A string, a
+  number or an array-like is refused with a `TypeError` that does not quote it.
+- `JSON.stringify` of a `PlakyApiError` leaves out `url`, `headers` and `body`,
+  which stay readable as properties.
 - Response types accept values the contract does not list. `UserShape.status`,
   `ShortUserShape.type`, a board field's `type` and the enums inside field
   configurations are typed as the known values or any other string, so an
@@ -57,7 +70,8 @@ SDK (`plaky115`):
   now requires `violations`. `NormalizedProblemFamily` gains the member.
 - `ItemShape.deleted`, `ItemFileShape.description` and a comment's `updatedAt`
   admit `null`, as the live API returns them. `BoardShape.defaultValues` and
-  `UserShape.details` are typed.
+  `UserShape.details` are typed. `TeamShape.members` and the `size` and
+  `uploadedBy` of a file may be exact decimal strings.
 - Errors no longer keep a `cause` that carries unchecked values: page and array
   contract errors drop it, and a cause that quotes a credential or holds
   object-valued properties is replaced by a redacted copy. `requestId` is
@@ -98,14 +112,22 @@ CLI (`plaky115`):
 - Exit status `3` means the API request failed with no write left in doubt.
   Exit status `4` means a write was started and its outcome is unconfirmed.
   Both were `1` before; `1` remains for usage, validation, configuration and
-  local I/O errors. `items-bulk-update` reports the worst outcome among its
-  entries: `4` when any entry is ambiguous, `3` when the API rejected at least
-  one and none is ambiguous, `1` when an entry was invalid or the run was
-  cancelled between entries. A status of `1` or `3` does not mean nothing was
-  written; the report rows say which entries completed.
-- Raw commands check `--body` against the operation's body schema before any
-  request: required properties, types, string lengths counted in code points,
-  int64 IDs, arrays of IDs, and the upload file-name rule for a renamed file.
+  local I/O errors. Exit status `141` means the reader of stdout closed it and
+  no write was sent.
+- `items-bulk-update` reports the worst outcome among its entries: `4` when any
+  entry is ambiguous, `3` when the API rejected at least one and none is
+  ambiguous, `1` when an entry was invalid or the run was cancelled between
+  entries. It used to exit `0` whatever became of them. A status of `1` or `3`
+  does not mean nothing was written; the report rows say which entries
+  completed. A row's `status` is `completed`, `failed`, `ambiguous`,
+  `unattempted` or `dry-run`; it used to be `updated`, `error`, `invalid`,
+  `not-run` or `dry-run`.
+- `items-bulk-update` refuses an entry with a property other than `spaceId`,
+  `boardId`, `itemId` and `body`, which it used to ignore.
+- Raw commands check `--body` before any request: required properties, the type
+  of a required string and its length counted in code points, int64 IDs, arrays
+  of IDs, and the upload file-name rule for a renamed file. What an optional
+  property holds is otherwise left to the API.
   `raw update-item-field` requires `value` and `raw override-subscriptions`
   requires both arrays. `items-bulk-update` checks its whole input file before
   the first write, and a curated `--dry-run` fails exactly as execution would.
@@ -117,7 +139,7 @@ CLI (`plaky115`):
   any request with exit status 1. It used to be sent with U+FFFD or as
   percent-encoded bytes. `--idempotency-key` and the upload `--content-type`
   accept printable ASCII only, and a header value with a control character
-  fails before dispatch with exit status 1 instead of 4.
+  fails before dispatch with exit status 1.
 - A JSON number outside the range of a double (`1e400`, `-1e999`) in a body
   or bulk-update entry is refused before any request, as the SDK and MCP
   refuse it. The API accepted `{"value":1e400}` for a number field on
@@ -135,9 +157,13 @@ CLI (`plaky115`):
   `--dry-run` and the write was sent. A blank `--idempotency-key` or
   `--user-agent`, or one with spaces around it, is refused too: HTTP would
   carry an empty header, or drop the spaces.
-- The upload `--content-type` is sent as the SDK sends it, with every parameter
-  in the order and with the value given. Parameters used to be sorted, requoted
-  or dropped.
+- The upload `--content-type` is sent with every parameter in the order and
+  with the value given. Parameters used to be sorted, requoted or dropped. A
+  value that is not `type/subtype` with `;name=value` parameters (`text`,
+  `attachment`, `text/plain;`) is refused.
+- `raw list-users` refuses a repeated `--emails` value. `find --type item` reads
+  pages of 100 items, so a `nextPage` from 1.0.14, which read up to 200, names
+  another position.
 - `items-export --format csv` always prints the 17 documented item columns,
   empty where an item states none, and one column per board field. It used to
   print only the keys some item stated. The output matches SDK `exportItems`
@@ -147,6 +173,8 @@ CLI (`plaky115`):
   help with exit status 0.
 - `--file` refuses a FIFO or other non-regular path, and `.` or `..` as an
   upload file name.
+- Both installers refuse an existing target that is a symbolic link or no
+  regular file, where `install.sh` used to replace it.
 - The Windows installer `install.ps1` requires PowerShell 7.2 or later. Windows
   PowerShell 5.1 is refused before anything is downloaded or replaced.
 
@@ -174,6 +202,10 @@ MCP (`plaky115-mcp`):
   without that key, and refuses a body integer outside the safe-integer range
   (including integer-valued doubles such as `1e21`) instead of sending a
   rounded value. Send a decimal string where the API accepts one.
+- `plaky_create_item` refuses a `groupId` that is no ID, the comment tools an
+  empty `text`, `plaky_upload_item_file` the names `.` and `..`, and
+  `plaky_find` a `limit` above 1000. An input the tool's schema refuses is
+  answered with plain text and no structured `error`.
 - A mode and scope selection that mounts no tool (`--mode curated` without
   `--scope read`, or `--scope destructive` alone) is a usage error, on the
   command line and in `buildServer`, `createPlakyHttpHandler` and
@@ -275,6 +307,11 @@ MCP (`plaky115-mcp`):
   body. A body inside the size limit could take seconds or exhaust the heap. At
   most eight bad elements of an input array are reported, where an issue for
   each could exhaust the heap as well.
+- MCP HTTP: an admitted caller that is still sending, a pipelined request or
+  bytes that are no request, when its response is written reads that response.
+  The connection used to be reset, which could discard the receipt of a
+  completed write. The listener now ends its side and discards what still
+  arrives, at most 64 MiB for at most 30 seconds.
 - MCP HTTP: a caller that disconnects is noticed whatever bytes it sent after
   its request, so a write it had not waited for is not dispatched afterwards.
 - MCP: when `items.updateFields` or `items.bulkUpdate` stops on a Plaky API
@@ -286,8 +323,9 @@ MCP (`plaky115-mcp`):
 - The metadata generator rejects an unknown `x-plaky115-*` extension or an
   unknown key inside one, and the metadata loader enforces the method-bound
   scope, hint and confirmation rules and the 35-operation inventory. It also
-  stops on a parameter or schema keyword, or a second request media type, that
-  the metadata does not carry, instead of dropping it. The six operations with
+  stops on a parameter keyword, a keyword or composed shape of a request body,
+  or a second request media type, that the metadata does not carry, instead of
+  dropping it. The six operations with
   the destructive scope and the two MCP hint sets are pinned by tests.
 - The CLI generator stops on a parameter keyword the generated Go would not
   enforce and enforces a required query parameter; both generators stop on a
@@ -300,8 +338,9 @@ MCP (`plaky115-mcp`):
   more; `items-export` counts pages read toward its 10,000-page valve, so
   `--page` can resume beyond page 10,000; a failed per-field response check
   exits `3`.
-- CLI: `items-bulk-update` whose report cannot be written states by its exit
-  status and error whether a write was sent and may have been applied. A write
+- CLI: a command whose result or report cannot be written states by its exit
+  status and error whether a write was sent and may have been applied. A reader
+  that closed stdout used to end the process by SIGPIPE before it could. A write
   answered with `null` in an optional array is a completed write.
 - SDK: a number given through `JSON.rawJSON`, or by a `toJSON` that returns one,
   is sent with its digits, and headers given as iterators that can be read only
@@ -325,6 +364,9 @@ MCP (`plaky115-mcp`):
   `security/plaky-api-key-grammar.md` states the rule and
   `test/fixtures/security/plaky-configured-key-cases.json` holds both toolkits
   to the same cases.
+- CLI: no error or report row prints a key the run was given, by flag, by either
+  environment variable or on stdin, also when the error precedes the reading of
+  the flags.
 - SDK: an invalid API key and rejected response bodies stay out of error
   messages, stacks and `util.inspect` output.
 - SDK: a request's own errors and request ID are redacted with its key however
