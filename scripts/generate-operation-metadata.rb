@@ -57,12 +57,24 @@ def fetch_ref(schema, spec, seen = [])
   reference = schema.fetch("$ref")
   raise ArgumentError, "only local $ref values are supported: #{reference}" unless reference.start_with?("#/")
   raise ArgumentError, "cyclic local $ref: #{reference}" if seen.include?(reference)
+  # The target alone is read, so a constraint beside the reference would be dropped.
+  siblings = schema.keys - ["$ref"] - DESCRIPTIVE_SCHEMA_KEYS
+  raise ArgumentError, "keyword #{siblings.first} beside $ref #{reference} is not supported" unless siblings.empty?
 
   pointer = reference.delete_prefix("#/").split("/").map do |part|
     part.gsub("~1", "/").gsub("~0", "~")
   end
   resolved = pointer.reduce(spec) { |node, part| node.fetch(part) }
   fetch_ref(resolved, spec, seen + [reference])
+end
+
+# The schema of a request body property. A list of types would match no rule below, and the property would lose the rules that
+# its one type states.
+def property_schema(raw_schema, spec, label)
+  schema = fetch_ref(raw_schema, spec)
+  return schema unless schema.is_a?(Hash) && schema["type"].is_a?(Array)
+
+  raise ArgumentError, "#{label} has a list of types, which is not supported"
 end
 
 def success_responses(operation, spec)
@@ -110,6 +122,8 @@ def success_shape(status, response, spec, operation)
   }.compact
   if root_kind == "object"
     output["requiredProperties"] = required_properties(schema, "successful response #{status}")
+    # A property the contract types as ["array", "null"] is not checked: a response that breaks a checked one makes a
+    # write ambiguous, and that rule covers only what the surfaces read.
     optional_arrays = schema.fetch("properties", {}).select do |key, property|
       fetch_ref(property, spec)["type"] == "array" && !output["requiredProperties"].include?(key)
     end.keys
@@ -303,21 +317,22 @@ def request_metadata(operation, spec)
     output["requiredProperties"] = required
     if selected == "application/json"
       scalar_schemas = required.each_with_object({}) do |name, schemas|
-        property = fetch_ref(schema.fetch("properties", {})[name], spec)
+        property = property_schema(schema.fetch("properties", {})[name], spec, "#{selected} request property #{name}")
         if property && %w[string integer number boolean].include?(property["type"])
           schemas[name] = parameter_schema(property, spec, name)
         end
       end
       output["requiredScalarSchemas"] = scalar_schemas unless scalar_schemas.empty?
     end
-    target_ids = schema.fetch("properties", {}).select do |name, property|
+    target_ids = schema.fetch("properties", {}).select do |name, raw_property|
+      property = property_schema(raw_property, spec, "#{selected} request property #{name}")
       name.end_with?("Id") && property["type"] == "integer" && property["format"] == "int64"
     end.keys
     output["targetIdProperties"] = target_ids unless target_ids.empty?
     if selected == "application/json"
-      id_arrays = schema.fetch("properties", {}).select do |_name, raw_property|
-        property = fetch_ref(raw_property, spec)
-        items = property["type"] == "array" && property["items"] ? fetch_ref(property["items"], spec) : nil
+      id_arrays = schema.fetch("properties", {}).select do |name, raw_property|
+        property = property_schema(raw_property, spec, "#{selected} request property #{name}")
+        items = property["type"] == "array" && property["items"] ? property_schema(property["items"], spec, "#{selected} request property #{name}") : nil
         items && items["type"] == "integer" && items["format"] == "int64"
       end.keys
       output["idArrayProperties"] = id_arrays unless id_arrays.empty?

@@ -686,6 +686,41 @@ class OperationMetadataV2Test < Minitest::Test
     assert_match(/parameter title .*const/, stderr)
   end
 
+  # A reference is replaced by its target, and a list of types matches no rule: either would drop what it states.
+  def test_a_keyword_beside_a_reference_or_a_list_of_types_stops_generation
+    build = lambda do |property, item: nil, response: nil|
+      spec = fixture("metadata-json.yaml")
+      spec["components"]["schemas"].merge!("Id" => { "type" => "integer", "format" => "int64" }, "Ids" => { "type" => "array", "items" => { "$ref" => "#/components/schemas/Id" } })
+      operation = spec.dig("paths", "/fixture/widgets/{widgetId}", "post")
+      operation["requestBody"] = { "required" => true, "content" => { "application/json" => { "schema" => {
+        "type" => "object", "required" => ["title"], "properties" => { "title" => { "type" => "string" }, "groupId" => property, "memberIds" => { "type" => "array", "items" => item || { "$ref" => "#/components/schemas/Id" } } }
+      } } } }
+      operation["responses"] = { "200" => { "description" => "ok", "content" => { "application/json" => { "schema" => {
+        "type" => "object", "properties" => { "tags" => response || { "$ref" => "#/components/schemas/Ids" } }
+      } } } } }
+      spec
+    end
+    id = { "$ref" => "#/components/schemas/Id" }
+    [
+      [build.call(id.merge("minimum" => 1)), /keyword minimum beside \$ref #\/components\/schemas\/Id is not supported/],
+      [build.call(id, item: id.merge("maximum" => 9)), /keyword maximum beside \$ref/],
+      [build.call(id, response: { "$ref" => "#/components/schemas/Ids", "nullable" => true }), /keyword nullable beside \$ref/],
+      [build.call({ "type" => %w[integer null], "format" => "int64" }), /request property groupId has a list of types/],
+      [build.call(id, item: { "type" => %w[integer null], "format" => "int64" }), /request property memberIds has a list of types/],
+    ].each do |spec, message|
+      _stdout, stderr, status = run_generator_document(spec)
+      refute status.success?, message.inspect
+      assert_match(message, stderr)
+    end
+    # A description beside a reference only describes, and what the target states reaches the metadata.
+    described = generate_document(build.call(id.merge("description" => "The group."))).fetch("operations").fetch(0)
+    assert_equal ["groupId"], described.dig("request", "targetIdProperties")
+    assert_equal ["memberIds"], described.dig("request", "idArrayProperties")
+    assert_equal ["tags"], described.dig("success", "optionalArrayProperties")
+    nullable = generate_document(build.call(id, response: { "type" => %w[array null], "items" => {} })).fetch("operations").fetch(0)
+    assert_nil nullable.dig("success", "optionalArrayProperties")
+  end
+
   def test_request_with_a_second_unsupported_media_type_requires_explicit_selection
     spec = fixture("metadata-json.yaml")
     content = spec.dig("paths", "/fixture/widgets/{widgetId}", "post", "requestBody", "content")

@@ -195,6 +195,8 @@ test("destructiveHint is false only for additive raw tools and the destructive s
     "plaky_archive_item_group", "plaky_delete_item", "plaky_delete_item_comment",
     "plaky_delete_item_file", "plaky_delete_item_group", "plaky_override_subscriptions",
   ];
+  // Every operation reaches the Plaky API, which is outside this server.
+  for (const tool of rawTools) assert.equal(tool.annotations.openWorldHint, true, tool.name);
   const writes = rawTools.filter((tool) => !tool.annotations.readOnlyHint);
   assert.equal(writes.length, 17);
   assert.deepEqual(writes.filter((tool) => !tool.annotations.destructiveHint).map((tool) => tool.name).sort(), additive);
