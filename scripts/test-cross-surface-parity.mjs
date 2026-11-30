@@ -200,9 +200,12 @@ function queryValue(operationId, parameter) {
   }
 }
 
+// An integer written in digits is kept exact as a bigint. One written with a
+// fraction or an exponent (1e21) stays the double JSON.parse read; the rows
+// that send one compare the text.
 function parseWireBody(raw) {
   return JSON.parse(raw, (_key, value, context) =>
-    typeof value === "number" && Number.isInteger(value) && !Number.isSafeInteger(value) ? BigInt(context.source) : value);
+    typeof value === "number" && Number.isInteger(value) && !Number.isSafeInteger(value) && /^-?\d+$/.test(context.source) ? BigInt(context.source) : value);
 }
 
 function dissect(captured) {
@@ -545,8 +548,9 @@ function uploadHeader(fileName, written = fileName) {
 // The CLI receives the JSON text and MCP receives what a JSON client would
 // decode from it. options.mcpBody replaces that decoding where a JavaScript
 // number cannot hold the value, options.wire states the upstream body, and
-// options.wireText states its exact JSON text. options.asFile gives the CLI
-// the text as `--body @file`, for a body too large for a command line.
+// options.wireText states its exact JSON text, as each surface that accepts
+// sends it. options.asFile gives the CLI the text as `--body @file`, for a
+// body too large for a command line.
 function jsonBody(operationId, name, json, expect, options = {}) {
   return {
     name: `${operationId} ${name}`, operationId, expect, wire: options.wire, wireText: options.wireText, text: json,
@@ -559,20 +563,33 @@ function jsonBody(operationId, name, json, expect, options = {}) {
 // MCP tool receives the value its client's JSON parser built from that text.
 // A row names its class with differs(); every other row requires the same
 // decision and the same upstream request from both. `decisions` is what each
-// surface does, `holds` is what a row of the class must be, and `readme` is
-// the phrase cli/README.md uses for it. The test below pins the rows of each
-// class, so a new difference needs a class, a reason and a row here first.
+// surface does, `holds` is what a row of the class must be, `mcpSays` is the
+// refusal raw MCP must give for it, and `readme` is the phrase cli/README.md
+// uses for it. The test below pins the rows of each class, so a new
+// difference needs a class, a reason and a row here first.
 const MAX_JSON_BYTES = 16 * 1024 * 1024;
 const MAX_JSON_DEPTH = 128;
-const aboveSafe = (value) => typeof value === "bigint" ? value > BigInt(Number.MAX_SAFE_INTEGER)
-  : value !== null && typeof value === "object" && Object.values(value).some(aboveSafe);
+// What refuseInexactJson in mcp-server/src/runtime/exact-json.ts refuses, read
+// from the value JSON.parse builds: an integer-valued number outside the safe
+// range, in either sign and any spelling, and an own __proto__ key.
+const anywhere = (value, test) => test(value) || value !== null && typeof value === "object" && Object.values(value).some((member) => anywhere(member, test));
+const holdsInexactInteger = (value) => anywhere(value, (member) => typeof member === "number" && Number.isInteger(member) && !Number.isSafeInteger(member));
+const holdsOwnProto = (value) => anywhere(value, (member) => member !== null && typeof member === "object" && Object.hasOwn(member, "__proto__"));
 const jsonDepth = (value) => value !== null && typeof value === "object" ? 1 + Math.max(0, ...Object.values(value).map(jsonDepth)) : 0;
 const STATED_DIFFERENCES = Object.freeze({
-  "exact ID above 2^53 - 1": {
-    reason: "MCP receives the number already rounded to a double and refuses it; the CLI reads the digits and sends the exact integer",
+  "integer beyond 2^53 - 1": {
+    reason: "MCP receives the number already rounded to a double and refuses it anywhere in a body; the CLI reads the digits and sends them as written, or as the exact integer where it is an ID",
     decisions: { mcp: "reject", cli: "accept" },
-    holds: (probe) => aboveSafe(probe.wire),
-    readme: "a JSON number above 2^53 - 1 given as an ID",
+    holds: (probe) => holdsInexactInteger(JSON.parse(probe.text)) && (probe.wire !== undefined || probe.wireText === probe.text),
+    mcpSays: /this integer cannot be carried exactly through JSON in this server/,
+    readme: "an integer beyond 2^53 - 1 written as a JSON number",
+  },
+  "own __proto__ key": {
+    reason: "MCP refuses an object with an own __proto__ key, because copying the object would drop the key; the CLI reads the text and sends the key as written",
+    decisions: { mcp: "reject", cli: "accept" },
+    holds: (probe) => holdsOwnProto(JSON.parse(probe.text)) && !holdsInexactInteger(JSON.parse(probe.text)) && probe.wireText === probe.text,
+    mcpSays: /the property name \\*"__proto__\\*" cannot be sent/,
+    readme: "an object key `__proto__`",
   },
   "repeated object key": {
     reason: "the CLI refuses a body that states one key twice; MCP receives the object its client's parser built, which kept the last value",
@@ -682,7 +699,11 @@ function sortKeys(text) {
   if (at !== text.length) throw new Error(`JSON text is not compact at offset ${at}`);
   return sorted;
 }
-const EXACT_ONLY_IN_CLI = differs("exact ID above 2^53 - 1");
+const EXACT_ONLY_IN_CLI = differs("integer beyond 2^53 - 1");
+// A JSON integer raw MCP cannot have read exactly, outside an ID: the CLI sends the text as written.
+const inexact = (operationId, name, text) => jsonBody(operationId, name, text, EXACT_ONLY_IN_CLI, { wireText: text });
+// A body with an own __proto__ key, which the CLI sends as written.
+const proto = (operationId, name, text) => jsonBody(operationId, name, text, differs("own __proto__ key"), { wireText: text });
 // A number in a position that is not an ID: the value of one field.
 const spelled = (literal) => {
   const text = `{"value":${literal}}`;
@@ -778,6 +799,9 @@ const BODY_PROBES = [
   moveTo("the largest safe integer", "9007199254740991", "accept", { wire: { itemGroupId: 9007199254740991 } }),
   moveTo("9007199254740993.0", "9007199254740993.0", "reject"),
   moveTo("one above the int64 maximum", `${int64Max + 1n}`, "reject"),
+  moveTo("1e21", "1e21", "reject"),
+  moveTo("-9007199254740993", "-9007199254740993", "reject"),
+  moveTo("1e18", "1e18", "reject"),
   // A JavaScript number cannot hold an integer above 2^53 - 1, so MCP takes
   // such an ID as a digit string. The CLI reads the JSON text itself and sends
   // the integer literal byte for byte.
@@ -892,6 +916,37 @@ const TEXT_PROBES = [
   jsonBody("updateItemFields", "a field set to 1e400", '{"number-1":1e400}', "reject", { mcpBody: { "number-1": Infinity } }),
   jsonBody("updateItemFields", "a field set to 1e999 beside a valid one", '{"string-1":"x","number-1":1e999}', "reject",
     { mcpBody: { "string-1": "x", "number-1": Infinity } }),
+  // An integer beyond 2^53 - 1 outside an ID. Raw MCP refuses it wherever it
+  // stands in the body, in either sign and any spelling, and the CLI sends the
+  // digits as written.
+  inexact("updateItemField", "value 9007199254740993", '{"value":9007199254740993}'),
+  inexact("updateItemField", "value 2^53", '{"value":9007199254740992}'),
+  inexact("updateItemField", "value the int64 maximum", `{"value":${int64Max}}`),
+  inexact("updateItemField", "value -9007199254740993", '{"value":-9007199254740993}'),
+  inexact("updateItemField", "value 1e21", '{"value":1e21}'),
+  inexact("updateItemField", "value 9007199254740993.0", '{"value":9007199254740993.0}'),
+  inexact("updateItemField", "value 9007199254740993 inside an array", '{"value":[1,9007199254740993]}'),
+  inexact("updateItemField", "value 9007199254740993 inside an object", '{"value":{"amount":9007199254740993}}'),
+  inexact("updateItemFields", "a field set to 9007199254740993", '{"number-1":9007199254740993}'),
+  inexact("updateItemFields", "a field holding 1e21 three levels down", '{"number-1":{"a":[{"b":1e21}]}}'),
+  inexact("createItem", "a property holding 9007199254740993 beside the title", '{"fields":{"number-1":9007199254740993},"title":"x"}'),
+  // The largest safe integers are the same text from both.
+  fieldValue("value 2^53 - 1", '{"value":9007199254740991}', "accept", { wireText: '{"value":9007199254740991}' }),
+  fieldValue("value -(2^53 - 1)", '{"value":-9007199254740991}', "accept", { wireText: '{"value":-9007199254740991}' }),
+  jsonBody("createItem", "a property holding 2^53 - 1 beside the title", '{"fields":{"number-1":9007199254740991},"title":"x"}', "accept",
+    { wireText: '{"fields":{"number-1":9007199254740991},"title":"x"}' }),
+  // An own __proto__ key, wherever an object stands. Raw MCP refuses it and
+  // the CLI sends it as written.
+  proto("updateItemFields", "a field named __proto__", '{"__proto__":"x"}'),
+  proto("updateItemFields", "a field named __proto__ beside a valid one", '{"__proto__":{"b":1},"string-1":"a"}'),
+  proto("updateItemField", "__proto__ beside value", '{"__proto__":2,"value":1}'),
+  proto("updateItemField", "__proto__ inside the value", '{"value":{"__proto__":1}}'),
+  proto("updateItemField", "__proto__ inside an array element of the value", '{"value":[{"__proto__":null}]}'),
+  proto("createItem", "__proto__ beside the title", '{"__proto__":{},"title":"x"}'),
+  // The name as a value, a longer key, and the other prototype names are ordinary text to both.
+  fieldValue("the string __proto__ as the value", '{"value":"__proto__"}', "accept", { wireText: '{"value":"__proto__"}' }),
+  fieldValue("keys named __proto__x, constructor and prototype", '{"value":{"__proto__x":1,"constructor":2,"prototype":3}}', "accept",
+    { wireText: '{"value":{"__proto__x":1,"constructor":2,"prototype":3}}' }),
   // A number JavaScript spells the way it was written is the same text from both.
   fieldValue("1.5 as a JSON number", '{"value":1.5}', "accept", { wireText: '{"value":1.5}' }),
   fieldValue("100 as a JSON number", '{"value":100}', "accept", { wireText: '{"value":100}' }),
@@ -1055,12 +1110,31 @@ test("every stated difference between raw CLI and raw MCP belongs to a declared 
     rows[probe.expect.differs].push(probe.name);
   }
   assert.deepEqual(rows, {
-    "exact ID above 2^53 - 1": [
+    "integer beyond 2^53 - 1": [
       "moveItemToGroup itemGroupId 2^53 as a JSON number",
       "moveItemToGroup itemGroupId 9007199254740993 as a JSON number",
       "overrideSubscriptions userIds 2^53 as a JSON number",
       "overrideSubscriptions userIds 9007199254740993 as a JSON number",
       "overrideSubscriptions userIds a safe ID beside 9007199254740993 as a JSON number",
+      "updateItemField value 9007199254740993",
+      "updateItemField value 2^53",
+      "updateItemField value the int64 maximum",
+      "updateItemField value -9007199254740993",
+      "updateItemField value 1e21",
+      "updateItemField value 9007199254740993.0",
+      "updateItemField value 9007199254740993 inside an array",
+      "updateItemField value 9007199254740993 inside an object",
+      "updateItemFields a field set to 9007199254740993",
+      "updateItemFields a field holding 1e21 three levels down",
+      "createItem a property holding 9007199254740993 beside the title",
+    ],
+    "own __proto__ key": [
+      "updateItemFields a field named __proto__",
+      "updateItemFields a field named __proto__ beside a valid one",
+      "updateItemField __proto__ beside value",
+      "updateItemField __proto__ inside the value",
+      "updateItemField __proto__ inside an array element of the value",
+      "createItem __proto__ beside the title",
     ],
     "repeated object key": [
       "updateItemFields one field stated twice",
@@ -1105,7 +1179,10 @@ async function decideMcp(op, input) {
   const before = mcpStore.length;
   const path = Object.fromEntries(pathParameterNames(op.operationId).map((name) => [name, ID[name]]));
   const response = await mcpClient.callTool({ name: op.mcpName, arguments: { ...path, ...input } });
-  return { decision: response.isError === true ? "reject" : "accept", requests: mcpStore.slice(before).map(dissect), texts: mcpStore.slice(before).map((request) => request.text) };
+  return {
+    decision: response.isError === true ? "reject" : "accept", requests: mcpStore.slice(before).map(dissect), texts: mcpStore.slice(before).map((request) => request.text),
+    said: JSON.stringify(response.structuredContent ?? response.content),
+  };
 }
 
 async function decideCli(op, flags) {
@@ -1139,6 +1216,9 @@ describe("raw CLI and raw MCP reach the same decision", () => {
       const cli = await decideCli(op, probe.cli);
       const expected = typeof probe.expect === "string" ? { mcp: probe.expect, cli: probe.expect } : STATED_DIFFERENCES[probe.expect.differs].decisions;
       assert.deepEqual({ mcp: mcp.decision, cli: cli.decision }, expected);
+      // A class that names its refusal is refused for that reason and no other.
+      const { mcpSays } = STATED_DIFFERENCES[probe.expect.differs] ?? {};
+      if (mcpSays) assert.match(mcp.said, mcpSays);
       // Rows of the one class that differs in text alone carry the same number: -0 and 0, 1.0 and 1.
       const sameNumbers = probe.expect.differs === "number spelling";
       const sent = (request) => sameNumbers ? { ...request, body: JSON.parse(JSON.stringify(request.body)) } : request;
@@ -1173,10 +1253,11 @@ describe("raw CLI and raw MCP reach the same decision", () => {
           { mcp: probe.disposition, cli: probe.disposition });
       }
       // Parsed JSON hides how a character was spelled, so these rows compare the text sent.
-      // One text means both send it; a row of the number-spelling class states one per surface.
+      // One text means every surface that accepts sends it; a row of a text class states one per surface.
       if (probe.wireText !== undefined) {
+        const one = (result) => result.decision === "accept" ? probe.wireText : undefined;
         assert.deepEqual({ mcp: mcp.texts[0], cli: cli.texts[0] },
-          typeof probe.wireText === "string" ? { mcp: probe.wireText, cli: probe.wireText } : probe.wireText);
+          typeof probe.wireText === "string" ? { mcp: one(mcp), cli: one(cli) } : probe.wireText);
       }
     });
   }

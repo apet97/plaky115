@@ -166,13 +166,18 @@ a flag that can be repeated (`--emails ""`, `--expand ""`, `--user-id ""`) is
 refused, so an unset shell variable cannot stand for "no filter" or "no
 subscribers". The cross-surface parity table
 (`scripts/test-cross-surface-parity.mjs`) compares each raw command with its
-raw MCP tool and states every case in which the two differ: a JSON number
-above 2^53 - 1 given as an ID, which the CLI sends exactly and raw MCP receives
-already rounded and refuses (pass such an ID to MCP as a digit string); a
-repeated object key, which the CLI refuses and raw MCP receives as the last
-value; nesting deeper than 128 levels, which the CLI refuses and the raw MCP
-tool does not; a body larger than 16 MiB, which the CLI refuses and the raw MCP
-tool does not; a number outside an ID that JavaScript would spell another way
+raw MCP tool and states every case in which the two differ: an integer beyond
+2^53 - 1 written as a JSON number (`9007199254740993`, `-9007199254740993`,
+`1e21`), which raw MCP receives already rounded and refuses anywhere in a body,
+and which the CLI sends with the digits as written, or as the exact integer
+where it is an ID written in plain digits within int64 (pass such an ID to MCP
+as a digit string, and such a value as a string where the API accepts one); an
+object key `__proto__`, which the CLI sends as written and raw MCP refuses
+wherever an object in the body has it; a repeated object key, which the CLI
+refuses and raw MCP receives as the last value; nesting deeper than 128
+levels, which the CLI refuses and the raw MCP tool does not; a body larger
+than 16 MiB, which the CLI refuses and the raw MCP tool does not; a number
+outside an ID that JavaScript would spell another way
 (`1.0`, `1E2`, `100.00`, `-0`), which both send as the same number, the CLI as
 written and raw MCP as `1`, `100`, `100` and `0`; a string that holds `<`, `>`,
 `&`, U+2028 or U+2029, which both send as the same string, the CLI with those
