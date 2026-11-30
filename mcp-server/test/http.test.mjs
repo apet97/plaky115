@@ -483,10 +483,31 @@ test("shutdown lets a dispatched write finish and delivers its receipt", { timeo
   await assert.rejects(direct(server.url, { method: "POST" }), { name: "TypeError", message: "fetch failed" });
 });
 
-test("shutdown does not wait for a listen stream and aborts a hung write at the grace deadline", { timeout: 5000 }, async t => {
+test("shutdown does not wait for a listen stream", { timeout: 8000 }, async t => {
   const server = await startPlakyHttpServer({ ...options, host: "127.0.0.1", port: 0 });
   t.after(server.close);
-  const listen = rpc("subscriptions/listen", { notifications: {} });
+  // A listen request that asks for nothing is answered and ended at once.
+  const listen = rpc("subscriptions/listen", { notifications: { toolsListChanged: true } });
+  const stream = Promise.withResolvers();
+  const listening = nodeRequest(server.url, { method: "POST", headers: listen.headers }, stream.resolve);
+  listening.on("error", () => undefined);
+  listening.end(listen.body);
+  const opened = await stream.promise;
+  let ended = false;
+  opened.on("error", () => undefined).on("end", () => { ended = true; }).resume();
+  assert.equal(opened.statusCode, 200);
+  await new Promise(resolve => setTimeout(resolve, 100));
+  assert.equal(ended, false);
+  const started = performance.now();
+  await server.close();
+  assert.ok(performance.now() - started < MCP_HTTP_SHUTDOWN_GRACE_MS / 2, "the shutdown waited for the stream");
+});
+
+test("shutdown aborts a hung write at the grace deadline beside a listen stream", { timeout: 5000 }, async t => {
+  const server = await startPlakyHttpServer({ ...options, host: "127.0.0.1", port: 0 });
+  t.after(server.close);
+  // A listen request that asks for nothing is answered and ended at once.
+  const listen = rpc("subscriptions/listen", { notifications: { toolsListChanged: true } });
   const stream = Promise.withResolvers();
   const listening = nodeRequest(server.url, { method: "POST", headers: listen.headers }, stream.resolve);
   listening.on("error", () => undefined);

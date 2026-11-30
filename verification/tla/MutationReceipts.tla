@@ -82,7 +82,7 @@ ConnectionClaim(i,c) ==
 \* The "clientError" listener marks a connection with an owed response as faulted and ends it from that
 \* response's "close" event instead of ending it at once. Both end the connection only after the owed response
 \* closed. Ending it earlier severs that response. endConnection ends every connection that the listener or
-\* node:http decides to end. When its served request was admitted, this side ends behind the responses and what
+\* node:http decides to end, but for a shutdown. When its served request was admitted, this side ends behind the responses and what
 \* still arrives is dropped, because a socket closed while it receives is reset and the reset discards what its
 \* caller has not read. The model ends at the write, so that loss lies behind `wire` and the traces cover it. An
 \* error in a served request that is still arriving ends the connection, with a 400 unless that request has its

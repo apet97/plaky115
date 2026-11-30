@@ -217,14 +217,17 @@ Controls:
     that passes the `Host` and `Origin` checks is in this position. A write
     pipelined behind the refused body is never dispatched, and malformed
     framing ends the connection without a second response.
-  - The same holds whenever the listener ends the connection of an admitted
-    caller, behind a pipelined request or bytes that are no request for example:
-    it ends its own side and drops what still arrives until the caller closes,
-    so a receipt that was written is not lost to a reset. The bounds are those
-    of the refused body and are spent once for each connection.
+  - The same holds when the listener ends the connection of an admitted caller
+    behind its last response, a timeout, a pipelined request or bytes that are no
+    request: it ends its own side and drops what still arrives until the caller
+    closes, so a receipt that was written is not lost to a reset. The bounds are
+    those of the refused body and are spent once for each connection. A shutdown
+    does not wait like this on a kept-alive connection. `mcp-server/README.md`
+    ("The end of a connection") lists when a receipt can still be lost.
   - If it did not, nothing is discarded. Its body is not read or waited for
     and the connection closes as soon as the answer has left, whether or not
-    the caller closes its side, and after 30 seconds if it does not leave.
+    the caller closes its side. The answer of a caller that does not read does
+    not leave, and nothing bounds how long that caller keeps its connection.
   - Once the route matches and `Host` is well-formed, a declared
     `Content-Length` over the limit is answered `413` whatever the allowed
     hostnames, `Origin` and authentication checks say. A request with no
@@ -251,7 +254,8 @@ Operator responsibilities:
 - There is no rate limiting, connection cap or lockout after failed tokens.
   Apply those at the proxy or firewall. Because there is no connection cap,
   the per-connection discard bound above is not a bound on the whole listener:
-  a token holder can open many connections at once.
+  a token holder can open many connections at once, and a caller without a token
+  can keep one open by sending requests and reading none of the answers.
 - Any local process or user that can read the token and reach the port has the
   startup scopes. On a shared machine prefer stdio.
 - A client that disconnects after a write was dispatched, or a write still

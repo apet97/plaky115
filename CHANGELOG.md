@@ -316,8 +316,8 @@ MCP (`plaky115-mcp`):
   the receipt of a completed write. The listener now ends its side and discards
   what still arrives, at most 64 MiB for at most 30 seconds. `mcp-server/README.md`
   lists the cases in which the response can still be lost.
-- MCP HTTP: a caller that was not admitted and keeps its side of a connection
-  open is no longer held after the listener answered it.
+- MCP HTTP: the connection of a caller that was not admitted closes once the
+  listener's answer has left, also when the caller keeps its own side open.
 - MCP HTTP: a caller that disconnects is noticed whatever bytes it sent after
   its request, so a write it had not waited for is not dispatched afterwards.
 - MCP: when `items.updateFields` or `items.bulkUpdate` stops on a Plaky API
@@ -373,10 +373,10 @@ MCP (`plaky115-mcp`):
 - CLI: no error or report row prints a key the run was given, by flag, by either
   environment variable or on stdin, whether or not the key was accepted, also
   when the error precedes the reading of the flags. An error that precedes the
-  reading of `--api-key-stdin` waits at most one second for that key. If it does
-  not arrive, the error leaves out every argument of at least 8 characters that
-  is no flag and no command. Nothing reads stdin after a write was sent. The rule
-  covers keys of at least 8 characters.
+  reading of `--api-key-stdin` waits at most one second for that key. If no line
+  of it was read, the error leaves out every argument of at least 8 characters
+  that is no flag and no command, but not a part of one. Nothing reads stdin after
+  a write was sent. The rule covers keys of at least 8 characters.
 - SDK: an invalid API key and rejected response bodies stay out of error
   messages, stacks and `util.inspect` output.
 - SDK: a request's own errors and request ID are redacted with its key however

@@ -395,14 +395,18 @@ npx --yes plaky115-mcp --transport http --host 0.0.0.0 \
   rest of a refused body. A caller reads the response of a write behind
   whatever it sends, except:
   - when it sends more, or for longer, than these bounds before it reads;
-  - when a later request on the connection is served on its own and is not
-    admitted: a `401`, `403`, `404` or `417`, or one whose body is malformed
-    before its bearer was accepted. That connection closes at once, so nobody
-    holds it open without a bearer of their own;
+  - when the last request the listener served on the connection was not
+    admitted, or was still being read when the connection ended, whatever
+    bearer it carried. That connection closes at once, so nobody holds one open
+    without a bearer of their own;
   - when it sends a `CONNECT`;
-  - when a shutdown begins while the connection is idle, that is after its last
-    response was written.
-  Any other connection closes as soon as what was written to it has left.
+  - during a shutdown, which closes a kept-alive connection as soon as its last
+    response is written, an SSE response always among them, an idle one when it
+    begins, and any other after at most 10 seconds. A caller that sends nothing
+    behind its request reads the response then too.
+  Any other connection closes as soon as what was written to it has left. A
+  caller that reads none of it holds its connection until it leaves or a shutdown
+  ends, with or without a bearer.
 - **Cancellation.** Closing the connection before the response completes
   cancels that request. An in-flight Plaky read is aborted and a write that
   has not been dispatched is not sent. A write that was already dispatched
@@ -410,7 +414,8 @@ npx --yes plaky115-mcp --transport http --host 0.0.0.0 \
   back before trying again.
 - **Shutdown.** On the first `SIGINT` or `SIGTERM` the server stops accepting
   connections and waits up to 10 seconds for in-flight requests, so a
-  dispatched write still returns its receipt. Open `subscriptions/listen`
+  dispatched write still returns its receipt, with the exception above for a
+  caller that still sends. Open `subscriptions/listen`
   streams do not extend the wait. Requests still running at the deadline are
   aborted, with the same unknown outcome as a cancelled write. Repeating the
   same signal terminates the process immediately.

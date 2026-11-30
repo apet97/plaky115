@@ -184,7 +184,7 @@ for (const [label, rest] of Object.entries(behind)) {
 }
 
 for (const [label, rest] of Object.entries(behind)) {
-  test(`a shutdown that begins while a write is in flight waits for a caller still sending ${label}`, { timeout: 30_000 }, async t => {
+  test(`a shutdown that begins while a write is in flight waits for a caller whose connection ends behind ${label}`, { timeout: 30_000 }, async t => {
     const { server, head, call, dispatched, answer } = await fixture(t);
     const caller = client(t, server);
     caller.socket.pause().write(call);
@@ -201,6 +201,31 @@ for (const [label, rest] of Object.entries(behind)) {
     assert.match(caller.text, /"completed"/);
     caller.socket.end();
     await stopping;
+  });
+}
+
+// What is answered before it is admitted holds no connection open, whatever the connection carried before.
+for (const [label, make] of Object.entries({
+  "an expectation": head => head(64 * MiB).replace("\r\n\r\n", "\r\nexpect: something\r\n\r\n"),
+  "a wrong bearer": head => head(64 * MiB, `${token}x`),
+  "an unknown path": head => head(64 * MiB).replace(" /mcp ", " /no "),
+  "a GET with a body": head => head(9).replace("POST", "GET"),
+  "a TRACE": head => head(64 * MiB).replace("POST", "TRACE"),
+  "a body over the limit from a foreign host": head => head(64 * MiB).replace(/host: [^\r]+/, "host: example.test"),
+})) {
+  test(`a connection closes at once behind ${label} that follows a write`, { timeout: 30_000 }, async t => {
+    const { server, head, call, dispatched, answer, unanswered } = await fixture(t);
+    const sockets = accepted(t);
+    const caller = client(t, server);
+    caller.socket.write(call);
+    await dispatched();
+    answer();
+    await until(() => /"completed"/.test(caller.text));
+    caller.socket.write(make(head));
+    await until(() => caller.text.match(/HTTP\/1\.1 /g).length === 2);
+    await until(() => sockets[0].destroyed, () => new Promise(resolve => setTimeout(resolve, 5)));
+    assert.match(caller.text.slice(caller.text.lastIndexOf("HTTP/1.1")), /^HTTP\/1\.1 4/);
+    assert.equal(unanswered(), 0);
   });
 }
 
@@ -315,12 +340,12 @@ for (const [label, text] of Object.entries({
     assert.equal(caller.text.match(/HTTP\/1\.1 /g).length, 1);
   });
 
-  test(`a caller that was not admitted and reads nothing behind ${label} is held for the time bound only`, { timeout: 30_000 }, async t => {
+  test(`a caller that was not admitted is held for the time bound only when the end of this side does not leave behind ${label}`, { timeout: 30_000 }, async t => {
     const { server } = await fixture(t);
     const sockets = accepted(t);
     const caller = client(t, server);
     await until(() => sockets.length === 1);
-    // What was written never leaves.
+    // The end of this side never leaves.
     sockets[0].end = () => sockets[0];
     const bounds = boundTimers(t);
     caller.socket.write(text);
@@ -366,7 +391,7 @@ const exceptions = new Map([
 // Node's own idle timer for a connection, which closes one this much later than `keepAliveTimeout` at the latest.
 const longerThanIdle = 7_000;
 
-test("a caller that still sends behind the response of a write reads it, whatever it sends", { timeout: 180_000 }, async t => {
+test("a caller that still sends behind the response of a write reads it, but for the declared exceptions", { timeout: 180_000 }, async t => {
   const dispatched = new Map();
   const upstream = createServer((req, res) => {
     req.resume().on("end", () => {
