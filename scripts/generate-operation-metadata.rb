@@ -38,6 +38,11 @@ PARAMETER_SCHEMA_KEYS = %w[
   minLength maxLength pattern minItems maxItems uniqueItems multipleOf
 ].freeze
 
+# Words that only describe. Every other keyword would change what is accepted or sent, so one that the metadata does
+# not carry stops generation instead of being dropped.
+DESCRIPTIVE_SCHEMA_KEYS = %w[title description example examples].freeze
+PARAMETER_KEYS = %w[name in required style explode schema description example examples].freeze
+
 # OpenAPI int32 is a range, not only a label. Stating it as explicit bounds lets
 # the CLI and MCP generators enforce it without interpreting formats themselves.
 INT32_BOUNDS = { "minimum" => -2_147_483_648, "maximum" => 2_147_483_647 }.freeze
@@ -272,6 +277,10 @@ def request_metadata(operation, spec)
     selected = supported.first
   end
   raise ArgumentError, "unsupported request media types: #{content.keys.join(', ')}" unless selected
+  unsupported = content.keys - supported
+  if operation["x-plaky115-request-media-type"].nil? && !unsupported.empty?
+    raise ArgumentError, "unsupported request media type #{unsupported.first} requires x-plaky115-request-media-type"
+  end
 
   raw_schema = content.dig(selected, "schema")
   raise ArgumentError, "request schema is required for #{selected}" unless raw_schema.is_a?(Hash)
@@ -399,6 +408,9 @@ def parameter_schema(schema, spec, parameter_name)
   resolved = fetch_ref(schema || {}, spec)
   raise ArgumentError, "parameter #{parameter_name} schema must be an object" unless resolved.is_a?(Hash)
 
+  unknown = resolved.keys - PARAMETER_SCHEMA_KEYS - DESCRIPTIVE_SCHEMA_KEYS - SCHEMA_EXTENSIONS - %w[items]
+  raise ArgumentError, "parameter #{parameter_name} schema has unsupported keyword #{unknown.first}" unless unknown.empty?
+
   type = resolved["type"]
   supported = %w[string integer number boolean array]
   raise ArgumentError, "unsupported parameter #{parameter_name} schema type #{type.inspect}" unless supported.include?(type)
@@ -416,6 +428,9 @@ end
 def parameter_metadata(parameter, spec)
   name = parameter.fetch("name")
   location = parameter.fetch("in")
+  unknown = parameter.keys - PARAMETER_KEYS
+  raise ArgumentError, "parameter #{name} has unsupported keyword #{unknown.first}" unless unknown.empty?
+
   style = parameter["style"] || (location == "query" ? "form" : "simple")
   resolved_schema = fetch_ref(parameter["schema"] || {}, spec)
   if location == "query" && (style == "deepObject" || resolved_schema["type"] == "object")

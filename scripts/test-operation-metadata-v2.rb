@@ -648,6 +648,56 @@ class OperationMetadataV2Test < Minitest::Test
     assert_match(/unsupported query parameter filter.*deepObject.*object/, stderr)
   end
 
+  def test_parameter_and_schema_keywords_the_metadata_does_not_carry_stop_generation
+    query = lambda do |extra, schema|
+      spec = fixture("metadata-json.yaml")
+      spec.dig("paths", "/fixture/widgets/{widgetId}", "post")["parameters"] << { "name" => "state", "in" => "query", "schema" => schema }.merge(extra)
+      spec
+    end
+    text = { "type" => "string" }
+    [
+      [{ "deprecated" => true }, text, "deprecated"],
+      [{ "allowEmptyValue" => true }, text, "allowEmptyValue"],
+      [{ "allowReserved" => true }, text, "allowReserved"],
+      [{ "content" => {} }, text, "content"],
+      [{}, text.merge("const" => "OPEN"), "const"],
+      [{}, text.merge("nullable" => true), "nullable"],
+      [{}, text.merge("contentEncoding" => "base64"), "contentEncoding"],
+      [{}, text.merge("oneOf" => []), "oneOf"],
+      [{}, { "type" => "array", "items" => text.merge("not" => {}) }, "not"],
+    ].each do |extra, schema, keyword|
+      _stdout, stderr, status = run_generator_document(query.call(extra, schema))
+      refute status.success?, keyword
+      assert_match(/parameter state .*#{keyword}/, stderr)
+    end
+    # Words that only describe a parameter stay allowed, and nothing of them is needed in the metadata.
+    described = query.call({ "description" => "d", "example" => "OPEN" }, text.merge("description" => "d", "title" => "t", "example" => "OPEN"))
+    assert_equal({ "type" => "string" }, generate_document(described).fetch("operations").fetch(0).fetch("parameters").last.fetch("schema"))
+  end
+
+  def test_a_required_body_property_with_a_keyword_the_metadata_does_not_carry_stops_generation
+    spec = fixture("metadata-json.yaml")
+    operation = spec.dig("paths", "/fixture/widgets/{widgetId}", "post")
+    operation["requestBody"] = { "required" => true, "content" => { "application/json" => { "schema" => {
+      "type" => "object", "required" => ["title"], "properties" => { "title" => { "type" => "string", "const" => "x" } }
+    } } } }
+    _stdout, stderr, status = run_generator_document(spec)
+    refute status.success?
+    assert_match(/parameter title .*const/, stderr)
+  end
+
+  def test_request_with_a_second_unsupported_media_type_requires_explicit_selection
+    spec = fixture("metadata-json.yaml")
+    content = spec.dig("paths", "/fixture/widgets/{widgetId}", "post", "requestBody", "content")
+    content["application/xml"] = { "schema" => { "type" => "object" } }
+    _stdout, stderr, status = run_generator_document(spec)
+    refute status.success?
+    assert_match(/unsupported request media type application\/xml/, stderr)
+
+    spec.dig("paths", "/fixture/widgets/{widgetId}", "post")["x-plaky115-request-media-type"] = "application/json"
+    assert_equal "json", generate_document(spec).fetch("operations").fetch(0).dig("request", "kind")
+  end
+
   def test_parameter_existing_expand_and_emails_serialization_stays_compatible
     metadata = generate(File.join(ROOT, "openapi/plaky115-dx.openapi.yaml"))
     operations = metadata.fetch("operations").to_h { |operation| [operation.fetch("operationId"), operation] }
