@@ -50,7 +50,7 @@ TLC exhausts a bounded graph. A pass shows that no state inside the bounds below
 
 ## Coverage record
 
-**Sync commit for both models and all fourteen invariants** `09540ef0775f08c868fc75c2bc7f0ff66763489d`. The previous ones were `15c0ab70ce396917efc51e7f31efd4d5191171d3` and `02716f594c08a8399e7afc41ad3a9bb90b4d5be8`. The models and configurations are paired under `verification/tla/`.
+**Sync commit for both models and all fourteen invariants** `e11cc9402ae286456ef5b4b558411fef7b7d3639`. The previous ones were `09540ef0775f08c868fc75c2bc7f0ff66763489d`, `15c0ab70ce396917efc51e7f31efd4d5191171d3` and `02716f594c08a8399e7afc41ad3a9bb90b4d5be8`. The models and configurations are paired under `verification/tla/`.
 
 Everything below describes the code at that commit. What was added since each earlier one is listed under changes synced from it.
 
@@ -118,13 +118,19 @@ TLC uses one worker, iterative deepening with a ceiling of 100, fixed fingerprin
 
 ## Changes at the sync commits
 
-At `09540ef`, both models and all fourteen invariants are synced to the repaired 2.0.0 candidate. The seven commits from `15c0ab7` that touch a covered path were read and change no modeled transition. `npm run verify:formal` and `npm run verify:formal:test` passed at this commit with `pwsh` 7.7.0 on macOS: 1320104 generated and 22932 distinct states for MutationReceipts, 189418 and 6375 for InstallerReplacement, 29 of 29 control runs killed, and every coupled trace. Independent review of the changes from `04b4d81` had not taken place at this commit.
+At `e11cc94`, both models and all fourteen invariants are synced to the 2.0.0 candidate after two independent reviews of `04b4d81..e5e7c13`. The four commits from `09540ef` that touch a covered path were read and change no modeled transition. `npm run verify:formal` and `npm run verify:formal:test` passed at this commit with `pwsh` 7.7.0 on macOS: 1320104 generated and 22932 distinct states for MutationReceipts, 189418 and 6375 for InstallerReplacement, 29 of 29 control runs killed, and every coupled trace, 20 of them over HTTP. Independent review of the changes from `e5e7c13` had not taken place at this commit.
+
+At `09540ef`, both models and all fourteen invariants were synced to the repaired 2.0.0 candidate. The seven commits from `15c0ab7` that touch a covered path were read and change no modeled transition. `npm run verify:formal` and `npm run verify:formal:test` passed at this commit with `pwsh` 7.7.0 on macOS: 1320104 generated and 22932 distinct states for MutationReceipts, 189418 and 6375 for InstallerReplacement, 29 of 29 control runs killed, and every coupled trace. Independent review of the changes from `04b4d81` had not taken place at this commit.
 
 At `15c0ab7`, both models and all fourteen invariants were synced to the 2.0.0 candidate. Every commit from `02716f5` that touches a covered path was read, the models gained the HTTP admission, disconnect, delivery and shared-connection steps listed below, and no commit after them changes a modeled transition. `npm run verify:formal` and `npm run verify:formal:test` passed at this commit: 1320104 generated and 22932 distinct states for MutationReceipts, 189418 and 6375 for InstallerReplacement, 29 of 29 control runs killed, and every coupled trace, with and without `pwsh` on macOS. Independent review of the changes from `c505fe3` had not taken place at this commit.
 
 At `02716f5`, both models and all twelve invariants were synced to the linear release-candidate commit covering all 35 operations, pre-dispatch interceptor method rejection in both directions, `sensitiveOutput` GET decode-error redaction, bulk PATCH-to-GET preflight failure, raw MCP rounded-ID and oversized-400 classifications, and PowerShell 7.2 version guards, with unchanged bounds.
 
 ## Changes since the sync commit
+
+None.
+
+## Changes synced from `09540ef`
 
 The tree diff from `09540ef` over the same paths touches eight files in four commits. Both installers, the generator and the metadata are unchanged. One model comment, of `CloseAfterOwedResponse`, names the close as it now stands; no transition, bound, invariant or control changed. Two independent reviewers read the range from `04b4d81` to `e5e7c13`, and these changes answer what they found.
 
@@ -221,7 +227,7 @@ DryRunAndDeniedZeroWrites changed twice: from "a preview or a read-scope call se
 
 ## Open findings
 
-None at `09540ef`.
+None at `e11cc94`.
 
 ## Earlier findings
 
