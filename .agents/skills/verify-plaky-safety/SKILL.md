@@ -50,7 +50,7 @@ TLC exhausts a bounded graph. A pass shows that no state inside the bounds below
 
 ## Coverage record
 
-**Sync commit for both models and all fourteen invariants** `e11cc9402ae286456ef5b4b558411fef7b7d3639`. The previous ones were `09540ef0775f08c868fc75c2bc7f0ff66763489d`, `15c0ab70ce396917efc51e7f31efd4d5191171d3` and `02716f594c08a8399e7afc41ad3a9bb90b4d5be8`. The models and configurations are paired under `verification/tla/`.
+**Sync commit for both models and all fourteen invariants** `07ea50f2aff72f565ceb8b43ad880b113efc19e3`. The previous ones were `e11cc9402ae286456ef5b4b558411fef7b7d3639`, `09540ef0775f08c868fc75c2bc7f0ff66763489d`, `15c0ab70ce396917efc51e7f31efd4d5191171d3` and `02716f594c08a8399e7afc41ad3a9bb90b4d5be8`. The models and configurations are paired under `verification/tla/`.
 
 Everything below describes the code at that commit. What was added since each earlier one is listed under changes synced from it.
 
@@ -118,7 +118,9 @@ TLC uses one worker, iterative deepening with a ceiling of 100, fixed fingerprin
 
 ## Changes at the sync commits
 
-At `e11cc94`, both models and all fourteen invariants are synced to the 2.0.0 candidate after two independent reviews of `04b4d81..e5e7c13`. The four commits from `09540ef` that touch a covered path were read and change no modeled transition. `npm run verify:formal` and `npm run verify:formal:test` passed at this commit with `pwsh` 7.7.0 on macOS: 1320104 generated and 22932 distinct states for MutationReceipts, 189418 and 6375 for InstallerReplacement, 29 of 29 control runs killed, and every coupled trace, 20 of them over HTTP. Independent review of the changes from `e5e7c13` had not taken place at this commit.
+At `07ea50f`, both models and all fourteen invariants are synced to the 2.0.0 candidate after two more independent reviews, of `e5e7c13..bd6c26d` and of `bd6c26d..701653e`, and two bounded confirmations by the second reviewer, of `701653e..f571862` and `f571862..a623917`. The six commits from `e11cc94` that touch a covered path were read and change no modeled transition. `npm run verify:formal` and `npm run verify:formal:test` passed at this commit with `pwsh` 7.7.0 on macOS, with the same state counts, 29 of 29 control runs killed and every coupled trace, 20 of them over HTTP. The commits after `a623917` change comments and documents only and were not reviewed.
+
+At `e11cc94`, both models and all fourteen invariants were synced to the 2.0.0 candidate after two independent reviews of `04b4d81..e5e7c13`. The four commits from `09540ef` that touch a covered path were read and change no modeled transition. `npm run verify:formal` and `npm run verify:formal:test` passed at this commit with `pwsh` 7.7.0 on macOS: 1320104 generated and 22932 distinct states for MutationReceipts, 189418 and 6375 for InstallerReplacement, 29 of 29 control runs killed, and every coupled trace, 20 of them over HTTP. Independent review of the changes from `e5e7c13` had not taken place at this commit.
 
 At `09540ef`, both models and all fourteen invariants were synced to the repaired 2.0.0 candidate. The seven commits from `15c0ab7` that touch a covered path were read and change no modeled transition. `npm run verify:formal` and `npm run verify:formal:test` passed at this commit with `pwsh` 7.7.0 on macOS: 1320104 generated and 22932 distinct states for MutationReceipts, 189418 and 6375 for InstallerReplacement, 29 of 29 control runs killed, and every coupled trace. Independent review of the changes from `04b4d81` had not taken place at this commit.
 
@@ -128,6 +130,10 @@ At `02716f5`, both models and all twelve invariants were synced to the linear re
 
 ## Changes since the sync commit
 
+None.
+
+## Changes synced from `e11cc94`
+
 The tree diff from `e11cc94` over the same paths touches two product files, `sdk/src/runtime/internal/request-builders.ts` and `mcp-server/src/server/http.ts`, and the comment of `CloseAfterOwedResponse`, in six commits. Both installers, the generator of the MCP tools, the metadata and the models' transitions, bounds, invariants and controls are unchanged. An independent review read `e5e7c13..bd6c26d` and another `bd6c26d..701653e`, and these changes answer what they found. The second confirmed two regressions, one of them in the first row's commit, and named losses that are declared under "After the write" instead of repaired.
 
 | Change | Commit | Classification | Evidence |
@@ -135,7 +141,7 @@ The tree diff from `e11cc94` over the same paths touches two product files, `sdk
 | `readHeaders` reads every own property of a header object, or every pair of a list, once and as text, and fetch is given the `Headers` that were judged. `f1e1579` had left out a property that is not enumerable and let an `Error` through as no headers. An idempotency key that an interceptor sets is judged before the platform takes the spaces off it. | `a465548` | Regression removed and one made, see the next row. No model change. `FailedBeforeSend`, or the header as given. | `sdk/test/client.test.mjs`. |
 | A `Headers` is read like any other list, so its idempotency key is judged. `a465548` had returned it unjudged, and a key that clients do not send as the same bytes was dispatched. One that an interceptor sets in a `Headers` had never been judged. | `313f626` | Regression removed, no model change. `FailedBeforeSend`. | `sdk/test/client.test.mjs`: the key rows. |
 | `endConnection` ends a connection after a last response, on a timeout and behind bytes that are no request, and `boundedDiscard` holds the budget that it shares with the body of a refused request. The idle timer, `destroySoon` after a last response and a client error behind a written response had destroyed a socket that received. The connection of a caller that was not admitted is destroyed when the answer has left. | `701653e` | No model change. `ProtocolSend` ends at the write, and the losses lay behind it. `CloseAfterOwedResponse` still ends a connection only after the owed response closed. | `mcp-server/test/http-linger.test.mjs`, the still-sending and refusal traces. |
-| The comments of `endConnection` and `CloseAfterOwedResponse` say what leads there. | `f571862`, `a623917` and the commit that changes this row last | No behavior change. | |
+| The comments of `endConnection` and `CloseAfterOwedResponse` say what leads there. | `f571862`, `a623917`, `07ea50f` | No behavior change. | |
 
 Outside the covered paths, `719b99f` stops generation for an int64 ID in a request body where no surface checks it, under `additionalProperties` for example (`scripts/generate-operation-metadata.rb`); the generated metadata is unchanged.
 
