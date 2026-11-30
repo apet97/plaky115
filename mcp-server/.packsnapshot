@@ -5,6 +5,10 @@ esm/runtime/attempts.d.ts
 esm/runtime/attempts.d.ts.map
 esm/runtime/attempts.js
 esm/runtime/attempts.js.map
+esm/runtime/bounded-array.d.ts
+esm/runtime/bounded-array.d.ts.map
+esm/runtime/bounded-array.js
+esm/runtime/bounded-array.js.map
 esm/runtime/compaction.d.ts
 esm/runtime/compaction.d.ts.map
 esm/runtime/compaction.js
