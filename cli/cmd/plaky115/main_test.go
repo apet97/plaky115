@@ -105,10 +105,16 @@ func TestNoErrorPrintsAKeyTheRunWasGiven(t *testing.T) {
 func TestAHeldStdinWithholdsNothing(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusServiceUnavailable)
-		_, _ = fmt.Fprintf(w, `{"message":"about %s"}`, r.Header.Get("Idempotency-Key"))
+		_, _ = fmt.Fprintf(w, `{"message":"about %s"}`, r.Header.Get("User-Agent")+r.Header.Get("Idempotency-Key"))
 	}))
 	defer server.Close()
-	const key, argument = "fixture-key-abcdef01", "fixture-argument-1"
+	const key, argument, item = "fixture-key-abcdef01", "fixture-argument-1", "31415926535"
+	file := filepath.Join(t.TempDir(), "updates.json")
+	if err := os.WriteFile(file, fmt.Appendf(nil, `[{"spaceId":"1","boardId":"1","itemId":%q,"body":{"a":1}}]`, item), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	bulk := []string{"--server-url", server.URL, "items-bulk-update", "--file", file}
+	read := []string{"--server-url", server.URL, "raw", "get-item", "--space-id", "1", "--board-id", "1", "--item-id", "1"}
 	write := []string{"--server-url", server.URL, "raw", "create-item", "--space-id", "1", "--board-id", "1", "--body", `{"title":"t","groupId":3}`}
 	for _, test := range []struct {
 		name  string
@@ -120,6 +126,9 @@ func TestAHeldStdinWithholdsNothing(t *testing.T) {
 		{"a write that says it has no key on stdin", 4, "503", append([]string{"--api-key-stdin=false"}, write...)},
 		{"a write whose arguments may say it has a key on stdin", 4, argument, append([]string{"--user-agent", "-api-key-stdin"}, append(write, "--idempotency-key", argument)...)},
 		{"the same write as JSON", 4, argument, append([]string{"--json", "--user-agent", "-api-key-stdin"}, append(write, "--idempotency-key", argument)...)},
+		{"a read whose arguments may say it has a key on stdin", 3, argument, append([]string{"--api-key-stdin", "--api-key-stdin=false", "--user-agent", argument, "--max-retries", "0"}, read...)},
+		{"a report row of a write whose arguments may say it has a key on stdin", 4, `"itemId": "` + item + `"`, append([]string{"--api-key-stdin", "--api-key-stdin=false", "--user-agent", item}, bulk...)},
+		{"the detail of that row", 4, `about ` + item, append([]string{"--api-key-stdin", "--api-key-stdin=false", "--user-agent", item}, bulk...)},
 		{"an unknown command", 1, `unknown command "REDACTED" for "plaky115"`, []string{key, "--api-key-stdin"}},
 		{"an unknown flag", 1, "unknown flag: --bogus", []string{"doctor", "--bogus", "--api-key-stdin"}},
 		{"an unknown flag value", 1, `"REDACTED" for "--page"`, []string{"raw", "list-spaces", "--page=" + key, "--api-key-stdin"}},
@@ -131,20 +140,29 @@ func TestAHeldStdinWithholdsNothing(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		var stderr bytes.Buffer
+		// A command that sent a request has its key, and leaves stdin to whoever reads it next.
+		const unread = "for another reader"
+		if test.code != 1 {
+			_, _ = writer.WriteString(unread)
+		}
+		var printed bytes.Buffer
 		cmd := command("", []string{"PLAKY115_API_KEY=fixture-key-second-22"}, test.args...)
-		cmd.Stdin, cmd.Stderr = reader, &stderr
+		cmd.Stdin, cmd.Stdout, cmd.Stderr = reader, &printed, &printed
 		if err := cmd.Start(); err != nil {
 			t.Fatal(err)
 		}
-		_ = reader.Close()
 		stuck := time.AfterFunc(20*time.Second, func() { _ = cmd.Process.Kill() })
 		_ = cmd.Wait()
 		stuck.Stop()
 		_ = writer.Close()
-		got := strings.ReplaceAll(stderr.String(), "[REDACTED_PLAKY_API_KEY]", "REDACTED")
+		left, _ := io.ReadAll(reader)
+		_ = reader.Close()
+		if test.code != 1 && string(left) != unread {
+			t.Errorf("%s: stdin holds %q afterwards", test.name, left)
+		}
+		got := strings.ReplaceAll(printed.String(), "[REDACTED_PLAKY_API_KEY]", "REDACTED")
 		if code := cmd.ProcessState.ExitCode(); code != test.code || !strings.Contains(got, test.print) || strings.Contains(got, key) {
-			t.Errorf("%s: exit %d, stderr %q", test.name, code, got)
+			t.Errorf("%s: exit %d, printed %q", test.name, code, got)
 		}
 	}
 }

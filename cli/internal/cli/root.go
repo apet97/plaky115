@@ -39,7 +39,7 @@ func NewRootCommand() (*cobra.Command, error) {
 // the HTTP client, which lets the caller tell a failure before any write apart
 // from one that may have been applied. The second result presents errors with
 // the keys this run was given.
-func newRootCommand(args []string, onWriteDispatch func()) (*cobra.Command, func(bool) errorPrinter, error) {
+func newRootCommand(args []string, onWriteDispatch func()) (*cobra.Command, func() errorPrinter, error) {
 	root := &cobra.Command{
 		Use:           "plaky115",
 		Short:         "Unofficial Plaky115 CLI (hand-crafted toolkit).",
@@ -84,8 +84,8 @@ func newRootCommand(args []string, onWriteDispatch func()) (*cobra.Command, func
 		}
 		return client.WithWriteDispatchObserver(onWriteDispatch), nil
 	}
-	printer := func(writeSent bool) errorPrinter {
-		spellings := keys.all(writeSent)
+	printer := func() errorPrinter {
+		spellings := keys.all()
 		for _, key := range spellings {
 			// As %q spells it in an error, which differs from JSON for a character that does not print.
 			quoted := strconv.Quote(key)
@@ -119,11 +119,13 @@ func newRootCommand(args []string, onWriteDispatch func()) (*cobra.Command, func
 
 // keySource holds where the API key of a run comes from. A run uses one key and
 // may have been given others, on a command line that was refused before its flags
-// were applied for example, and no error may print any of them.
+// were applied for example, and no error may print any of them. It is settled
+// once the CLI has the key it uses, which is before any request.
 type keySource struct {
-	root  *cobra.Command
-	args  []string
-	stdin *stdinKey
+	root    *cobra.Command
+	args    []string
+	stdin   *stdinKey
+	settled bool
 }
 
 // stdinKey is the outcome of the one read of --api-key-stdin. The lines are what
@@ -147,12 +149,12 @@ func (s *keySource) fromStdin() (string, error) {
 }
 
 // all returns every key this run was given. An error can precede the read of
-// --api-key-stdin, so that read is made up for here, except after a write was
-// sent, whose outcome waits for nothing, and from a terminal, where nothing has
-// been typed yet. The flags may have been parsed in part, so every argument that
-// is spelled like that flag counts. When no line was read, any argument may be
-// the key.
-func (s *keySource) all(writeSent bool) []string {
+// --api-key-stdin, so that read is made up for here, except from a terminal, where
+// nothing has been typed yet. The flags may have been parsed in part, so every
+// argument that is spelled like that flag counts. When no line was read, any
+// argument may be the key. None of this holds once the key is settled, so the
+// outcome of a write waits for nothing and names what was written.
+func (s *keySource) all() []string {
 	flags := s.root.PersistentFlags()
 	flag, _ := flags.GetString("api-key")
 	keys := []string{flag, os.Getenv("PLAKY115_API_KEY"), os.Getenv("PLAKY115_API_KEY_AUTH")}
@@ -183,7 +185,8 @@ func (s *keySource) all(writeSent bool) []string {
 			}
 		}
 	}
-	if stdin && s.stdin == nil && !writeSent && !isTerminal(s.root.InOrStdin()) {
+	late := stdin && !s.settled
+	if late && s.stdin == nil && !isTerminal(s.root.InOrStdin()) {
 		arrived := make(chan *stdinKey, 1)
 		go func() { arrived <- readAPIKey(s.root) }()
 		select {
@@ -195,7 +198,7 @@ func (s *keySource) all(writeSent bool) []string {
 	if s.stdin != nil {
 		keys = append(keys, s.stdin.lines...)
 	}
-	if stdin && !writeSent && (s.stdin == nil || len(s.stdin.lines) == 0) {
+	if late && (s.stdin == nil || len(s.stdin.lines) == 0) {
 		keys = append(keys, s.values()...)
 	}
 	return keys
@@ -250,6 +253,7 @@ func buildClient(keys *keySource) (*plakysdk.Client, error) {
 	if strings.TrimSpace(opts.APIKey) == "" {
 		return nil, fmt.Errorf("API key required: set PLAKY115_API_KEY or pass --api-key-stdin")
 	}
+	keys.settled = true
 	return plakysdk.New(opts)
 }
 

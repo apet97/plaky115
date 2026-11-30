@@ -338,7 +338,7 @@ func TestConfiguredAPIKeyIsRedactedInErrorsTheCLIBuilds(t *testing.T) {
 			root.SetIn(strings.NewReader(key + "\n"))
 			root.SetArgs(args)
 			err = root.Execute()
-			if text := printer(false).format(err); err == nil || strings.Contains(text, key) || !strings.Contains(text, "no column for") {
+			if text := printer().format(err); err == nil || strings.Contains(text, key) || !strings.Contains(text, "no column for") {
 				t.Fatalf("%s: %q", name, text)
 			}
 		}

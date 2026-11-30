@@ -288,14 +288,17 @@ uses: the key is trimmed, and it is matched as written and as JSON escapes it
 when it is at least 8 characters long. That holds for every key the run was
 given, by `--api-key`, by either environment variable or on stdin, used, unused
 or refused, and for an error raised before the flags were read. An error raised
-before `--api-key-stdin` was read waits at most one second for the key, unless
-stdin is a terminal. An argument spelled like that flag counts wherever it
-stands, unless it assigns a value other than true. When no line was read, because
-nothing arrived or more than 8 KiB did, any argument may be the key: the error
-leaves out every argument of at least 8 characters that is no flag and no
-command, as a whole and behind an `@`, but not a part of one, such as a property
-name in `--body`. After a write was sent nothing reads stdin and no argument is
-left out. Successful response data on stdout is never redacted.
+before the CLI has the key of the run waits at most one second for the one that
+`--api-key-stdin` announces, unless stdin is a terminal. An argument spelled like
+that flag counts wherever it stands, unless it assigns a value other than true.
+When no line was read, because stdin was empty, did not end within that second or
+held more than 8 KiB, any argument may be the key. The error then leaves out
+every argument of at least 8 characters that begins with no dash and is no
+command, and every such value assigned to a flag, as a whole and behind an `@`,
+but not a part of one, such as a property name in `--body`, and not the content
+of a file. Once the CLI has the key, which is before any request, no error reads
+stdin or leaves out an argument that is no key. Successful response data on
+stdout is never redacted.
 
 Response data is decoded and written again, not copied byte for byte. JSON
 output sorts object keys, keeps the last of a repeated key, and writes `<`,

@@ -22,16 +22,16 @@ func (h *heldInput) Read([]byte) (int, error) {
 	return 0, errors.New("released")
 }
 
-// Once a write was sent nothing reads stdin, whatever the arguments say.
-func TestNoErrorReadsStdinAfterAWriteOrAgainstTheFlag(t *testing.T) {
+// Once the client has its key nothing reads stdin, whatever the arguments say.
+func TestNoErrorReadsStdinForASettledKeyOrAgainstTheFlag(t *testing.T) {
 	const key = "fixture-key-abcdef01"
 	for _, test := range []struct {
-		name      string
-		args      []string
-		writeSent bool
-		reads     int32
+		name    string
+		args    []string
+		settled bool
+		reads   int32
 	}{
-		{"after a write", []string{"--api-key-stdin", "doctor"}, true, 0},
+		{"a settled key", []string{"--api-key-stdin", "doctor"}, true, 0},
 		{"the flag says no", []string{"doctor", "--api-key-stdin=false"}, false, 0},
 		{"a value spelled like the flag", []string{"--user-agent", "--api-key-stdin", "--api-key-stdin=false", "doctor"}, false, 1},
 		{"the flag behind an assigned no", []string{"--api-key-stdin=false", "--bogus", "--api-key-stdin"}, false, 1},
@@ -42,16 +42,17 @@ func TestNoErrorReadsStdinAfterAWriteOrAgainstTheFlag(t *testing.T) {
 		{"the flag that was not parsed", []string{"--bogus", "--api-key-stdin"}, false, 1},
 		{"the assigned flag that was not parsed", []string{"--bogus", "--api-key-stdin=T"}, false, 1},
 	} {
-		root, printer, err := newRootCommand(test.args, nil)
+		root, _, err := newRootCommand(test.args, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
+		keys := &keySource{root: root, args: test.args, settled: test.settled}
 		input := &heldInput{released: make(chan struct{})}
 		root.SetIn(input)
 		_ = root.ParseFlags(test.args)
 		started := time.Now()
 		for range 2 {
-			printer(test.writeSent)
+			keys.all()
 		}
 		took, wait := time.Since(started), time.Duration(test.reads)*time.Second
 		if reads := input.reads.Load(); reads != test.reads || took < wait || took > wait+2*time.Second {
@@ -72,7 +73,7 @@ func TestALateKeyIsReadOnce(t *testing.T) {
 	input := iotest.DataErrReader(strings.NewReader(key + "\n"))
 	root.SetIn(input)
 	for range 2 {
-		if text := printer(false).format(errors.New("unknown-command about " + key)); text != "unknown-command about [REDACTED_PLAKY_API_KEY]" {
+		if text := printer().format(errors.New("unknown-command about " + key)); text != "unknown-command about [REDACTED_PLAKY_API_KEY]" {
 			t.Fatalf("printed %q", text)
 		}
 		root.SetIn(strings.NewReader("another\n"))
@@ -94,7 +95,7 @@ func TestNoErrorWaitsForATerminal(t *testing.T) {
 	}
 	root.SetIn(terminal)
 	started := time.Now()
-	if text := printer(false).format(errors.New("about unknown-command")); text != "about [REDACTED_PLAKY_API_KEY]" || time.Since(started) > lateStdinWait {
+	if text := printer().format(errors.New("about unknown-command")); text != "about [REDACTED_PLAKY_API_KEY]" || time.Since(started) > lateStdinWait {
 		t.Fatalf("printed %q in %s", text, time.Since(started))
 	}
 }

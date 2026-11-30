@@ -38,9 +38,9 @@ func RunContext(ctx context.Context, args []string, stdout, stderr io.Writer) in
 			return ExitClosedPipe
 		}
 		if asJSON {
-			printer(sent).printJSON(stderr, err, sent, uncertain)
+			printer().printJSON(stderr, err, sent, uncertain)
 		} else {
-			fmt.Fprintln(stderr, printer(sent).format(err))
+			fmt.Fprintln(stderr, printer().format(err))
 		}
 		return exitCode(err, uncertain)
 	}
