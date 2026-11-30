@@ -50,7 +50,8 @@ SDK (`plaky115`):
   to disagree on what reached the API. An upload `contentType` with a character
   outside printable ASCII is refused instead of being sent as
   `application/octet-stream`. A `Blob` built with such a type has none, and is
-  sent as `application/octet-stream` as before.
+  sent as `application/octet-stream` as before. An upload plan and an MCP upload
+  preview state the media type in lower case, as a `Blob` carries it.
 - `users.list` refuses repeated `emails` and a `status` or `type` the contract
   does not list with a `RangeError`. A read answered with a 2xx status the
   contract does not document, and a create answered without a canonical ID,

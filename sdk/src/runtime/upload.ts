@@ -117,10 +117,16 @@ export function normalizeUploadMediaType(contentType: unknown): string {
   return `${head.slice(0, slash).toLowerCase()}/${head.slice(slash + 1).toLowerCase()}${parameters.length > 0 ? `;${parameters.join(";")}` : ""}`;
 }
 
+// The file is sent as a Blob, which carries its whole media type in lower case,
+// a parameter value included. A plan states what is sent.
+function sentMediaType(contentType: unknown): string {
+  return normalizeUploadMediaType(contentType).toLowerCase();
+}
+
 export function normalizeUploadMetadata(input: UploadInput, maxBytes = MAX_UPLOAD_BYTES_HARD_CEILING): UploadMetadata {
   const limit = validateUploadLimit(maxBytes);
   const fileName = validateUploadFileName(input.fileName);
-  const mediaType = normalizeUploadMediaType(input.contentType);
+  const mediaType = sentMediaType(input.contentType);
   const decodedBytes = estimateBase64DecodedBytes(input.fileBase64);
   if (decodedBytes > limit) {
     throw new UploadValidationError("upload-too-large", "fileBase64", `Decoded upload exceeds the configured limit of ${limit} bytes.`);
@@ -159,7 +165,7 @@ export function validateBlobUpload(file: Blob, fileName: string | undefined, con
     throw new UploadValidationError("invalid-filename", "file", "file must be a Blob.");
   }
   const name = validateUploadFileName(fileName === undefined ? ("name" in file ? file.name : "blob") : fileName);
-  const mediaType = normalizeUploadMediaType(contentType === undefined ? file.type || undefined : contentType);
+  const mediaType = sentMediaType(contentType === undefined ? file.type || undefined : contentType);
   if (file.size > MAX_UPLOAD_BYTES_HARD_CEILING) {
     throw new UploadValidationError("upload-too-large", "file", `Decoded upload exceeds the configured limit of ${MAX_UPLOAD_BYTES_HARD_CEILING} bytes.`);
   }

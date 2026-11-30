@@ -1061,6 +1061,11 @@ test("an upload media type with a character outside printable ASCII is refused i
   const accepted = await client.callTool({ name: "plaky_upload_item_file", arguments: { ...upload, contentType: " Text/Plain; Charset=UTF-8 " } });
   assert.equal(accepted.structuredContent.receipts[0].status, "completed");
   assert.deepEqual(sent, ["text/plain;charset=utf-8"]);
+  // A plan states the media type that its execution sends, which a Blob carries in lower case.
+  const planned = (await workflow(client, plan, "itemFiles.upload", { ...upload, contentType: 'Text/Plain; Note="A b"' })).structuredContent;
+  assert.deepEqual([planned.input.contentType, planned.preview.mediaType], Array(2).fill('text/plain;note="a b"'));
+  await workflow(client, execute, "itemFiles.upload", { ...upload, contentType: 'Text/Plain; Note="A b"' }, { dryRun: false });
+  assert.equal(sent.at(-1), planned.preview.mediaType);
 });
 
 test("subscription reads and previews preserve absent arrays and reject invalid values", async t => {
