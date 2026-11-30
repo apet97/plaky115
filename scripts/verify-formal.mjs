@@ -189,7 +189,7 @@ function realTests(path, titles, extra = []) {
 // The trace files this runner owns, and those among them that hold todo traces for a finding that is open now.
 const formalFiles = [
   "mcp-server/test/formal-abort.test.mjs", "mcp-server/test/formal-http.test.mjs", "mcp-server/test/formal-results.test.mjs",
-  "mcp-server/test/formal-redaction.test.mjs", "mcp-server/test/formal-cli.test.mjs",
+  "mcp-server/test/formal-redaction.test.mjs", "mcp-server/test/formal-cli.test.mjs", "mcp-server/test/formal-envelope.test.mjs",
   "sdk/test/formal-cause.test.mjs", "sdk/test/formal-preflight.test.mjs", "sdk/test/formal-redaction.test.mjs",
 ];
 const openFindingFiles = [];
@@ -582,6 +582,8 @@ async function runTraces() {
     "HTTP body limit rejects before dispatch and never replaces a dispatched receipt",
     "HTTP request pipelined behind a dispatched write is refused undispatched and the write keeps its receipt",
     "HTTP write pipelined behind a response that closes the connection is never dispatched",
+    "HTTP refusal keeps an admitted caller's connection claimed until its body is discarded and closes any other at once",
+    "HTTP write whose caller left while its token verifier was pending is never dispatched, whatever the verifier does then",
     "HTTP disconnect is still observed behind a refused request whose body is unread",
     "HTTP malformed bytes behind a dispatched write do not cost the write its receipt",
     "HTTP requests that each follow the previous response on one connection are all served",
@@ -596,6 +598,7 @@ async function runTraces() {
     "includeRaw on a completed write whose result exceeds the response limit returns its bounded receipt",
     "includeRaw on a completed write that fails output validation or compaction returns the completed receipt",
     "a success body that fails the tool's own response schema is delivered as ambiguous and never retryable",
+    "a success body with null in place of an optional array is delivered as completed",
     "an incomplete update-field or override-subscriptions body is refused before any request",
     "a tool body that cannot be sent as written is refused before any request",
     "a rejected write with a hostile error body still delivers the bounded definite rejection receipt",
@@ -609,8 +612,10 @@ async function runTraces() {
   ]));
   await probe("SDK preflight", () => realTests("sdk/test/formal-preflight.test.mjs", [
     "a body the SDK cannot send as written is refused before the interceptor, the dispatch callback and fetch",
+    "a write sends the body as it was when the call was made, read once",
     "a batch holding a body that cannot be sent keeps its completed prefix and never attempts that index",
     "a write whose path, query, text body or property name holds an unpaired surrogate is refused before the interceptor, the dispatch callback and fetch",
+    "a header or idempotency key HTTP cannot carry is refused before the dispatch callback and fetch, from the caller and from the interceptor",
   ]));
   await probe("SDK redaction", () => realTests("sdk/test/formal-redaction.test.mjs", [
     "SDK batch receipts under a digits-only configured key keep each item ID that contains its digits",
@@ -624,6 +629,14 @@ async function runTraces() {
     "a created ID 9223372036854775807 that contains the configured key's digits is reported exactly with includeRaw true",
     "a curated update of an item whose ID contains the configured key's digits is planned and reported exactly",
     "a created ID equal to a digits-only configured key is delivered as the redaction marker on a completed receipt",
+  ], ["--experimental-loader", sdkLoader()]));
+  await probe("MCP envelope words", () => realTests("mcp-server/test/formal-envelope.test.mjs", [
+    "a completed create under a configured key that spells an envelope word is delivered as completed with its ID and receipt",
+    "no word the server writes into a write result changes that result when it is the configured key",
+    "a configured key equal to an operation ID leaves the operation named in a receipt",
+    "a configured key equal to a target ID property name leaves the target IDs of a receipt",
+    "a configured key equal to an error class name leaves the error name",
+    "a configured key equal to a property name of an API error leaves its bounded violations",
   ], ["--experimental-loader", sdkLoader()]));
   await probe("open findings", () => openFindings());
   await probe("installer replacement", () => realTests("scripts/test-installers.mjs", [

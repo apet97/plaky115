@@ -14,16 +14,16 @@ const sparse = [1];
 sparse[2] = 3;
 
 // A client that counts what a write reaches: the request interceptor, the dispatch callback and fetch.
-function observed() {
+function observed(extra = {}) {
   const seen = { intercepted: 0, dispatched: 0, sent: [] };
   const client = new PlakyClient({
-    apiKey, maxRetries: 0,
+    apiKey, maxRetries: 0, ...extra,
     interceptors: { request: ({ url, init }) => { if (init.method !== "GET") seen.intercepted++; return { url, init }; } },
     fetch: async (url, init) => {
       const path = new URL(url).pathname;
       if (init.method === "GET") return Response.json({ id: Number(path.split("/").at(-1)), title: "Entity" });
       seen.sent.push(`${init.method} ${path} ${init.body}`);
-      return init.method === "PUT" ? new Response(null, { status: 200 }) : Response.json({ id: 3 }, { status: init.method === "POST" ? 201 : 200 });
+      return init.method === "PUT" ? new Response(null, { status: 200 }) : Response.json({ id: 3 }, { status: init.method === "POST" && !path.endsWith("/comments") ? 201 : 200 });
     },
   });
   return { client, seen, options: { onBeforeDispatch() { seen.dispatched++; } } };
@@ -43,6 +43,17 @@ const unsendable = [
   ["a symbol in an array", { a: [Symbol("s")] }],
   ["an unpaired surrogate in a value", { t: lone }],
   ["an unpaired surrogate in a property name", { [lone]: 1 }],
+  // Binary data has no JSON form: JSON.stringify would send an object of indexes, or an empty object.
+  ["a typed array", { b: new Uint8Array([1, 2]) }],
+  ["a Buffer", { b: Buffer.from("x") }],
+  ["an ArrayBuffer", { b: new ArrayBuffer(2) }],
+  ["a DataView nested in an array", { b: [new DataView(new ArrayBuffer(2))] }],
+  ["a Blob", { b: new Blob(["x"]) }],
+  // Objects whose own state JSON cannot see: JSON.stringify would send an empty object.
+  ["a Map", { m: new Map([["a", 1]]) }],
+  ["a Set nested in an array", { m: [new Set([1])] }],
+  ["an Error", { m: new Error("lost") }],
+  ["an instance with private state", { m: new (class { #state = 1; get state() { return this.#state; } })() }],
 ];
 
 const fields = body => (client, options) => client.items.updateFields({ ...ids, body }, options);
@@ -58,7 +69,10 @@ test("a body the SDK cannot send as written is refused before the interceptor, t
     ["updateField with an inherited value", field(Object.create({ value: 1 })), TypeError],
     ["updateField with NaN", field({ value: NaN }), TypeError],
     ["updateField with an unpaired surrogate", field({ value: lone }), TypeError],
-    ["updateField whose field key has an unpaired surrogate", (client, options) => client.items.updateField({ ...ids, itemFieldKey: lone, body: { value: 1 } }, options), Error],
+    ["updateField whose field key has an unpaired surrogate", (client, options) => client.items.updateField({ ...ids, itemFieldKey: lone, body: { value: 1 } }, options), TypeError],
+    ["updateFields with a typed array as the whole body", fields(new Uint8Array([1, 2])), TypeError],
+    ["updateFields with a Buffer as the whole body", fields(Buffer.from("{}")), TypeError],
+    ["updateField with a typed array", field({ value: new Uint8Array([1, 2]) }), TypeError],
     ...[false, true].flatMap(dryRun => [
       [`overrideSubscriptions without either array, dryRun ${dryRun}`, subscriptions({}, dryRun), TypeError],
       [`overrideSubscriptions without teamIds, dryRun ${dryRun}`, subscriptions({ userIds: [] }, dryRun), TypeError],
@@ -68,8 +82,10 @@ test("a body the SDK cannot send as written is refused before the interceptor, t
   ];
   for (const [label, write, family] of refused) {
     const { client, seen, options } = observed();
-    // A refusal may be thrown or returned as a rejection: either way nothing was started.
-    const error = await (async () => write(client, options))().then(() => assert.fail(label + ": expected a refusal"), caught => caught);
+    // The refusal arrives as a rejection, so a caller that attaches a handler to the returned promise sees it.
+    let pending;
+    assert.doesNotThrow(() => { pending = write(client, options); }, label);
+    const error = await pending.then(() => assert.fail(label + ": expected a refusal"), caught => caught);
     assert.ok(error instanceof family, `${label}: ${error}`);
     assert.equal(String(error.message).includes("\ud800"), false, label);
     assert.deepEqual(seen, { intercepted: 0, dispatched: 0, sent: [] }, label);
@@ -87,6 +103,50 @@ test("a body the SDK cannot send as written is refused before the interceptor, t
     await write(client, options);
     assert.deepEqual(seen, { intercepted: 1, dispatched: 1, sent: [wire] }, label);
   }
+});
+
+// The body is judged and sent from one copy taken when the call is made (jsonBody, fieldValueBody). A change the
+// caller makes afterwards is neither sent nor able to turn a judged body into one that cannot be sent as written.
+test("a write sends the body as it was when the call was made, read once", { timeout: 30_000 }, async () => {
+  const item = "/v1/public/spaces/1/boards/2/items/3";
+  const rows = [
+    ["updateFields", body => fields(body), () => ({ n: 1, nested: { list: [1, 2] } }),
+      body => { body.n = NaN; body.nested.list.push(Infinity); body.late = lone; },
+      `PATCH ${item}/fields {"n":1,"nested":{"list":[1,2]}}`],
+    ["updateField", body => field(body), () => ({ value: { n: 1, list: [1, 2] } }),
+      body => { body.value.n = NaN; body.value.list.push(Infinity); delete body.value; },
+      `PATCH ${item}/fields/status {"value":{"n":1,"list":[1,2]}}`],
+    ["create", body => (client, options) => client.items.create({ spaceId: 1, boardId: 2, body }, options), () => ({ title: "t", fields: { n: 1 } }),
+      body => { body.title = lone; body.fields.n = NaN; },
+      'POST /v1/public/spaces/1/boards/2/items {"title":"t","fields":{"n":1}}'],
+    ["overrideSubscriptions", body => subscriptions(body, false), () => ({ userIds: [1], teamIds: [2] }),
+      body => { body.userIds.push(9); delete body.teamIds; },
+      `PUT ${item}/subscriptions {"userIds":[1],"teamIds":[2]}`],
+    ["comments.create", body => (client, options) => client.comments.create({ ...ids, body }, options), () => ({ text: "x" }),
+      body => { body.text = lone; body.late = NaN; },
+      `POST ${item}/comments {"text":"x"}`],
+  ];
+  for (const [label, write, make, spoil, wire] of rows) {
+    // Changed as soon as the call returns, before anything was awaited.
+    let { client, seen, options } = observed();
+    let body = make();
+    let pending = write(body)(client, options);
+    spoil(body);
+    await pending;
+    assert.deepEqual(seen, { intercepted: 1, dispatched: 1, sent: [wire] }, label + " changed after the call");
+
+    // Changed while the key is being resolved, which is the last await before the body is encoded.
+    body = make();
+    ({ client, seen, options } = observed({ apiKey: async () => { spoil(body); return apiKey; } }));
+    await write(body)(client, options);
+    assert.deepEqual(seen, { intercepted: 1, dispatched: 1, sent: [wire] }, label + " changed during key resolution");
+  }
+
+  // A property that answers differently each time it is read is read once, and that answer is sent.
+  let reads = 0;
+  const { client, seen, options } = observed();
+  await fields({ get n() { return ++reads; } })(client, options);
+  assert.deepEqual([reads, seen.sent], [1, [`PATCH ${item}/fields {"n":1}`]]);
 });
 
 const receiptFacts = receipts => receipts.map(receipt =>
@@ -162,4 +222,31 @@ test("a write whose path, query, text body or property name holds an unpaired su
     `POST ${path}/${encoded}?${encoded}=${encoded}&note=fine&note=${encoded} ${pair}`,
     `POST ${path} {"title":"t","groupId":4,"${pair}":1}`,
   ] });
+});
+
+// Header checks that fetch makes only once it is called would report a write that never left as possibly committed.
+test("a header or idempotency key HTTP cannot carry is refused before the dispatch callback and fetch, from the caller and from the interceptor", { timeout: 30_000 }, async () => {
+  const value = text => ({ "X-Team": "a" + text + "b" });
+  for (const bad of ["\u0001", "\b", "\u001b", "\u007f", "\0", "\n", "\r\n", "\u0100"]) {
+    for (const [label, intercepted, headers, rewrite] of [
+      ["client and call", [0, 1], value(bad), undefined],
+      ["interceptor object", [1], undefined, () => value(bad)],
+      ["interceptor iterator", [1], undefined, () => Object.entries(value(bad))[Symbol.iterator]()],
+    ]) {
+      const seen = { intercepted: 0, dispatched: 0, sent: 0 };
+      const client = new PlakyClient({ apiKey, maxRetries: 3, fetch: async () => { seen.sent++; return Response.json({ id: 3 }); },
+        interceptors: { request: ({ url, init }) => { seen.intercepted++; return { url, init: rewrite ? { ...init, headers: rewrite() } : init }; } } });
+      const error = await client.items.updateFields({ ...ids, body: { n: 1 } }, { ...(headers ? { headers } : {}), onBeforeDispatch() { seen.dispatched++; } })
+        .then(() => assert.fail(label), caught => caught);
+      const where = label + " " + JSON.stringify(bad);
+      assert.ok(error instanceof TypeError, `${where}: ${error}`);
+      assert.ok(intercepted.includes(seen.intercepted), where);
+      assert.deepEqual([seen.dispatched, seen.sent], [0, 0], where);
+    }
+  }
+  for (const idempotencyKey of ["", "  ", "a\tb", "a\u007fb", "a\u00e9b", "a\nb"]) {
+    const { client, seen, options } = observed();
+    await assert.rejects(client.items.updateFields({ ...ids, body: { n: 1 } }, { ...options, idempotencyKey }), TypeError, JSON.stringify(idempotencyKey));
+    assert.deepEqual(seen, { intercepted: 0, dispatched: 0, sent: [] }, JSON.stringify(idempotencyKey));
+  }
 });

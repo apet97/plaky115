@@ -384,8 +384,10 @@ test("HTTP write pipelined behind a response that closes the connection is never
   // The verifier holds the first request of a connection, so its closing response is still owed while the write
   // behind it is parsed and, were it served, verified and dispatched.
   const gates = [];
+  let consulted = 0;
   const server = await mcpFixture(t, upstream, { maxRequestBodySize: limit, responseMode: "json", authToken: undefined,
     tokenVerifier: async value => {
+      consulted++;
       await gates.shift()?.promise;
       return value === token ? { token: value, clientId: "formal-http", scopes: [] } : undefined;
     } });
@@ -399,6 +401,7 @@ test("HTTP write pipelined behind a response that closes the connection is never
   ]) {
     const gate = Promise.withResolvers();
     if (held) gates.push(gate);
+    consulted = 0;
     const connection = rawConnection(t, server);
     connection.write(ahead + write);
     await settled();
@@ -407,9 +410,111 @@ test("HTTP write pipelined behind a response that closes the connection is never
     assert.deepEqual([closing?.status, closing?.connection, rest.length], [status, "close", 0], label);
     await settled();
     assert.deepEqual(upstream.wire(), [], label);
+    // The write behind is refused before any check: authentication is consulted for the request ahead of it
+    // alone, and an unsupported Expect is answered before authentication.
+    assert.equal(consulted, held ? 1 : 0, label);
   }
   assert.deepEqual((await result(server, call)).structuredContent.receipts, completedCreate);
   assert.deepEqual(upstream.wire(), ["POST /v1/public/spaces/1/boards/2/items"]);
+});
+
+test("HTTP refusal keeps an admitted caller's connection claimed until its body is discarded and closes any other at once", { timeout: 30_000 }, async t => {
+  const upstream = await upstreamFixture(t);
+  const limit = 2048;
+  const consulted = [];
+  const server = await mcpFixture(t, upstream, { maxRequestBodySize: limit, responseMode: "json", authToken: undefined,
+    tokenVerifier: async value => {
+      consulted.push(value === token);
+      return value === token ? { token: value, clientId: "formal-http", scopes: [] } : undefined;
+    } });
+  const call = toolCall("plaky_create_item", createItem);
+  const behind = rawRequest(server, toolCall("plaky_create_item", createItem, { id: 2 }));
+  // A complete, valid create padded with JSON whitespace to twice the limit. `head` is the request line and
+  // headers; the body follows in two parts so the trace can look at the connection between them.
+  const body = call.body + " ".repeat(2 * limit - Buffer.byteLength(call.body));
+  const head = headers => rawRequest(server, { ...call, body: "" }, headers);
+  const declared = { "content-length": Buffer.byteLength(body) };
+  const chunked = { "content-length": undefined, "transfer-encoding": "chunked" };
+  const chunk = text => `${Buffer.byteLength(text).toString(16)}\r\n${text}\r\n`;
+  // The same create within the limit, refused for its media type or its method while half of it is still unsent.
+  const within = call.body + " ".repeat(limit - Buffer.byteLength(call.body));
+  const fits = { "content-length": Buffer.byteLength(within) };
+  const other = (method, headers) => head({ ...fits, ...headers }).replace(/^POST /, method + " ");
+  const wrongType = { "content-type": "text/plain" };
+  for (const [status, label, first, rest, discarded, verified] of [
+    [413, "a declared body, authenticated", head(declared) + body.slice(0, 1024), body.slice(1024), true, [true]],
+    [413, "a chunked body, authenticated", head(chunked) + chunk(body.slice(0, limit + 1)), chunk(body.slice(limit + 1)) + "0\r\n\r\n", true, [true]],
+    [413, "a declared body, wrong bearer", head({ ...declared, authorization: "Bearer " + token + "x" }) + body.slice(0, 1024), body.slice(1024), false, [false]],
+    [413, "a declared body, no bearer", head({ ...declared, authorization: undefined }) + body.slice(0, 1024), body.slice(1024), false, []],
+    [413, "a declared body, foreign Origin", head({ ...declared, origin: "https://plaky.example" }) + body.slice(0, 1024), body.slice(1024), false, []],
+    [415, "another media type, authenticated", other("POST", wrongType) + within.slice(0, 1024), within.slice(1024), true, [true]],
+    ...["PUT", "PATCH", "DELETE", "OPTIONS"].map(method =>
+      [405, "method " + method + ", authenticated", other(method, {}) + within.slice(0, 1024), within.slice(1024), true, [true]]),
+    [401, "another media type, no bearer", other("POST", { ...wrongType, authorization: undefined }) + within.slice(0, 1024), within.slice(1024), false, []],
+    [401, "method PUT, wrong bearer", other("PUT", { authorization: "Bearer " + token + "x" }) + within.slice(0, 1024), within.slice(1024), false, [false]],
+    [403, "method DELETE, foreign Origin", other("DELETE", { origin: "https://plaky.example" }) + within.slice(0, 1024), within.slice(1024), false, []],
+  ]) {
+    consulted.length = 0;
+    const connection = rawConnection(t, server);
+    connection.write(first);
+    const [refused] = await connection.responses(1);
+    assert.deepEqual([refused?.status, refused?.connection], [status, "close"], label);
+    if (status === 413) assert.deepEqual(JSON.parse(refused.text), { error: "Payload too large" }, label);
+    // The caller has its answer while the rest of its body is still unsent. Only an authenticated caller's
+    // connection stays open to have that body read and dropped.
+    const state = await Promise.race([connection.closed.then(() => "closed"), settled().then(() => "open")]);
+    assert.equal(state, discarded ? "open" : "closed", label);
+    // The rest of the body, and a write behind it in the same bytes. The connection closes when the body ends,
+    // and the write behind is refused before any check or never read.
+    connection.write(rest + behind);
+    const [, ...later] = await connection.closed;
+    assert.deepEqual(later.map(response => [response.status, JSON.parse(response.text)]), later.map(() => [400, refusal]), label);
+    await settled();
+    assert.deepEqual(consulted, verified, label);
+    assert.deepEqual(upstream.wire(), [], label);
+  }
+
+  // Malformed bytes in a body that is being discarded: the 413 already written stays the only answer.
+  const connection = rawConnection(t, server);
+  connection.write(head(chunked) + chunk(body.slice(0, limit + 1)));
+  await connection.responses(1);
+  await settled();
+  const answered = connection.bytes();
+  connection.write("zz\r\n" + behind);
+  assert.deepEqual((await connection.closed).map(response => response.status), [413]);
+  assert.equal(connection.bytes(), answered);
+  assert.deepEqual(upstream.wire(), []);
+
+  assert.deepEqual((await result(server, call)).structuredContent.receipts, completedCreate);
+  assert.deepEqual(upstream.wire(), ["POST /v1/public/spaces/1/boards/2/items"]);
+});
+
+test("HTTP write whose caller left while its token verifier was pending is never dispatched, whatever the verifier does then", { timeout: 30_000 }, async t => {
+  const upstream = await upstreamFixture(t);
+  const call = toolCall("plaky_create_item", createItem);
+  for (const [label, settle] of [
+    ["the verifier admits the caller after it left", ({ resolve }) => resolve({ token, clientId: "formal-http", scopes: [] })],
+    ["the verifier rejects after the caller left", ({ reject }) => reject(new Error("late"))],
+    ["the verifier refuses after the caller left", ({ resolve }) => resolve(undefined)],
+    ["the verifier never settles", () => undefined],
+  ]) {
+    const pending = Promise.withResolvers();
+    const asked = Promise.withResolvers();
+    const server = await mcpFixture(t, upstream, { responseMode: "json", authToken: undefined,
+      tokenVerifier: () => { asked.resolve(); return pending.promise; } });
+    const connection = rawConnection(t, server);
+    connection.write(rawRequest(server, call));
+    await asked.promise;
+    connection.socket.destroy();
+    await settled();
+    settle(pending);
+    await settled();
+    assert.deepEqual(upstream.wire(), [], label);
+    // The exchange ended with its caller, so shutdown has nothing to wait for.
+    const started = performance.now();
+    await server.close();
+    assert.ok(performance.now() - started < MCP_HTTP_SHUTDOWN_GRACE_MS / 2, label);
+  }
 });
 
 test("HTTP disconnect is still observed behind a refused request whose body is unread", { timeout: 30_000 }, async t => {

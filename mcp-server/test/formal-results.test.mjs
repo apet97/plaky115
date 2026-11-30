@@ -25,7 +25,7 @@ async function fixture(t, reply) {
       const answer = reply(entry);
       if (answer === undefined) return res.destroy();
       const text = answer.text ?? JSON.stringify(answer.body);
-      res.writeHead(answer.status, { "content-type": "application/json" }).end(text);
+      res.writeHead(answer.status, { "content-type": "application/json", ...answer.headers }).end(text);
     });
   });
   await new Promise((resolve, reject) => upstream.once("error", reject).listen(0, "127.0.0.1", resolve));
@@ -175,6 +175,27 @@ test("a success body that fails the tool's own response schema is delivered as a
   }
 });
 
+test("a success body with null in place of an optional array is delivered as completed", { timeout: 30_000 }, async t => {
+  // Plaky may answer null where the contract lists an optional array. The write is done and the caller is told so.
+  const { requests, call } = await fixture(t, entry => entry.method === "POST"
+    ? { status: entry.path.endsWith("/comments") ? 200 : 201, body: { id: 12, fields: null, reactions: null, replies: null } }
+    : { status: 200, body: { id: 3, fields: null, reactions: null, replies: null } });
+  for (const [name, args, operation, targetIds] of [
+    ["plaky_create_item", { spaceId: 1, boardId: 2, body: {} }, "createItem", { spaceId: "1", boardId: "2", itemId: "12" }],
+    ["plaky_update_item_field", { ...ids, itemFieldKey: "status", body: { value: "Done" } }, "updateItemField", targets],
+    ["plaky_update_item_fields", { ...ids, body: { Status: "Done" } }, "updateItemFields", targets],
+    ["plaky_create_item_comment", { ...ids, body: { text: "x" } }, "createItemComment", { ...targets, itemCommentId: "12" }],
+  ]) {
+    for (const includeRaw of name === "plaky_create_item_comment" ? [false] : [false, true]) {
+      const before = requests.length;
+      const result = await call(name, { ...args, ...(includeRaw ? { includeRaw } : {}) });
+      assert.notEqual(result.isError, true, name + ": " + result.text.slice(0, 400));
+      assert.deepEqual(receiptFacts(result.structuredContent.receipts), [[operation, "completed", "completed", true, false, targetIds]], name);
+      assert.equal(requests.length - before, 1, name);
+    }
+  }
+});
+
 test("an incomplete update-field or override-subscriptions body is refused before any request", { timeout: 30_000 }, async t => {
   const { requests, call } = await fixture(t, entry => entry.method === "PUT" ? { status: 200, text: "" } : { status: 200, body: { id: 3 } });
   const field = body => ["plaky_update_item_field", { ...ids, itemFieldKey: "status", body }];
@@ -218,8 +239,11 @@ test("a tool body that cannot be sent as written is refused before any request",
   const board = { spaceId: 1, boardId: 2 };
   // JSON.parse reads the literal 1e999 as Infinity, and "\ud800" as an unpaired surrogate.
   const overflow = text => text.replaceAll('"1e999"', "1e999");
+  // A number written with digits that no JavaScript number holds: the placeholder becomes that JSON text.
+  const literal = digits => text => text.replaceAll('"@number"', digits);
   const workflow = (workflowId, input, dryRun) => ["plaky_execute_mutation_workflow", { workflowId, input, dryRun }];
   // One row per refused request: [tool, arguments, rewrite of the serialized request].
+  const exact = "9223372036854775807";
   const refused = [
     // Values the SDK serializer refuses (refuseUnfaithfulValue in serializeBody and snapshotBody).
     ["plaky_update_item_field", { ...ids, itemFieldKey: "number-1", body: { value: "1e999" } }, overflow],
@@ -241,12 +265,29 @@ test("a tool body that cannot be sent as written is refused before any request",
     // An upload whose file name or media type the multipart part would not carry as written.
     ["plaky_upload_item_file", { ...ids, fileName: "a\ud800b.txt", fileBase64: "eA==" }],
     ["plaky_upload_item_file", { ...ids, fileName: "a.txt", fileBase64: "eA==", contentType: 'text/plain; name="é"' }],
+    // A body the server could not send as the caller wrote it (refuseInexactJson, through exactJson): an integer
+    // the JSON parser has already rounded, and an own "__proto__" key, which a copy of the object would drop.
+    ["plaky_update_item_field", { ...ids, itemFieldKey: "number-1", body: { value: 9007199254740992 } }],
+    ["plaky_update_item_field", { ...ids, itemFieldKey: "number-1", body: { value: -9007199254740992 } }],
+    ["plaky_update_item_field", { ...ids, itemFieldKey: "number-1", body: { value: "@number" } }, literal("9007199254740993")],
+    ["plaky_update_item_field", { ...ids, itemFieldKey: "number-1", body: { value: "@number" } }, literal("1e21")],
+    ["plaky_update_item_field", { ...ids, itemFieldKey: "number-1", body: { value: "@number" } }, literal("1e308")],
+    ["plaky_update_item_fields", { ...ids, body: { "number-1": { nested: ["@number"] } } }, literal(exact)],
+    ["plaky_create_item", { ...board, body: { title: "t", fields: { "number-1": 9007199254740992 } } }],
+    ["plaky_update_item_fields", { ...ids, body: { ["__proto__"]: { "text-1": "x" } } }],
+    ["plaky_update_item_fields", { ...ids, body: { "text-1": { nested: [{ ["__proto__"]: "x" }] } } }],
+    ["plaky_create_item", { ...board, body: { title: "t", ["__proto__"]: null } }],
+    ["plaky_create_item_comment", { ...ids, body: { text: "x", ["__proto__"]: "y" } }],
     // The curated workflows refuse the same bodies for a preview and for an execution, whole.
     ...[true, false].flatMap(dryRun => [
       workflow("items.overrideSubscriptions", { ...ids, userIds: [] }, dryRun),
       workflow("items.overrideSubscriptions", { ...ids, teamIds: [] }, dryRun),
       [...workflow("items.bulkUpdate", { ...board, updates: [{ itemId: "3", body: { Estimate: 1 } }, { itemId: "4", body: { Estimate: "1e999" } }] }, dryRun), overflow],
       workflow("items.bulkUpdate", { ...board, updates: [{ itemId: "3", body: { Notes: "fine" } }, { itemId: "4", body: { Notes: "a\ud800b" } }] }, dryRun),
+      workflow("items.bulkUpdate", { ...board, updates: [{ itemId: "3", body: { Estimate: 1 } }, { itemId: "4", body: { Estimate: 9007199254740992 } }] }, dryRun),
+      [...workflow("items.bulkUpdate", { ...board, updates: [{ itemId: "3", body: { Estimate: 1 } }, { itemId: "@number", body: { Estimate: 1 } }] }, dryRun), literal(exact)],
+      workflow("items.bulkUpdate", { ...board, updates: [{ itemId: "3", body: { Estimate: 1 } }, { itemId: "4", body: { ["__proto__"]: 1 } }] }, dryRun),
+      workflow("items.updateFields", { ...board, updates: [{ itemId: "3", body: { Notes: { ["__proto__"]: "x" } } }] }, dryRun),
     ]),
   ];
   for (const [name, args, rewrite] of refused) {
@@ -262,11 +303,20 @@ test("a tool body that cannot be sent as written is refused before any request",
     assert.deepEqual(requests, [], label);
   }
 
-  // The bodies beside them are sent once, exactly as written.
-  const exact = "9223372036854775807";
+  // The bodies beside them are sent once, exactly as written: the largest and smallest safe integers, fractions,
+  // and property names that only resemble "__proto__".
+  const field = "PATCH /v1/public/spaces/1/boards/2/items/3/fields/number-1";
   for (const [name, args, rewrite, operation, wire, sent] of [
-    ["plaky_update_item_field", { ...ids, itemFieldKey: "number-1", body: { value: "1e999" } }, text => text.replaceAll('"1e999"', "1e308"),
-      "updateItemField", "PATCH /v1/public/spaces/1/boards/2/items/3/fields/number-1", '{"value":1e+308}'],
+    ["plaky_update_item_field", { ...ids, itemFieldKey: "number-1", body: { value: 9007199254740991 } }, undefined,
+      "updateItemField", field, '{"value":9007199254740991}'],
+    ["plaky_update_item_field", { ...ids, itemFieldKey: "number-1", body: { value: -9007199254740991 } }, undefined,
+      "updateItemField", field, '{"value":-9007199254740991}'],
+    ["plaky_update_item_field", { ...ids, itemFieldKey: "number-1", body: { value: 1234.5678 } }, undefined,
+      "updateItemField", field, '{"value":1234.5678}'],
+    ["plaky_update_item_field", { ...ids, itemFieldKey: "number-1", body: { value: "@number" } }, literal("1e-7"),
+      "updateItemField", field, '{"value":1e-7}'],
+    ["plaky_update_item_fields", { ...ids, body: { constructor: { prototype: "x" }, __proto: 1 } }, undefined,
+      "updateItemFields", "PATCH /v1/public/spaces/1/boards/2/items/3/fields", '{"constructor":{"prototype":"x"},"__proto":1}'],
     ["plaky_create_item", { ...board, body: { title: "a\u{1f600}b", subscribedUserIds: [1, exact], subscribedTeamIds: [] } }, undefined,
       "createItem", "POST /v1/public/spaces/1/boards/2/items", `{"title":"a\u{1f600}b","subscribedUserIds":[1,${exact}],"subscribedTeamIds":[]}`],
     ["plaky_override_subscriptions", { ...ids, body: { userIds: [exact], teamIds: [2] } }, undefined,
@@ -292,31 +342,81 @@ test("a tool body that cannot be sent as written is refused before any request",
 
 test("a rejected write with a hostile error body still delivers the bounded definite rejection receipt", { timeout: 30_000 }, async t => {
   let payload;
-  const { requests, call } = await fixture(t, () => payload);
+  // The first item of a batch is updated. Every other write gets the hostile answer.
+  const { requests, call } = await fixture(t, entry => entry.path.endsWith("/items/3/fields") ? { status: 200, body: {} } : payload);
   const long = "v".repeat(4 * 1024);
-  for (const [label, body, violations] of [
-    ["violations that are text", { errorCode: 400, errorLabel: "INVALID_ARGUMENT", violations: "value" }, undefined],
-    ["violations that are one object", { errorLabel: "INVALID_ARGUMENT", violations: { fieldName: "value", message: "must not be null" } }, undefined],
-    ["entries that are not objects", { errorLabel: "INVALID_ARGUMENT", violations: [null, 5, "text", [], { fieldName: {}, message: [] }] }, undefined],
-    ["more and longer entries than the bound", { errorLabel: long, violations: Array.from({ length: 200 }, () => ({ fieldName: long, message: long, extra: long })) }, 8],
-    ["a label that is not text", { errorLabel: { nested: long }, violations: [{ fieldName: "value", message: "must not be null" }] }, 1],
-  ]) {
-    payload = { status: 400, body };
-    const before = requests.length;
-    const result = await call("plaky_update_item_field", { ...ids, itemFieldKey: "status", body: { value: "Done" }, includeRaw: true });
-    assert.equal(result.isError, true, label);
+  const single = () => call("plaky_update_item_field", { ...ids, itemFieldKey: "status", body: { value: "Done" }, includeRaw: true });
+  // A curated batch that stops on the same answer at its second item and never sends its third.
+  const batch = () => call("plaky_execute_mutation_workflow", { workflowId: "items.bulkUpdate", dryRun: false,
+    input: { spaceId: "1", boardId: "2", updates: ["3", "4", "5"].map(itemId => ({ itemId, body: { Status: "Done" } })) } });
+  const item = itemId => ({ spaceId: "1", boardId: "2", itemId });
+  const bounded = (result, label) => {
     const { error } = result.structuredContent;
-    assert.deepEqual([error.status, error.attempted, error.mayHaveCommitted, error.retryable, error.phase], [400, true, false, false, "response"], label);
-    assert.deepEqual(receiptFacts(error.receipts), [["updateItemField", "failed", "response", true, false, targets]], label);
-    assert.equal(error.violations?.length, violations, label);
     for (const violation of error.violations ?? []) {
       assert.deepEqual(Object.keys(violation).filter(key => key !== "fieldName" && key !== "message"), [], label);
       assert.ok((violation.fieldName ?? "").length <= 128 && (violation.message ?? "").length <= 256, label);
     }
     assert.ok((error.label ?? "").length <= 128, label);
     assert.ok(result.bytes < 16 * 1024, label);
+    assert.deepEqual(JSON.parse(result.content[0].text), result.structuredContent, label);
+  };
+  for (const [label, body, violations, code] of [
+    ["violations that are text", { errorCode: 400, errorLabel: "INVALID_ARGUMENT", violations: "value" }, undefined, 400],
+    ["violations that are one object", { errorLabel: "INVALID_ARGUMENT", violations: { fieldName: "value", message: "must not be null" } }, undefined, undefined],
+    ["entries that are not objects", { errorLabel: "INVALID_ARGUMENT", violations: [null, 5, "text", [], { fieldName: {}, message: [] }] }, undefined, undefined],
+    ["more and longer entries than the bound", { errorLabel: long, violations: Array.from({ length: 200 }, () => ({ fieldName: long, message: long, extra: long })) }, 8, undefined],
+    ["a label that is not text", { errorLabel: { nested: long }, violations: [{ fieldName: "value", message: "must not be null" }] }, 1, undefined],
+  ]) {
+    payload = { status: 400, body };
+    const before = requests.length;
+    const result = await single();
+    assert.equal(result.isError, true, label);
+    const { error } = result.structuredContent;
+    assert.deepEqual([error.status, error.code, error.attempted, error.mayHaveCommitted, error.retryable, error.phase], [400, code, true, false, false, "response"], label);
+    assert.deepEqual(receiptFacts(error.receipts), [["updateItemField", "failed", "response", true, false, targets]], label);
+    assert.equal(error.violations?.length, violations, label);
+    bounded(result, label);
     assert.equal(requests.length - before, 1, label);
+
+    // The batch reports the same status, code, label and bounded violations beside its own receipts.
+    const stopped = await batch();
+    assert.equal(stopped.isError, true, label);
+    const partial = stopped.structuredContent.error;
+    assert.deepEqual([partial.status, partial.code, partial.attempted, partial.mayHaveCommitted, partial.retryable, partial.phase],
+      [400, code, true, false, false, "response"], label);
+    assert.deepEqual([partial.label, partial.violations], [error.label, error.violations], label);
+    assert.deepEqual(receiptFacts(partial.receipts), [
+      ["items.updateFields", "completed", "completed", true, false, item("3")],
+      ["items.updateFields", "failed", "response", true, false, item("4")],
+      ["items.updateFields", "planned", "preflight", false, false, item("5")],
+    ], label);
+    bounded(stopped, label);
+    assert.deepEqual(requests.slice(before + 1).map(entry => entry.method + " " + entry.path),
+      ["PATCH /v1/public/spaces/1/boards/2/items/3/fields", "PATCH /v1/public/spaces/1/boards/2/items/4/fields"], label);
   }
+
+  // A rate-limit answer may have been applied. Neither the single write nor the batch is marked retryable, and
+  // the delay Plaky named is passed on as it was received.
+  payload = { status: 429, body: { errorLabel: long }, headers: { "retry-after": "7" } };
+  const before = requests.length;
+  const limited = await single();
+  const stopped = await batch();
+  for (const [result, receipts] of [
+    [limited, [["updateItemField", "ambiguous", "response", true, true, targets]]],
+    [stopped, [
+      ["items.updateFields", "completed", "completed", true, false, item("3")],
+      ["items.updateFields", "ambiguous", "response", true, true, item("4")],
+      ["items.updateFields", "planned", "preflight", false, false, item("5")],
+    ]],
+  ]) {
+    assert.equal(result.isError, true);
+    const { error } = result.structuredContent;
+    assert.deepEqual([error.status, error.attempted, error.mayHaveCommitted, error.retryable, error.phase, error.retryAfterMs],
+      [429, true, true, false, "response", 7000]);
+    assert.deepEqual(receiptFacts(error.receipts), receipts);
+    bounded(result, "429");
+  }
+  assert.equal(requests.length - before, 3);
 });
 
 test("a response body or transport failure that quotes the configured key leaves the receipt classification unchanged", { timeout: 30_000 }, async t => {

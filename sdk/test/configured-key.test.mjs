@@ -571,3 +571,15 @@ test("an API error keeps its own problem and violation names and its family when
     }, key);
   }
 });
+
+test("a batch reports the error that stopped it by name when a key equals that name, and redacts its message", async () => {
+  for (const [name, status] of [["PlakyRateLimitError", 429], ["PlakyValidationError", 400]]) {
+    const client = new PlakyClient({ apiKey: name, maxRetries: 0, fetch: async (url, init) => init.method === "GET"
+      ? Response.json({ id: Number(new URL(url).pathname.split("/").at(-1)), title: "Entity" })
+      : Response.json({ message: `${name} was rejected`, status }, { status }) });
+    const error = await sdk.bulkUpdateItems(client, { space: 1, board: 2, updates: [{ itemId: 3, body: { n: 1 } }], throwOnError: true })
+      .then(() => assert.fail("resolved"), (caught) => caught);
+    assert.ok(error instanceof sdk.PlakyPartialMutationError, name);
+    assert.deepEqual([error.receipts[0].error, error.receipts[0].attempted], [{ name, message: `${MARKER} was rejected` }, true], name);
+  }
+});

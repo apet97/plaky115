@@ -50,6 +50,13 @@ ChangeCallerOptions(i,c) ==
 
 \* mcp-server/src/server/http.ts createPlakyHttpHandler.fetch and dispatchNodeRequest: route, Host, Origin,
 \* authentication and the declared or streamed body size are checked before createMcpHandler builds a server.
+\* A request that declares a body over the limit is handed to the handler without that body, so its Host, Origin
+\* and authentication are judged and nothing of it can be parsed or dispatched. Its answer is 413 whatever the
+\* handler returned. An admitted request refused with any status from 400 while its body is still arriving (413, or
+\* 415 and 405 from the handler) leaves the response open while discardRequestBody drops the rest of the body, and
+\* serveRequest then closes the connection. That moves the moment the connection ends, not what was dispatched: a
+\* request is read to its end before it dispatches. A tokenVerifier is awaited only while its request is live
+\* (whileLive), so an abort answers 401 and whatever the verifier does later admits nothing.
 \* @modelcontextprotocol/server@2.4.0 createMcpHandler handle() rejects the media type, an unreadable or
 \* oversized body, invalid JSON and a 2025-era request before invoke(). An admitted request continues at InvokeTool.
 \* The body bound is maxRequestBodySize, which mcp-server/src/server/stdio.ts sets from --max-body-bytes.
@@ -61,8 +68,9 @@ HttpAdmission(i,c) ==
 \* which records the exchange as the last one started on its connection and reports whether an earlier response
 \* on that connection is still owed. A request that arrives while one is owed is refused with 400, or 417 for an
 \* unsupported Expect, and "connection: close" before the route, Host, authentication and dispatch. A request
-\* that follows the earlier response is keep-alive reuse and continues at HttpAdmission. The sharedConnection
-\* scenario arrives on the peer's connection.
+\* that follows the earlier response is keep-alive reuse and continues at HttpAdmission. A refusal that stays open
+\* while its request body is discarded is still owed, so a request parsed behind that body is refused the same
+\* way. The sharedConnection scenario arrives on the peer's connection.
 ConnectionClaim(i,c) ==
     /\ c.pc = "connectionClaim"
     /\ LET owed == calls[3-i].pc # "done" IN
@@ -71,7 +79,9 @@ ConnectionClaim(i,c) ==
 \* The refusal is an ordinary ServerResponse, which node:http queues behind the response that owns the socket.
 \* The "clientError" listener marks a connection with an owed response as faulted and destroys it from that
 \* response's "close" event instead of ending it at once. Both end the connection only after the owed response
-\* closed. Ending it earlier severs that response.
+\* closed. Ending it earlier severs that response. The listener destroys a connection at once only for an error
+\* in a served request that is still arriving and already has its answer, the state of a discarded body. A
+\* request is read to its end before it dispatches, so no response in that state carries a receipt.
 CloseAfterOwedResponse(i,c) ==
     /\ c.pc = "refused" /\ calls[3-i].pc = "done"
     /\ LET earlier == calls[3-i] IN
@@ -138,11 +148,16 @@ PrepareWrite(i,c) ==
     /\ SetCall(i, [c EXCEPT !.pc = "intercept", !.phase = "preflight"])
 \* A failure before the send includes a generated tool's input schema refusing a request body: an incomplete one,
 \* or an ID array or stored file name the operation metadata names (mcp-server/src/runtime/ids.ts int64IdArrays,
-\* mcp-server/src/runtime/upload.ts uploadFileName). It also includes the SDK refusing a request it cannot send as
-\* written: sdk/src/runtime/internal/request-builders.ts stringifyJsonBody, called by serializeBody and by
-\* snapshotBody in sdk/src/workflows/mutation-plans.ts, the unpaired-surrogate checks in buildUrl and serializeBody,
-\* assertFieldValueBody in sdk/src/client/items.ts and normalizeOverrideSubscriptionsPlan. Each runs before the
-\* request interceptor and onBeforeDispatch.
+\* mcp-server/src/runtime/upload.ts uploadFileName), or a JSON body or curated input the server could not send as
+\* its caller wrote it: an integer outside the safe range or an own "__proto__" key
+\* (mcp-server/src/runtime/exact-json.ts refuseInexactJson, through exactJson and workflowSchema). It also
+\* includes the SDK refusing a request it cannot send as written: sdk/src/runtime/internal/request-builders.ts
+\* stringifyJsonBody, called by serializeBody and by snapshotJson in sdk/src/workflows/mutation-plans.ts, which
+\* jsonBody and snapshotBody use to take the one frozen copy that is judged and sent, the binary-data, no-JSON-form
+\* and unpaired-surrogate checks in buildUrl, serializeBody and pathSegment, assertIdempotencyKey, fieldValueBody in
+\* sdk/src/client/items.ts and normalizeOverrideSubscriptionsPlan. Each runs before the request interceptor and
+\* onBeforeDispatch. assertDispatchableHeaders in sdk/src/runtime/http.ts runs after the interceptor, whose headers
+\* it reads, and before onBeforeDispatch.
 FailedBeforeSend(c) ==
     [c EXCEPT !.pc = "error", !.phase = "preflight", !.stopAfter = c.index,
                    !.writes[c.index].localKnowledge = "failed",

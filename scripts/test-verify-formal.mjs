@@ -179,15 +179,15 @@ test("the full verifier exits cleanly with both complete graphs and every named 
     assert.ok(result.stdout.split("\n").some(line => line.startsWith("MUTANT MutationReceipts -> " + invariant + " (") && line.endsWith(") " + label)), label);
   }
   for (const [path, count] of [
-    ["mcp-server/test/formal-abort.test.mjs", 1], ["mcp-server/test/formal-http.test.mjs", 15],
-    ["mcp-server/test/formal-results.test.mjs", 8], ["mcp-server/test/formal-cli.test.mjs", 1],
-    ["sdk/test/formal-cause.test.mjs", 1], ["sdk/test/formal-preflight.test.mjs", 3], ["sdk/test/formal-redaction.test.mjs", 2],
-    ["mcp-server/test/formal-redaction.test.mjs", 7],
+    ["mcp-server/test/formal-abort.test.mjs", 1], ["mcp-server/test/formal-http.test.mjs", 17],
+    ["mcp-server/test/formal-results.test.mjs", 9], ["mcp-server/test/formal-cli.test.mjs", 1],
+    ["sdk/test/formal-cause.test.mjs", 1], ["sdk/test/formal-preflight.test.mjs", 5], ["sdk/test/formal-redaction.test.mjs", 2],
+    ["mcp-server/test/formal-redaction.test.mjs", 7], ["mcp-server/test/formal-envelope.test.mjs", 6],
   ]) {
     assert.ok(result.stdout.includes(path + ": " + count + " coupled traces passed\n"), path);
   }
   // No trace file holds a todo trace now. One that did would be reported with its state and not among the passed traces.
-  assert.ok(result.stdout.includes("\nopen-finding traces: none in 8 trace files\n"));
+  assert.ok(result.stdout.includes("\nopen-finding traces: none in 9 trace files\n"));
   assert.doesNotMatch(result.stdout, /open-finding traces, \d+ still failing/);
   // The PowerShell runtime trace either ran or said that it did not.
   const installers = result.stdout.split("\n").filter(line => line.startsWith("scripts/test-installers.mjs: "));
