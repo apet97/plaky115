@@ -16,9 +16,11 @@ import (
 	"github.com/spf13/pflag"
 )
 
-// A flag the caller gave is sent, refused, or takes the effect its value
-// names. It is never read back as "not given": a value from an unset shell
-// variable would otherwise change what the command does without an error.
+// An empty value given to a string flag, or a zero given to an integer flag,
+// is never read back as "not given": a value from an unset shell variable
+// would otherwise change what the command does without an error. These tests
+// do not cover a flag with a value that the chosen mode does not read, such
+// as find --type space --board-id 7, which is accepted without effect.
 
 type scalarFlag struct {
 	command []string // the command the flag is given to

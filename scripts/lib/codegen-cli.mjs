@@ -363,12 +363,12 @@ function formatGoPath(path, params) {
   return expr;
 }
 
-// A flag the caller gave is sent or refused, never read back as "not given".
-// The zero value of an optional string or int32 option stands for "not given"
-// only where the schema refuses that value: an enum without "", a minimum of
-// at least 1. The runner refuses such a flag given as "" or 0. Where the
-// schema admits the zero value the option is a pointer, set when the flag was
-// given. A required one is always sent as it is.
+// A query flag the caller gave is sent or refused, never read back as "not
+// given". The zero value of an optional string or int32 option stands for
+// "not given" only where the schema refuses that value: an enum without "", a
+// minimum of at least 1. The runner refuses such a flag given as "" or 0.
+// Where the schema admits the zero value the option is a pointer, set when
+// the flag was given. A required one is always sent as it is.
 function admitsEmptyString({ schema }) {
   return schema.type === "string" && !(schema.enum && !schema.enum.includes(""));
 }

@@ -488,10 +488,10 @@ test("the CLI generator enforces a required query parameter", () => {
   assert.match(buildGoRunners([labelsOnly]), /^\t"fmt"$/m);
 });
 
-// A flag the caller gave is sent or refused, never read back as "not given".
-// The zero value of an option can stand for "not given" only where the schema
-// refuses that value; everywhere else the option is a pointer the runner sets
-// when the flag was given.
+// A query flag the caller gave is sent or refused, never read back as "not
+// given". The zero value of an option can stand for "not given" only where
+// the schema refuses that value; everywhere else the option is a pointer the
+// runner sets when the flag was given.
 test("the CLI generator sends an optional parameter given as \"\" or 0 where the schema admits it", () => {
   const metadata = operation({
     operationId: "searchWidgets",

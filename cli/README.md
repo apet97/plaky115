@@ -197,8 +197,8 @@ integer flag, on raw commands and on curated ones (`--page`, `--page-index`,
 accepts only a canonical decimal integer: `0x10`, `0b1`, `1_0`, `010`, and `+1`
 are rejected.
 
-A flag that is given is sent, refused, or takes the effect its value names. It
-is never read as if it had not been given. An empty value of a text flag
+An empty value given to a text flag, or a zero given to an integer flag, is
+never read as if the flag had not been given. An empty value of a text flag
 (`--idempotency-key ""`, `--filename ""`, `--content-type ""`, `--ranking ""`,
 `--query ""`, `--server-url ""`, `--timeout ""`, `--user-agent ""`) is refused
 before any request, on raw and curated commands alike, with
@@ -211,6 +211,12 @@ the flag excludes it (`--page 0`, `--page-size 0`, `--limit 0`,
 `--page-index 0` (the first item, the default) and `--max-retries 0` (no
 retry). `find` checks `--page`, `--page-index` and `--limit` for every
 `--type`, although only an item search reads them.
+
+A flag with a value that the chosen mode does not read is still accepted
+without effect: `--space-id`, `--board-id`, `--page`, `--page-index` and
+`--limit` on a `find` whose `--type` does not use them, `--csv-safety` with
+`--format jsonl`, `--idempotency-key` under `--dry-run`, and `--max-retries`
+on a write, which is never retried.
 
 Text that is not well-formed Unicode is refused before any request and never
 repaired. That covers a JSON body (inline, `@file`, `@-`, or an
