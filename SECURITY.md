@@ -27,9 +27,21 @@ The MCP server can also listen on HTTP for a single operator; see
   provider. They are sent as the `X-API-Key` header.
 - The CLI `--api-key-stdin` path keeps one-shot credentials out of argv. The
   deprecated `--api-key` flag warns without echoing its value.
-- Keys are never written to logs, errors, screenshots, docs, or command output.
-  The SDK, MCP server, CLI, and live sweep use the grammar and sole marker in
-  `security/plaky-api-key-grammar.md`.
+- The toolkit keeps keys out of what it writes itself: error text, warnings,
+  receipts, the CLI error envelope and bulk report, MCP tool results and tool
+  errors, and live-sweep output. The SDK, MCP server, CLI, and live sweep use
+  the grammar and sole marker in `security/plaky-api-key-grammar.md`. Keys
+  never belong in screenshots or docs. Successful response data is passed
+  through: the CLI prints it on stdout and the SDK returns it to its caller
+  without redaction.
+- An SDK client configured with a string key keeps it inside a provider
+  function, so `client.options.apiKey` is a function and logging, inspecting,
+  serializing, cloning or spreading the client, a resource or an options
+  object does not show the key. A request's own errors are redacted with its
+  key for as long as the request runs, however many other keys the process
+  uses; the cap of 64 remembered keys applies only to `redact` and
+  `redactRecord` called outside a request.
+  (`sdk/test/configured-key.test.mjs`)
 - `npm run secret:scan` is the required pre-push gate. It scans tracked and
   non-ignored working-tree files directly, plus `.live-artifacts`, and fails on
   any token-shaped value or scanner I/O error without printing the matched value.
@@ -53,9 +65,13 @@ The MCP server can also listen on HTTP for a single operator; see
 ### Idempotency and replay
 
 - Mutating requests attach an idempotency key only when the caller supplies one,
-  and mutations are never retried automatically. An idempotency key can help the
-  server deduplicate a caller-managed replay, but it is not an authentication or
-  anti-tamper mechanism. Treat the API key as the only authentication credential.
+  and mutations are never retried automatically. The key is forwarded as the
+  `Idempotency-Key` header and nothing more: Plaky's contract documents no
+  write deduplication, and on 2026-11-29 two `createItemComment` requests with
+  one key created two comments (`[live 2026-11-29]`). Do not treat a key as
+  protection against a repeated write, and it is not an authentication or
+  anti-tamper mechanism. Treat the API key as the only authentication
+  credential. See `docs/api-behavior.md`.
 
 ### Signed download links
 
@@ -115,6 +131,14 @@ The server does not prompt. A host that confirms calls should use
 `destructiveHint`; an operator who wants deletes, archives and subscriber
 replacement to be impossible should withhold the destructive scope.
 Annotations are hints and are not an access control.
+
+A mode and scope selection that mounts no tool is a usage error, so a server
+never starts with an empty tool list. Every curated tool needs `read`, and the
+destructive raw tools also need `write`: `--mode curated` without `read`, and
+`--scope destructive` alone in any mode, are refused with exit status 2 before
+the API key or the HTTP token is read, and the message names the scope to add.
+The programmatic constructors throw the same error, the HTTP ones before a
+listener exists. (`mcp-server/test/tool-selection.test.mjs`)
 
 An MCP tool never drops a `__proto__` property from a request body in silence
 and never sends an integer the JSON parser has already rounded. It refuses,

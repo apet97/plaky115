@@ -78,8 +78,20 @@ Known Plaky API failures are tool errors (`isError: true`) with structured
 details such as status, request ID, code, and retry-after values. An API error
 also carries the Plaky `errorLabel` as `label` and, for a validation failure,
 up to eight `violations` (`fieldName` and `message`, redacted and
-length-bounded) so the caller can tell which field to fix. Raw delete
+length-bounded) so the caller can tell which field to fix. A curated bulk
+workflow that a Plaky API error stopped carries the same `status`, `code`,
+`label` and `violations` beside its receipts
+(`mcp-server/test/workflow-api-errors.test.mjs`). Raw delete
 tools return `{ "ok": true }` receipts.
+
+Results are redacted as decoded data before they are serialized. The property
+names and enum values the server itself writes in a result, such as `receipts`
+and `completed`, are left as they are in their own position, so a configured
+key that equals one of them cannot rename or blank them
+(`mcp-server/test/redaction.test.mjs`).
+
+The server refuses to start with a mode and scope selection that mounts no
+tool (`mcp-server/test/tool-selection.test.mjs`).
 
 `includeRaw: true` adds the original API payload as `raw` on `plaky_find`,
 `plaky_workspace_context` and the 22 raw tools whose result is compacted. A

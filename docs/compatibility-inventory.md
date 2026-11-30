@@ -7,7 +7,7 @@
 | SDK | `searchItems()` | Deprecated bridge that returns the matched array. Use `searchItemsDetailed()` for scan counts, completeness and continuation. |
 | SDK | `exportItems()` and `workspaceMap()` | Materializing helpers fail explicitly at their limits. Chunk readers resume with a page/index cursor (and `csvSchema` for CSV). |
 | CLI | Existing curated names, including `items-export`, and one raw command per operation | Raw JSON writes require `--body`. Raw deletes and other destructive raw operations require `--confirm`. Windows `install.ps1` requires PowerShell `7.2+`. |
-| CLI | `--api-key` | Deprecated argv flag retained through 1.x. Prefer `PLAKY115_API_KEY` or `--api-key-stdin`. |
+| CLI | `--api-key` | Deprecated argv flag. It stays in 2.0.0 and will be removed in a later major release. Prefer `PLAKY115_API_KEY` or `--api-key-stdin`. |
 | MCP | Six curated tools and 35 raw tools | All 41 tools are available in `--mode all` with read, write and destructive scopes. The default is curated with read scope. |
 
 ## Migrating MCP clients to v2

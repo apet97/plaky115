@@ -9,6 +9,17 @@ or ambiguous human-readable entity references.
 
 - API keys come from providers, environment variables, or CLI stdin. They are
   redacted from errors and never belong in argv, files, logs, or screenshots.
+  An SDK client holds a string key inside a provider function, so printing or
+  serializing the client does not show it, and a request's own errors are
+  redacted with its key whatever else the process does. A key equal to a word
+  of the MCP result envelope does not hide the outcome of a write. See
+  `security/plaky-api-key-grammar.md`.
+- No surface sends a request body it could not send as written. Text that is
+  not well-formed Unicode, a number no double holds, and on MCP an integer the
+  JSON parser has rounded or an own `__proto__` key, are refused before any
+  request and are never repaired. On 2026-11-29 the API answered 200 to an
+  unpaired surrogate and stored `?` in its place, and answered 200 to `1e400`
+  and then failed reads of that item. See `docs/api-behavior.md`.
 - Remote HTTP is rejected; literal loopback HTTP is a development exception.
   Credential-bearing SDK and Go requests use manual/no redirect behavior, and
   SDK interceptors cannot change the configured origin or HTTP method.
@@ -19,7 +30,9 @@ or ambiguous human-readable entity references.
   require canonical int64 IDs, and undocumented 2xx write statuses (such as HTTP
   202) surface as ambiguous errors rather than completions.
 - MCP starts curated/read-only. Write and destructive scopes are opt-in;
-  replacing item subscribers requires destructive scope. Uploads accept validated
+  replacing item subscribers requires destructive scope. A mode and scope
+  selection that mounts no tool is a usage error before any credential is
+  read, so a server never starts with an empty tool list. Uploads accept validated
   base64 and names, never local paths, and upload plans bind execution by digest.
 - MCP skills are static text bundled with the package and served only in the
   modes that mount curated tools. They carry no workspace data and grant no

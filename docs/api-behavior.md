@@ -33,9 +33,9 @@ contract; `archiveItemGroup` was exercised separately. `[live 2026-11-29]`
 | --- | --- | --- | --- |
 | `createItemGroup` | Only `title` is required. `[documented]` | `{title}` and `{title, ranking}` return HTTP 500 `INTERNAL_SERVER_ERROR`, and no group was created. `{title, color}` returns 201 with a server-assigned `ranking`. `[live 2026-11-29]` | SDK, raw CLI and raw MCP require `color` before dispatch. `[toolkit]` (`scripts/test-overlay-application.rb`, `sdk/test/mutation-plans.test.mjs`) |
 | `updateItemGroup` | `title` and `ranking` are required. `[documented]` | `{title}` returns 400 `INVALID_ARGUMENT`. `{title, ranking}` returns HTTP 500. `{title, color, ranking}` returns 200. `[live 2026-11-29]` | SDK, raw CLI and raw MCP require `title`, `ranking` and `color` before dispatch. `[toolkit]` |
-| `updateItemField` | The body has no required property. `[documented]` | `{}` returns 200 and clears the value. Omitting `value` equals `{"value": null}`. `[live 2026-11-29]` | Toolkit policy on every surface, stricter than the API, because the live API clears the field for a body without `value` and a mistyped body would do that silently. The overlay requires `value`, so raw MCP, raw CLI and the generated Go client reject a body without it before dispatch. `client.items.updateField` throws a `TypeError` before any request when the serialized body has no own top-level `value` (`body.value is required; pass { value: null } to clear the field`). Curated MCP has no single-field workflow: `items.updateFields` sends a map of field key to value. `{"value": null}` is still sent and is the explicit way to clear. `[toolkit]` (`scripts/test-overlay-application.rb`, `mcp-server/test/raw-tools.test.mjs`, `sdk/test/client.test.mjs`) |
+| `updateItemField` | The body has no required property. `[documented]` | `{}` returns 200 and clears the value. Omitting `value` equals `{"value": null}`. `[live 2026-11-29]` | Toolkit policy on every surface, stricter than the API, because the live API clears the field for a body without `value` and a mistyped body would do that silently. The overlay requires `value`, so raw MCP, raw CLI and the generated Go client reject a body without it before dispatch. `client.items.updateField` rejects with a `TypeError` before any request when the one serialization of the body that would be sent has no own top-level `value` (`body.value is required; pass { value: null } to clear the field`). Curated MCP has no single-field workflow: `items.updateFields` sends a map of field key to value. `{"value": null}` is still sent and is the explicit way to clear. `[toolkit]` (`scripts/test-overlay-application.rb`, `mcp-server/test/raw-tools.test.mjs`, `sdk/test/client.test.mjs`) |
 | `updateItemField` | A 200 response returns the updated item. `[documented]` | `{"value":1e400}` on a `NUMBER` field returns 200, and a later `GET` of that item with `expand=fields` returns HTTP 500 until the item is deleted. `[live 2026-11-29]` | No surface sends a number that no double holds. See [Numbers a double cannot hold](#numbers-a-double-cannot-hold). `[toolkit]` |
-| `overrideSubscriptions` | Neither array is required. `[documented]` | An omitted array behaves as an empty array. `{}` returns 200 and removes every subscriber. `[live 2026-11-29]` | Toolkit policy on every surface, stricter than the API, because the live API reads an omitted array as empty and removes those subscribers. The overlay requires `userIds` and `teamIds`, so raw MCP, raw CLI and the generated Go client reject a body missing either before dispatch. `client.items.overrideSubscriptions` and `normalizeOverrideSubscriptionsPlan` throw a `TypeError` when either is absent or `undefined`, in a dry run too. The curated MCP workflow requires both arrays, and the curated CLI command always sends both and needs `--clear` to send two empty ones. Explicit empty arrays are still sent and remove every subscriber. `[toolkit]` (`scripts/test-overlay-application.rb`, `mcp-server/test/raw-tools.test.mjs`, `mcp-server/test/protocol.test.mjs`, `cli/internal/cli/item_workflows_test.go`, `sdk/test/client.test.mjs`) |
+| `overrideSubscriptions` | Neither array is required. `[documented]` | An omitted array behaves as an empty array. `{}` returns 200 and removes every subscriber. `[live 2026-11-29]` | Toolkit policy on every surface, stricter than the API, because the live API reads an omitted array as empty and removes those subscribers. The overlay requires `userIds` and `teamIds`, so raw MCP, raw CLI and the generated Go client reject a body missing either before dispatch. `client.items.overrideSubscriptions` rejects with a `TypeError`, and the synchronous `normalizeOverrideSubscriptionsPlan` throws one, when either is absent or `undefined`, in a dry run too. The curated MCP workflow requires both arrays, and the curated CLI command always sends both and needs `--clear` to send two empty ones. Explicit empty arrays are still sent and remove every subscriber. `[toolkit]` (`scripts/test-overlay-application.rb`, `mcp-server/test/raw-tools.test.mjs`, `mcp-server/test/protocol.test.mjs`, `cli/internal/cli/item_workflows_test.go`, `sdk/test/client.test.mjs`) |
 | `deleteItemGroup` | "Delete item group", with no stated effect on its items. `[documented]` | Deleting a group deletes the items in it. A second delete returns 400 `ITEM_GROUP_ALREADY_DELETED`, not 404. `[live 2026-11-29]` | Requires the destructive scope on MCP and `--confirm` on the raw CLI. The raw MCP tool description, raw CLI help and the docs-index entry state the cascade. `[toolkit]` (`scripts/test-operation-metadata-v2.rb`, `mcp-server/test/raw-tools.test.mjs`, `scripts/test-codegen-cli-v2.mjs`) |
 | `createItemComment`, `updateItemComment` | `text` is required with no minimum length. `[documented]` | Empty `text` returns 200 on create and on update, where the stored content has length 0 and `updatedAt` is set. Whitespace-only `text` returns 200 on update. Missing `text` returns 400 on create. `[live 2026-11-29]` | Toolkit policy, stricter than the API: the overlay sets `minLength: 1`, so the SDK, raw MCP and the raw CLI reject empty `text` on create and update before dispatch. `[toolkit]` (`mcp-server/test/protocol.test.mjs`, `scripts/test-cross-surface-parity.mjs`) |
 | Item responses | `ItemFieldResponse.type` lists nine field types and omits `DEPENDENCY`. `[documented]` | Items on a board with a dependency field report `fields[*].type: "DEPENDENCY"`. `[live 2026-11-29]` | The overlay adds `DEPENDENCY` to the item-side enum. `[toolkit]` (`scripts/test-overlay-application.rb`, `scripts/test-live-read-sweep.mjs`) |
@@ -159,6 +159,19 @@ caller-supplied `params.idempotencyKey` takes precedence over the per-request
 manage a stable request identifier explicitly. `[toolkit]`
 (`sdk/test/idempotency.test.mjs`)
 
+The CLI accepts an `--idempotency-key` of printable ASCII only (U+0020 to
+U+007E) and refuses any other value before any request. The check runs
+before the command itself, so before a `--dry-run` plan as well, though the
+tests run it without `--dry-run`. It holds the upload `--content-type` to the
+same characters, where
+Go would otherwise rewrite a non-ASCII parameter in another form. `[toolkit]`
+(`cli/internal/cli/malformed_text_test.go`,
+`cli/internal/plakydx/malformed_text_test.go`,
+`cli/internal/plakysdk/text_test.go`) The SDK and the MCP server refuse an
+upload media type with a character outside printable ASCII as well.
+`[toolkit]` (`sdk/test/item-files.test.mjs`,
+`mcp-server/test/formal-results.test.mjs`)
+
 ### Repeating a write
 
 Each write below was sent three times with identical arguments and read back
@@ -238,6 +251,14 @@ everything else, including leading zeros, before dispatch. This is stricter
 than the server. `[toolkit]` (`sdk/test/client.test.mjs`,
 `cli/internal/plakysdk/client_test.go`)
 
+In the SDK an invalid ID, like every other refusal made before the network,
+arrives as a rejection: every client and resource method that returns a
+promise is an async function and never throws synchronously, so a `.catch`
+handler sees it. `iterate` returns its iterator at once and refuses only its
+own page options synchronously; each read of an iterator made with an invalid
+ID rejects. `withOptions` and `requestOptions` return a value at once.
+`[toolkit]` (`sdk/test/rejections.test.mjs`)
+
 ## Error bodies
 
 Three body shapes were seen. `[live 2026-11-29]` The contract defines only the
@@ -276,6 +297,25 @@ as `code` and the `errorLabel` as `label`. The validation shape adds up to
 100 `violations` of `fieldName` and `message`, each redacted. The
 problem-details shape adds none of the three. `[toolkit]`
 (`cli/internal/cli/run_test.go`)
+
+`items-bulk-update` continues past a failed entry and derives its exit status
+and its `--json` envelope from its report rows, by the rule a single write
+follows: 4 when any entry is `ambiguous`, 3 when the API rejected an entry and
+none is ambiguous, 1 when an entry failed validation, the client could not be
+set up or the run was cancelled between entries, and 0 when every entry
+completed or for a `--dry-run`. The envelope has `category: "partial"` and
+always states `attempted`, true when any entry's write was sent, and
+`mayHaveCommitted`, true when any row is `ambiguous`. A status of 1 or 3 does
+not mean that nothing was written. `[toolkit]`
+(`cli/internal/cli/bulk_outcome_test.go`) The CLI guide holds the full table.
+
+A curated MCP bulk workflow (`items.updateFields`, `items.bulkUpdate`) stops
+at its first failure. When a Plaky API error stopped it, the tool error keeps
+its own category, name and message and adds that error's `status`, `code`,
+`label` and bounded `violations`, the same four values the raw tool reports
+for the same reply; they describe the one receipt that is neither completed
+nor planned. A batch stopped by a transport failure carries none of them.
+`[toolkit]` (`mcp-server/test/workflow-api-errors.test.mjs`)
 
 ## Live-verified nullable wire fields
 
@@ -450,6 +490,15 @@ raw commands, and the MCP raw tools (`emails` is a repeatable `--emails` flag /
 `emails`, `status` and `type` filter as documented, and an invalid enum value
 returns 400. `[live 2026-11-29]`
 
+The two generated surfaces treat an empty entry of a list differently. The CLI
+refuses an empty value of any flag that can be repeated (`--emails ""`,
+`--expand ""`, `--user-id ""`), on raw and curated commands, before any
+request and before a `--dry-run` plan, so an unset shell variable cannot stand
+for "no filter" or "no subscribers". The raw MCP tool accepts `emails: [""]`
+and sends `emails=`. `[toolkit]` (`cli/internal/cli/repeated_flag_test.go`;
+`scripts/test-cross-surface-parity.mjs`, row "listUsers emails with one empty
+entry") What the API returns for `emails=` is `[unverified]`.
+
 For `listItems`, the default and `INCLUDE` return subitems as top-level rows,
 `EXCLUDE` omits them, and `EMBED` nests full objects under the parent's
 `subitems`. `parentId` narrows the list to that parent's subitems. An invalid
@@ -604,14 +653,43 @@ a field key, a title, a comment text, a file name and a reaction value)
 
 `[toolkit]` for this whole section (`sdk/test/workflows.test.mjs`,
 `cli/internal/cli/csv_exact_test.go`, `cli/internal/cli/root_test.go`,
-`mcp-server/test/protocol.test.mjs`).
+`mcp-server/test/protocol.test.mjs`, `scripts/test-cross-surface-csv.mjs`).
 
-SDK `exportItems(..., {format:"csv"})` and CLI `items-export --format csv`
-produce the same deterministic CSV. Top-level columns sort first. Field columns
-use field keys as identity and disambiguate duplicate labels, missing keys, and
-labels that collide with top-level columns. Arrays and objects use canonical
-JSON with sorted object keys and preserved array order, and the file ends with
-one newline.
+Three writers produce CSV: SDK `exportItems(..., {format:"csv"})`, the SDK
+chunk readers `readItemExportChunk` and `iterateItemExportChunks`, which the
+MCP `export.items` workflow uses, and CLI `items-export --format csv`. In all
+three, top-level columns come first in sorted order and one column per field
+follows, sorted by label. Field columns use field keys as identity and
+disambiguate duplicate labels, missing keys, and labels that collide with
+top-level columns. Arrays and objects use canonical JSON with sorted object
+keys and preserved array order, and the output ends with one newline.
+
+SDK `exportItems` and CLI `items-export` write the same bytes for the fixture
+in `scripts/test-cross-surface-csv.mjs`, which `npm run parity:test` runs. One
+loopback server gives both the same response bytes, and the two outputs are
+compared byte for byte in the `spreadsheet` and in the `raw` safety mode. The
+fixture is shaped like the contract: two pages, every item states all 18
+documented `ItemResponse` keys, some item carries every board field, and the
+values include duplicate labels, a label equal to a top-level key, integers
+above 2^53, number spellings such as `1.0` and `1e2`, nested arrays and
+objects, and cells that need spreadsheet protection. Neither output has a
+`fields` column: the per-field columns carry that array.
+
+Outside that fixture the writers differ. Each difference below was produced
+by running them against one loopback fixture; no tracked test asserts any of
+them. The two SDK writers share their sorting and quoting code
+(`sdk/src/workflows/internal/csv.ts`).
+
+| Input | SDK `exportItems` | SDK chunk readers and MCP `export.items` | CLI `items-export` |
+| --- | --- | --- | --- |
+| A board with no items | Prints nothing. | Prints nothing. | Prints the header row. |
+| A board field that no item carries | No column. | A column. | A column. |
+| Top-level columns | The keys that some item states, without `fields`. | All 18 documented keys, `fields` included: the `fields` array is a column of JSON beside the per-field columns. (`sdk/test/workflows.test.mjs`: "streaming CSV keeps all ItemResponse columns and the seed schema when resumed on a later page") | The 17 documented keys other than `fields`, empty where an item states none. |
+| A label with an astral character beside a label that starts in U+E000 to U+FFFF | The astral label sorts first: JavaScript compares UTF-16 code units. | As `exportItems`. | The astral label sorts last: Go compares bytes. |
+| A cell that starts with U+FEFF | Quoted. | Quoted. | Not quoted. |
+| A cell that starts with U+0085 | Not quoted. | Not quoted. | Quoted. |
+| A cell that is exactly `\.` | Not quoted. | Not quoted. | Quoted. |
+| U+2028 inside a string of an array or object cell | Written as the character. | Written as the character. | Written as ` `. |
 
 CSV headers and string cells default to spreadsheet-safe mode. A leading apostrophe is
 added when the first non-space/tab character is `=`, `+`, `-`, or `@`, or when
