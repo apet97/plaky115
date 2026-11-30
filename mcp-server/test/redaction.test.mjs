@@ -8,7 +8,7 @@ import * as sdk from "plaky115";
 import metadata from "../../openapi/plaky115-operation-metadata.json" with { type: "json" };
 import { McpMutationAttemptError } from "../esm/runtime/attempts.js";
 import { UsageError } from "../esm/server/modes.js";
-import { buildServer } from "../esm/server/index.js";
+import { buildServer, toToolErrorResponse } from "../esm/server/index.js";
 import * as compaction from "../esm/runtime/compaction.js";
 
 const { MAX_MCP_RAW_BYTES, MAX_MCP_STRUCTURED_BYTES, MCP_ENVELOPE_NAMES, MCP_ENVELOPE_VALUES, McpResponseLimitError, serializeForMcp, structuredForMcp } = compaction;
@@ -338,7 +338,7 @@ test("the envelope vocabulary holds every property name and enum value the tool 
 const constantKeys = [
   "createItem", "commentId", "itemId", "MutationError", "plaky_create_item",
   "createItemComment", "itemCommentId", "items.updateFields", "comments.add", "ZodError", "PlakyPartialMutationError", "PlakyServerError",
-  "UploadValidationError", "invalid-media-type", "contentType",
+  "UploadValidationError", "invalid-media-type", "contentType", "McpResponseLimitError", "response-too-large",
 ];
 
 // One of each outcome a write can have, with nothing of the key in what the API answers.
@@ -378,6 +378,11 @@ async function writeOutcomes(key) {
   // A refusal the server makes itself, which carries a code and a path of its own.
   outcomes.upload = await callTool(generated, "plaky_upload_item_file", { ...board, itemId: 3, fileBase64: "AQID", fileName: "a.bin", contentType: "not a type" });
 
+  // A completed write whose result is over the size limit: a refusal of the server's own, with its own code, after the write.
+  postStatus = 201;
+  created = { id: createdId, title: "x".repeat(MAX_MCP_STRUCTURED_BYTES) };
+  outcomes.oversized = await callTool(generated, "plaky_create_item", { ...board, body: { title: "Report" } });
+
   patches = 0;
   failPatchesAfter = 1;
   outcomes.stoppedBatch = await execute("items.updateFields", {
@@ -401,7 +406,7 @@ test("a key equal to an operation ID, a target-ID name or an error name changes 
     .map((receipt) => [receipt.operation, receipt.status, receipt.phase, receipt.targetIds, receipt.error?.name]);
   assert.deepEqual(Object.fromEntries(Object.entries(baseline).map(([name, outcome]) => [name, outcome.isError === true])), {
     completed: false, refused: true, ambiguous: true, unreturnable: true, comment: false, curatedComment: false, upload: true,
-    stoppedBatch: true,
+    oversized: true, stoppedBatch: true,
   });
   const board = { spaceId: "1", boardId: "2" };
   assert.deepEqual(receipts(baseline.completed), [["createItem", "completed", "completed", { ...board, itemId: String(createdId) }, undefined]]);
@@ -413,6 +418,9 @@ test("a key equal to an operation ID, a target-ID name or an error name changes 
   assert.deepEqual(receipts(baseline.upload), [["uploadItemFile", "failed", "preflight", {}, undefined]]);
   const { name: uploadName, code: uploadCode, path: uploadPath } = baseline.upload.structuredContent.error;
   assert.deepEqual([uploadName, uploadCode, uploadPath], ["UploadValidationError", "invalid-media-type", "contentType"]);
+  assert.deepEqual(receipts(baseline.oversized), [["createItem", "completed", "completed", { ...board, itemId: String(createdId) }, undefined]]);
+  const { name: limitName, code: limitCode, status: limitStatus } = baseline.oversized.structuredContent.error;
+  assert.deepEqual([limitName, limitCode, limitStatus], ["McpResponseLimitError", "response-too-large", undefined]);
   assert.deepEqual(receipts(baseline.stoppedBatch), [
     ["items.updateFields", "completed", "completed", { ...board, itemId: "7" }, undefined],
     ["items.updateFields", "failed", "response", { ...board, itemId: "8" }, "PlakyValidationError"],
@@ -468,8 +476,16 @@ test("what the caller or the API supplies in a receipt is still redacted when it
   postStatus = 500;
   postErrorCode = "invalid-media-type";
   const apiCode = await callTool({ apiKey: "invalid-media-type", scopes: ["read", "write"] }, "plaky_create_item", { spaceId: 1, boardId: 2, body: { title: "Report" } });
-  postErrorCode = 1;
   assert.deepEqual([apiCode.isError, apiCode.structuredContent.error.status, apiCode.structuredContent.error.code], [true, 500, MARKER]);
+  // The SDK has already replaced that code when it builds the error. The server does not rely on it: a code
+  // that arrives unredacted on an error with an HTTP status is searched for the key all the same.
+  const apiError = await new sdk.PlakyClient({ apiKey: "invalid-media-type", serverURL })
+    .request({ method: "POST", path: "/v1/public/echo", body: {} }).catch((error) => error);
+  postErrorCode = 1;
+  assert.deepEqual([apiError.name, apiError.status, apiError.code], ["PlakyServerError", 500, MARKER]);
+  Object.defineProperty(apiError, "code", { value: "invalid-media-type" });
+  const { error: direct } = toToolErrorResponse(apiError).structuredContent;
+  assert.deepEqual([direct.name, direct.status, direct.code], ["PlakyServerError", 500, MARKER]);
   postStatus = 201;
   const equalsKey = await callCreateItem({ id: Number(digitsKey), title: "Report" });
   assert.notEqual(equalsKey.isError, true, JSON.stringify(equalsKey.structuredContent));
