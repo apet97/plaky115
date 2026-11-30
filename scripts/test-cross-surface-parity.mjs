@@ -1,5 +1,5 @@
 import { connectMcpServer } from "./lib/mcp-protocol.mjs";
-import { defineCsvParity } from "./test-cross-surface-csv.mjs";
+import { defineCsvParity } from "./lib/cross-surface-csv-parity.mjs";
 import assert from "node:assert/strict";
 import { test, describe, before, after } from "node:test";
 import { execFile, execFileSync } from "node:child_process";

@@ -116,7 +116,7 @@ CLI (`plaky115`):
 - `items-export --format csv` no longer prints a `fields` column holding the
   raw JSON of every field. The per-field columns remain, and the output now
   matches the SDK's byte for byte on the shapes
-  `scripts/test-cross-surface-csv.mjs` compares.
+  `scripts/lib/cross-surface-csv-parity.mjs` compares.
 - `plaky115 raw <unknown>` fails with `unknown command` instead of printing
   help with exit status 0.
 - `--file` refuses a FIFO or other non-regular path, and `.` or `..` as an

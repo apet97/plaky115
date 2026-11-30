@@ -264,7 +264,7 @@ an arbitrary `gitCommit` entry.
   is unconfirmed. `items-bulk-update` reports the worst report row by the same
   rule, so `1` or `3` does not mean nothing was written.
 - SDK `exportItems` and CLI `items-export` CSV have per-field columns and no
-  raw `fields` column; `scripts/test-cross-surface-csv.mjs` compares the two
+  raw `fields` column; `scripts/lib/cross-surface-csv-parity.mjs` compares the two
   outputs byte for byte. The SDK chunk readers and MCP `export.items` keep
   their eighteen item columns, `fields` among them.
 - An SDK method that returns a promise reports a pre-network refusal as a

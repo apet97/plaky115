@@ -661,7 +661,7 @@ a field key, a title, a comment text, a file name and a reaction value)
 
 `[toolkit]` for this whole section (`sdk/test/workflows.test.mjs`,
 `cli/internal/cli/csv_exact_test.go`, `cli/internal/cli/root_test.go`,
-`mcp-server/test/protocol.test.mjs`, `scripts/test-cross-surface-csv.mjs`).
+`mcp-server/test/protocol.test.mjs`, `scripts/lib/cross-surface-csv-parity.mjs`).
 
 Three writers produce CSV: SDK `exportItems(..., {format:"csv"})`, the SDK
 chunk readers `readItemExportChunk` and `iterateItemExportChunks`, which the
@@ -674,7 +674,7 @@ keys and preserved array order, and whatever is written ends with one
 newline.
 
 SDK `exportItems` and CLI `items-export` write the same bytes for the fixture
-in `scripts/test-cross-surface-csv.mjs`, which `npm run parity:test` runs. One
+in `scripts/lib/cross-surface-csv-parity.mjs`, which `npm run parity:test` runs. One
 loopback server gives both the same response bytes, and the two outputs are
 compared byte for byte in the `spreadsheet` and in the `raw` safety mode. The
 fixture is shaped like the contract: two pages, every item states all 18
