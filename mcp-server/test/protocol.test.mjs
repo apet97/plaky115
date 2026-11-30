@@ -757,6 +757,13 @@ test("subscriber reads, destructive replacement plans, and PUT receipts use exac
   assert.deepEqual((await workflow(client, read, "items.getSubscriptions", item)).structuredContent, {
     users: [{ id: "7", name: "Ada" }, { id: exact }], teams: [{ id: "9", title: "Test team" }],
   });
+  // Both arrays are published as required, because leaving one out would remove everyone in it.
+  const { tools } = await client.listTools();
+  const requirements = node => node === null || typeof node !== "object" ? []
+    : [...(node.properties?.userIds ? [node.required] : []), ...Object.values(node).flatMap(requirements)];
+  for (const tool of [plan, execute]) {
+    assert.deepEqual(requirements(tools.find(({ name }) => name === tool).inputSchema), [["userIds", "teamIds"]], tool);
+  }
   const desired = { ...item, userIds: [exact, 8], teamIds: [] };
   const preview = (await workflow(client, plan, "items.overrideSubscriptions", desired)).structuredContent;
   assert.equal(preview.destructive, true);
@@ -1037,7 +1044,7 @@ test("an upload media type with a character outside printable ASCII is refused i
   const refusal = ["validation", "invalid-media-type", "contentType", false, false, "preflight", ["failed"]];
   const summary = ({ error }) => [error.category, error.code, error.path, error.attempted, error.mayHaveCommitted, error.phase,
     error.receipts.map(receipt => receipt.status)];
-  for (const contentType of ['text/plain; name="café"', "téxt/plain", 'text/plain; name="a\ud800"', "text/plain\u0085"]) {
+  for (const contentType of ['text/plain; name="café"', "téxt/plain", 'text/plain; name="a\ud800"', "text/plain\u0085", "\u00a0text/plain", "text/plain\ufeff", "text/plain;\u2003a=b"]) {
     const label = JSON.stringify(contentType);
     const raw = await client.callTool({ name: "plaky_upload_item_file", arguments: { ...upload, contentType } });
     assert.deepEqual(summary(raw.structuredContent), refusal, label);
@@ -1050,8 +1057,8 @@ test("an upload media type with a character outside printable ASCII is refused i
     }
   }
   assert.deepEqual(sent, []);
-  // Whitespace around the value is trimmed, and the printable ASCII media type is sent as normalized.
-  const accepted = await client.callTool({ name: "plaky_upload_item_file", arguments: { ...upload, contentType: " Text/Plain; Charset=UTF-8 " } });
+  // Spaces around the value are trimmed, and the printable ASCII media type is sent as normalized.
+  const accepted = await client.callTool({ name: "plaky_upload_item_file", arguments: { ...upload, contentType: " Text/Plain; Charset=UTF-8 " } });
   assert.equal(accepted.structuredContent.receipts[0].status, "completed");
   assert.deepEqual(sent, ["text/plain;charset=utf-8"]);
 });

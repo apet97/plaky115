@@ -1,5 +1,5 @@
 import { idPathSegment } from "../client/path.js";
-import { exactNumber, stringifyJsonBody } from "../runtime/internal/request-builders.js";
+import { exactNumber, isRawJson, stringifyJsonBody } from "../runtime/internal/request-builders.js";
 import {
   MAX_UPLOAD_BYTES_HARD_CEILING,
   normalizeUpload,
@@ -234,7 +234,8 @@ function canonicalIdValue(value: unknown, label: string): string {
 }
 
 function plainBody(value: unknown, path: string): Record<string, unknown> {
-  if (value === null || typeof value !== "object" || Array.isArray(value)) throw new TypeError(`${path} must be a plain object`);
+  // A value of JSON.rawJSON is an object that stands for a number, a string, a boolean or null.
+  if (value === null || typeof value !== "object" || Array.isArray(value) || isRawJson(value)) throw new TypeError(`${path} must be a plain object`);
   const prototype = Object.getPrototypeOf(value);
   if (prototype !== Object.prototype && prototype !== null) throw new TypeError(`${path} must be a plain object`);
   return value as Record<string, unknown>;

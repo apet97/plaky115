@@ -159,8 +159,8 @@ caller-supplied `params.idempotencyKey` takes precedence over the per-request
 manage a stable request identifier explicitly. `[toolkit]`
 (`sdk/test/idempotency.test.mjs`)
 
-The SDK refuses an idempotency key that is blank or not printable ASCII
-(U+0020 to U+007E) before the request interceptor and any request, and a header
+The SDK refuses an idempotency key that is blank, is not printable ASCII
+(U+0020 to U+007E) or has spaces around it, before the request interceptor and any request, and a header
 that HTTP cannot carry before fetch is called, so neither is reported as a
 write in doubt. `[toolkit]` (`sdk/test/idempotency.test.mjs`,
 `sdk/test/client.test.mjs`, `sdk/test/formal-preflight.test.mjs`)
@@ -169,7 +169,7 @@ The CLI accepts an `--idempotency-key` of printable ASCII only (U+0020 to
 U+007E) and refuses any other value before any request. The check runs
 before the command itself, so before a `--dry-run` plan as well, though the
 tests run it without `--dry-run`. It also refuses a blank `--idempotency-key`
-or `--user-agent`. It holds the upload `--content-type` to the SDK's rule: the
+or `--user-agent`, and one with spaces around it. It holds the upload `--content-type` to the SDK's rule: the
 same characters, the type and the parameter names lower-cased, and every
 parameter sent in the order and with the value given. `[toolkit]`
 (`cli/internal/cli/flag_value_test.go`,

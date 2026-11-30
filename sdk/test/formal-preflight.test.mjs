@@ -55,6 +55,7 @@ const unsendable = [
   ["an Error", { m: new Error("lost") }],
   // Text that JSON.stringify writes into the body as it is.
   ["a raw JSON number outside the range of a double", { n: JSON.rawJSON("1e400") }],
+  ["a raw JSON number in a property named with an unpaired surrogate", { ["a\ud800b"]: JSON.rawJSON("1.50") }],
   ["a raw JSON string with an unpaired surrogate", { t: [JSON.rawJSON('"a\\ud800b"')] }],
   ["an instance with private state", { m: new (class { #state = 1; get state() { return this.#state; } })() }],
 ];
@@ -75,6 +76,16 @@ test("a body the SDK cannot send as written is refused before the interceptor, t
     ["updateField whose field key has an unpaired surrogate", (client, options) => client.items.updateField({ ...ids, itemFieldKey: lone, body: { value: 1 } }, options), TypeError],
     ["updateFields with a typed array as the whole body", fields(new Uint8Array([1, 2])), TypeError],
     ["updateFields with a Buffer as the whole body", fields(Buffer.from("{}")), TypeError],
+    // JSON.rawJSON makes an object, but what it writes is a number: no JSON object a write could send.
+    ...["1", "1.0", "9007199254740993", '"text"', "null"].flatMap(text => [false, true].flatMap(dryRun => [
+      ["create", body => (client, options) => client.items.create({ spaceId: 1, boardId: 2, body, ...(dryRun ? { dryRun } : {}) }, options)],
+      ["updateFields", body => (client, options) => client.items.updateFields({ ...ids, body, ...(dryRun ? { dryRun } : {}) }, options)],
+      ["reactions.replace", body => (client, options) => client.reactions.replace({ ...ids, itemCommentId: 4, body, ...(dryRun ? { dryRun } : {}) }, options)],
+      ["updateField", body => (client, options) => client.items.updateField({ ...ids, itemFieldKey: "status", body, ...(dryRun ? { dryRun } : {}) }, options)],
+    ].flatMap(([name, write]) => [
+      [`${name} with the raw JSON text ${text} as the whole body, dryRun ${dryRun}`, write(JSON.rawJSON(text)), TypeError],
+      [`${name} with a body whose toJSON gives the raw JSON text ${text}, dryRun ${dryRun}`, write({ toJSON: () => JSON.rawJSON(text) }), TypeError],
+    ]))),
     ["updateField with a typed array", field({ value: new Uint8Array([1, 2]) }), TypeError],
     ...[false, true].flatMap(dryRun => [
       [`overrideSubscriptions without either array, dryRun ${dryRun}`, subscriptions({}, dryRun), TypeError],

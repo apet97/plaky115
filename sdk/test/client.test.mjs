@@ -1057,3 +1057,39 @@ test("a header HTTP cannot carry is refused before dispatch, by name only, where
   await client.items.updateFields({ ...scope, body: { f: 1 } });
   assert.deepEqual([sent[0].get("x-team"), sent[0].get("x-more"), sent[0].get("x-api-key")], ["a\tb\u00e9", "1", "fixture"]);
 });
+
+test("headers that are no headers are refused without a quote, and what is judged is what is sent", async () => {
+  const secret = "header-value-that-must-not-be-quoted";
+  const places = {
+    "client": headers => [{ headers }, {}],
+    "provider": headers => [{ headers: () => headers }, {}],
+    "call": headers => [{}, { headers }],
+    "interceptor": headers => [{ interceptors: { request: ({ url, init }) => ({ url, init: { ...init, headers } }) } }, {}],
+  };
+  const run = async (place, headers) => {
+    const seen = { dispatched: 0, sent: [] };
+    const [client, call] = places[place](headers);
+    const error = await new PlakyClient({ apiKey: "fixture", serverURL: "https://example.test", ...client,
+      fetch: async (_url, init) => { seen.sent.push(new Headers(init.headers)); return Response.json({ id: 3 }); } })
+      .items.updateFields({ ...scope, body: { f: 1 } }, { ...call, onBeforeDispatch: () => { seen.dispatched++; } })
+      .then(() => undefined, caught => caught);
+    return { ...seen, error };
+  };
+  for (const place of Object.keys(places)) {
+    // An array-like is no list: the platform refuses one, and reading it by length would send a header named undefined.
+    for (const headers of [secret, 5, true, [secret], ["ab"], [{ length: 2 }], [{ 0: "x-team", length: 2 }], [{ 0: "x-team", 1: secret, length: 2 }], [["x-team"]], [["x-team", secret, "c"]], { [Symbol("s")]: secret }]) {
+      if (place === "call" && typeof headers !== "object") continue;
+      const { dispatched, sent, error } = await run(place, headers);
+      const where = `${place} ${String(inspect(headers))}`;
+      assert.equal(String(error), "TypeError: Request headers contain a name or a value that HTTP cannot carry", where);
+      assert.equal(error.cause, undefined, where);
+      assert.deepEqual([dispatched, sent.length], [0, 0], where);
+    }
+    // A getter could answer a check with one value and fetch with another.
+    for (const name of ["x-team", "idempotency-key"]) {
+      let reads = 0;
+      const { sent, error } = await run(place, { get [name]() { return reads++ === 0 ? "first" : "a\u0001b"; }, "x-more": "1" });
+      assert.deepEqual([error, reads, sent[0]?.get(name), sent[0]?.get("x-more")], [undefined, 1, "first", "1"], `${place} ${name}`);
+    }
+  }
+});

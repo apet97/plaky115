@@ -86,7 +86,8 @@ SDK (`plaky115`):
   U+00FF) is refused with a `TypeError` that does not quote its value, after
   the request interceptor and before fetch is called. It used to fail inside
   fetch, after the write had been reported as started.
-- `idempotencyKey` must be printable ASCII (U+0020 to U+007E) and not blank.
+- `idempotencyKey` must be printable ASCII (U+0020 to U+007E), not blank, and
+  without spaces around it, which HTTP would drop.
   Any other value, an empty string included, is refused with a `TypeError`
   that does not quote it, before the interceptor and before any request, in a
   dry run too. The same rule applies to an `Idempotency-Key` given through

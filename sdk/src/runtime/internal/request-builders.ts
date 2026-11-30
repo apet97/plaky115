@@ -75,13 +75,12 @@ export async function resolveHeaders(headers: HeaderProvider | undefined): Promi
 export function mergeHeadersInto(target: Headers, source?: HeadersInput): void {
   if (!source) return;
 
-  // Read before the platform does: its own error for a value it refuses quotes that value. The pairs are
-  // read once and handed on, because a source or a pair may be an iterator that cannot be read a second time.
-  const pairs: HeadersInput = Symbol.iterator in source ? readPairs(source as Iterable<unknown>) : source;
-  for (const [name, value] of Array.isArray(pairs) ? pairs : Object.entries(pairs)) {
+  // Read before the platform does: its own error for a value it refuses quotes that value.
+  const read = readHeaders(source);
+  for (const [name, value] of Array.isArray(read) ? read : Object.entries(read)) {
     if (String(name).toLowerCase() === "idempotency-key") assertIdempotencyHeaderValue(String(value));
   }
-  platformHeaders(pairs).forEach((value, key) => {
+  platformHeaders(read).forEach((value, key) => {
     if (value === "") target.delete(key);
     else target.set(key, value);
   });
@@ -89,12 +88,12 @@ export function mergeHeadersInto(target: Headers, source?: HeadersInput): void {
 
 // Headers accepts every control character except NUL, CR and LF, and fetch refuses them only once it is called.
 // By then the request counts as dispatched, so a write that never left would be reported as possibly committed.
-// Read here, after the interceptor and before the dispatch hook. A list of pairs is replaced by a copy, because it
-// or a pair in it may be an iterator that can be read only once.
+// Read here, after the interceptor and before the dispatch hook. Anything but a Headers is replaced by a copy, and
+// fetch is given what was judged.
 export function assertDispatchableHeaders(init: RequestInit): void {
   const source = init.headers;
   if (source === undefined || source === null) return;
-  if (!(source instanceof Headers) && Symbol.iterator in source) init.headers = readPairs(source as Iterable<unknown>);
+  if (!(source instanceof Headers)) init.headers = readHeaders(source);
   platformHeaders(init.headers as HeadersInput).forEach((value, name) => {
     // eslint-disable-next-line no-control-regex
     if (/[\x00-\x08\x0a-\x1f\x7f]/.test(value)) {
@@ -103,9 +102,15 @@ export function assertDispatchableHeaders(init: RequestInit): void {
   });
 }
 
-// A pair that is no list is left for the platform to refuse.
-function readPairs(source: Iterable<unknown>): [string, string][] {
-  return Array.from(source, (pair) => (typeof pair === "object" && pair !== null ? Array.from(pair as Iterable<string>) : pair) as [string, string]);
+// A copy that answers the same every time it is read: a list of pairs or a pair in it may be an iterator that can
+// be read only once, and a property may be a getter.
+function readHeaders(source: unknown): [string, string][] | Record<string, string> {
+  if (typeof source !== "object" || source === null) throw invalidHeaders();
+  if (!(Symbol.iterator in source)) return { ...source };
+  return Array.from(source as Iterable<unknown>, (pair) => {
+    if (typeof pair !== "object" || pair === null || !(Symbol.iterator in pair)) throw invalidHeaders();
+    return Array.from(pair as Iterable<string>) as [string, string];
+  });
 }
 
 // The platform's own error quotes the value it refuses, which is the caller's and may be a secret.
@@ -231,7 +236,7 @@ type RawJson = { readonly rawJSON: string };
 // Absent from a runtime without JSON.rawJSON, where no caller can have made such a value.
 const rawJson = JSON as { rawJSON?: (text: string) => RawJson; isRawJSON?: (value: unknown) => value is RawJson };
 
-function isRawJson(value: unknown): value is RawJson {
+export function isRawJson(value: unknown): value is RawJson {
   return rawJson.isRawJSON?.(value) === true;
 }
 

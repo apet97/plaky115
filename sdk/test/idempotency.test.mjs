@@ -104,8 +104,8 @@ test("every mutation is attempted once and sends only an explicit Idempotency-Ke
 // Only U+0020 to U+007E reaches the wire the same way from every client: fetch sends tab, DEL and
 // U+0080 to U+00FF as single bytes, and other runtimes encode them as UTF-8 or refuse them.
 const refusedKey = error => error instanceof TypeError &&
-  error.message === "idempotencyKey must be printable ASCII (U+0020 to U+007E) and must not be blank";
-const unprintable = ["a\tb", "a\x7fb", "a\u0080b", "aéb", "aĀb", "a\r\nb", "a\0b", "\u{1f600}", "key\n"];
+  error.message === "idempotencyKey must be printable ASCII (U+0020 to U+007E), and must not be blank or have spaces around it";
+const unprintable = ["a\tb", "a\x7fb", "a\u0080b", "aéb", "aĀb", "a\r\nb", "a\0b", "\u{1f600}", "key\n", " a", "a ", " a b "];
 const badKeys = ["", " ", "   ", ...unprintable, 7, true, {}];
 const ids = { spaceId: 1, boardId: 2, itemId: 3, itemCommentId: 4, itemGroupId: 5, itemFileId: 6 };
 
@@ -157,7 +157,7 @@ test("every call that can carry an idempotency key is listed, and each sends a p
   for (const [name, call] of Object.entries(keyedCalls)) {
     const before = seen.keys.length;
     await call(client, { idempotencyKey: `in params ~ ${name}` }, options);
-    await call(client, {}, { ...options, idempotencyKey: " in options " });
+    await call(client, {}, { ...options, idempotencyKey: "in options" });
     assert.deepEqual(seen.keys.slice(before), name.endsWith("dry run") ? [] : [`in params ~ ${name}`, "in options"], name);
   }
   await client.request(rawWrite, { ...options, idempotencyKey: "!~ raw" });

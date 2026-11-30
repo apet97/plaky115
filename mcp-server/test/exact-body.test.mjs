@@ -312,4 +312,11 @@ test("a bounded array reports bad elements at their own index and leaves good on
   assert.deepEqual(issues(Array(21).fill(good)), [""]);
   for (const value of [undefined, null, "text", {}, { 0: good, length: 1 }]) assert.deepEqual(issues(value), [""], String(value));
   assert.deepEqual(z.toJSONSchema(schema, { io: "input" }), z.toJSONSchema(z.array(z.strictObject({ name: z.string().min(1) })).max(20), { io: "input" }));
+  // As a property it is published as the plain array is, and required where that is.
+  const published = wrap => {
+    const array = () => wrap(z.array(z.string()).max(3));
+    return z.toJSONSchema(z.strictObject({ plain: array(), described: array().describe("d"), transformed: array().transform(value => value).describe("d"), optional: array().optional() }), { io: "input" });
+  };
+  assert.deepEqual(published(boundedArray), published(array => array));
+  assert.deepEqual(published(boundedArray).required, ["plain", "described", "transformed"]);
 });

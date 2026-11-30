@@ -242,13 +242,13 @@ API with the shapes, and use the generated schemas when you need the
 contract's literal definition.
 
 The SDK never generates an idempotency key. A key you pass is forwarded as the
-`Idempotency-Key` header, without leading or trailing spaces. It must be
-printable ASCII (U+0020 to U+007E) and not blank: any other key, in a call's
+`Idempotency-Key` header. It must be printable ASCII (U+0020 to U+007E), not
+blank, and without spaces around it, which HTTP drops: any other key, in a call's
 parameters or options, in `client.request` or in a dry run, is refused with a
 `TypeError` that does not quote it, before the request interceptor runs and
 before any request. HTTP itself also allows a tab, DEL and U+0080 to U+00FF in
 a header, but clients do not agree on the bytes they send for them. The same
-rule applies to an `Idempotency-Key` supplied through `headers`, where an empty
+rule applies to an `Idempotency-Key` supplied through `headers`, where a blank
 value removes the header and a value there takes precedence over
 `idempotencyKey`. On 2026-11-29 Plaky was observed not
 to deduplicate on it: two `POST` requests that carried one key created two
