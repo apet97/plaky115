@@ -752,6 +752,8 @@ class OperationMetadataV2Test < Minitest::Test
       [{ property: { "type" => "array", "items" => inside.call("innerId", id) } }, "value items property innerId"],
       [{ property: { "type" => "array", "items" => ids } }, "property value items items"],
       [{ name: "valueId", property: { "$ref" => "#/components/schemas/Body" } }, "property valueId property parentId"],
+      [{ name: "valueId", property: map.call(id) }, "property valueId additionalProperties"], [{ name: "paid", property: id }, "property paid"],
+      [{ name: "valueIds", property: { "type" => "array", "items" => map.call(id) } }, "property valueIds items additionalProperties"],
     ].map { |shape, place| [shape, /#{place} is an ID in a place no surface checks/] }
     {
       "request property child property parentId" => { "$ref" => "#/components/schemas/Body" },
