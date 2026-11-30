@@ -4,6 +4,7 @@ import { test } from "node:test";
 import { promisify } from "node:util";
 import { z } from "zod";
 import metadata from "../../openapi/plaky115-operation-metadata.json" with { type: "json" };
+import { boundedArray } from "../esm/runtime/bounded-array.js";
 import { refuseInexactJson } from "../esm/runtime/exact-json.js";
 import { createPlakyHttpHandler } from "../esm/server/index.js";
 import { rawTools } from "../esm/tools/raw/index.js";
@@ -261,4 +262,54 @@ test("the exact-body check reports the first eight findings in document order wi
   const root = [];
   assert.equal(refuseInexactJson(1e21, { addIssue: issue => root.push(issue.path) }), false);
   assert.deepEqual(root, [[]]);
+});
+
+// Every array the caller supplies whose length no schema limits, filled with elements it refuses up to the default
+// request size. The whole call runs in a child process with a 256 MB heap, which an issue per element exhausts.
+test("an array of elements the tool refuses is refused with at most eight of them reported, whatever its length", { timeout: 120_000 }, async () => {
+  const at = '"spaceId":1,"boardId":2';
+  const plan = (workflowId, input) => ["plaky_plan_mutation", `{"workflowId":"${workflowId}","input":{${at},${input}}}`];
+  const shapes = {
+    "body.subscribedUserIds": ["plaky_create_item", `{${at},"body":{"subscribedUserIds":@}}`, '""'],
+    "body.userIds": ["plaky_override_subscriptions", `{${at},"itemId":3,"body":{"userIds":@,"teamIds":[]}}`, "[]"],
+    "input.userIds": [...plan("items.overrideSubscriptions", '"itemId":3,"userIds":@,"teamIds":[]'), "[]"],
+    "input.body.subscribedUserIds": [...plan("items.create", '"body":{"title":"t","subscribedUserIds":@}'), "[]"],
+    "input.updates": [...plan("items.bulkUpdate", '"updates":@'), "[]"],
+    "input.csvSchema": ["plaky_execute_read_workflow", `{"workflowId":"export.items","input":{${at},"csvSchema":@}}`, "[]"],
+    expand: ["plaky_list_items", `{${at},"expand":@}`, "1"],
+    emails: ["plaky_list_users", '{"emails":@}', "1"],
+  };
+  const entry = new URL("../esm/server/index.js", import.meta.url).href;
+  for (const [path, [name, args, element]] of Object.entries(shapes)) {
+    const program = `const { createPlakyHttpHandler } = await import(${JSON.stringify(entry)});
+      let sent = 0; globalThis.fetch = async () => { sent++; return Response.json({}); };
+      const array = "[" + Array(Math.floor(4_100_000 / ${element.length + 1})).fill(${JSON.stringify(element)}).join(",") + "]";
+      const meta = '{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientInfo":{"name":"t","version":"1"},"io.modelcontextprotocol/clientCapabilities":{}}';
+      const body = '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"${name}","arguments":' + ${JSON.stringify(args)}.replace("@", array) + ',"_meta":' + meta + "}}";
+      const handler = createPlakyHttpHandler(${JSON.stringify(options)});
+      const response = await handler.fetch(new Request("http://localhost/mcp", { method: "POST", body, headers: {
+        host: "localhost", authorization: "Bearer ${token}", "content-type": "application/json", accept: "application/json, text/event-stream",
+        "mcp-protocol-version": "2026-07-28", "mcp-method": "tools/call", "mcp-name": "${name}" } }));
+      const { result } = await response.json();
+      process.stdout.write(JSON.stringify({ sent, status: response.status, isError: result.isError, text: result.content[0].text }));
+      process.exit(0);`;
+    const { stdout } = await promisify(execFile)(process.execPath, ["--max-old-space-size=256", "--input-type=module", "-e", program], { timeout: 30_000 });
+    const { sent, status, isError, text } = JSON.parse(stdout);
+    assert.deepEqual([sent, status, isError], [0, 200, true], path);
+    const reported = text.split(path + (path === "input.updates" ? ":" : ".")).length - 1;
+    assert.ok(reported >= 1 && reported <= 8, `${path}: ${reported} reported in ${text.slice(0, 200)}`);
+  }
+});
+
+test("a bounded array reports bad elements at their own index and leaves good ones and the array's own rules unchanged", () => {
+  const schema = boundedArray(z.array(z.strictObject({ name: z.string().min(1) })).max(20));
+  const issues = value => schema.safeParse(value).error?.issues.map(issue => issue.path.join(".")) ?? [];
+  const good = { name: "n" };
+  assert.deepEqual(schema.parse([good, { name: "m" }]), [good, { name: "m" }]);
+  assert.deepEqual(schema.parse([]), []);
+  assert.deepEqual(issues([good, {}, good, { name: 1 }, { name: "n", extra: 1 }]), ["1.name", "3.name", "4"]);
+  assert.deepEqual(issues(Array(20).fill({})), Array.from({ length: 8 }, (_, index) => `${index}.name`));
+  assert.deepEqual(issues(Array(21).fill(good)), [""]);
+  for (const value of [undefined, null, "text", {}, { 0: good, length: 1 }]) assert.deepEqual(issues(value), [""], String(value));
+  assert.deepEqual(z.toJSONSchema(schema, { io: "input" }), z.toJSONSchema(z.array(z.strictObject({ name: z.string().min(1) })).max(20), { io: "input" }));
 });

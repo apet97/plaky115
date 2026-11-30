@@ -35,7 +35,9 @@ export function buildRawToolModule(op) {
   lines.push(`// AUTO-GENERATED. Source: openapi/plaky115-operation-metadata.json operationId=${camelOp}`);
   lines.push(`import { z } from "zod";`);
   lines.push(`import { request } from "plaky115/runtime/http.js";`);
+  const needsBoundedArray = [...Object.values(op.request?.requiredScalarSchemas ?? {}), ...[...pathParameters, ...queryParameters].map((parameter) => parameter.schema)].some((schema) => schema.type === "array");
   const idImports = [needsInt64Id && "int64Id", op.request?.idArrayProperties?.length > 0 && "int64IdArrays"].filter(Boolean);
+  if (needsBoundedArray) lines.push(`import { boundedArray } from "../../runtime/bounded-array.js";`);
   if (hasJsonBody) lines.push(`import { exactJson } from "../../runtime/exact-json.js";`);
   if (idImports.length > 0) lines.push(`import { ${idImports.join(", ")} } from "../../runtime/ids.js";`);
   if (hasMultipartBody) lines.push(`import { buildFileUploadFormData } from "../../runtime/upload.js";`);
@@ -212,7 +214,8 @@ function zodSchema(schema) {
       default: throw new Error(`unsupported parameter schema type: ${schema.type}`);
     }
   }
-  return applyZodConstraints(result, schema);
+  result = applyZodConstraints(result, schema);
+  return schema.type === "array" ? `boundedArray(${result})` : result;
 }
 
 function applyZodConstraints(expression, schema) {

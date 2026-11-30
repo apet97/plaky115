@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { boundedArray } from "./bounded-array.js";
 
 const MAX_INT64 = 9_223_372_036_854_775_807n;
 const decimal = /^(0|[1-9]\d*)$/;
@@ -11,10 +12,10 @@ export const int64Id = z.union([
   "identifier exceeds signed int64 range",
 );
 
-const int64IdArray = z.array(z.unknown().refine(
+const int64IdArray = boundedArray(z.array(z.unknown().refine(
   (value) => int64Id.safeParse(value).success,
   "identifier must be a non-negative safe integer or a canonical decimal string within signed int64",
-));
+)));
 
 /**
  * Checks the body properties that the operation metadata names as arrays of int64 IDs. An absent

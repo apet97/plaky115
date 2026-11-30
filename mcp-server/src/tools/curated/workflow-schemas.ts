@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { boundedArray } from "../../runtime/bounded-array.js";
 import { refuseInexactJson } from "../../runtime/exact-json.js";
 import { int64Id } from "../../runtime/ids.js";
 import { workflowRegistry, type WorkflowId as RegistryWorkflowId } from "./workflow-registry.js";
@@ -71,7 +72,7 @@ const itemSearchInputSchema = entityInput(["space", "board"], {
   limit: z.number().int().positive().max(1000).describe("Maximum items to scan.").optional(),
   cursor: cursorSchema.optional(),
 });
-const subscriberIds = z.array(int64Id);
+const subscriberIds = boundedArray(z.array(int64Id));
 const subscriberSet = subscriberIds.transform(ids => [...new Set(ids)]);
 const itemCreateBodySchema = z.strictObject({
   title: z.string().describe("Item title.").optional(),
@@ -98,7 +99,7 @@ const commentThreadInputSchema = entityInput(["space", "board", "item"], {
   limit: z.number().int().nonnegative().describe("Maximum comments to return.").optional(),
 });
 const exportItemsInputSchema = entityInput(["space", "board"], {
-  csvSchema: z.array(z.strictObject({ name: z.string().min(1), key: z.string().optional() })).optional(),
+  csvSchema: boundedArray(z.array(z.strictObject({ name: z.string().min(1), key: z.string().optional() }))).optional(),
   format: z.enum(["jsonl", "csv"]).describe("Export format.").optional(),
   maxItems: z.number().int().positive().describe("Maximum items in one export chunk.").optional(),
   maxBytes: z.number().int().positive().describe("Maximum UTF-8 bytes in one export chunk, capped at 128 KiB.").optional(),

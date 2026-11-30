@@ -1,10 +1,11 @@
 // AUTO-GENERATED. Source: openapi/plaky115-operation-metadata.json operationId=listUsers
 import { z } from "zod";
 import { request } from "plaky115/runtime/http.js";
+import { boundedArray } from "../../runtime/bounded-array.js";
 import type { McpToolDefinition } from "../../runtime/types.js";
 
 const args = z.strictObject({
-  emails: z.array(z.string()).refine((value) => new Set(value).size === value.length, "must contain unique items").describe("If provided, you will get list of users filtered for the provided emails").optional(),
+  emails: boundedArray(z.array(z.string()).refine((value) => new Set(value).size === value.length, "must contain unique items")).describe("If provided, you will get list of users filtered for the provided emails").optional(),
   status: z.enum(["ACTIVE","PENDING","INACTIVE"]).describe("If provided, you will get list of users filtered for the provided status").optional(),
   type: z.enum(["OWNER","ADMIN","MEMBER","VIEWER"]).describe("If provided, you will get list of users filtered for the provided type").optional(),
   page: z.number().int().min(1).max(2147483647).describe("Page number.").optional(),
