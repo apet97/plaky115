@@ -162,10 +162,13 @@ request, with a `TypeError`, in a JSON body or dry-run plan (string values and
 property names), a request path or path segment, a query name or value, and a
 raw string body. An upload file name is refused with `UploadValidationError`.
 Use `text.toWellFormed()` first if replacing the surrogate is what you want.
-A `Blob` lower-cases its whole media type, so an upload `contentType` is sent in
-lower case, the value of a parameter included. One with a character outside
-printable ASCII is refused with `UploadValidationError`
-(`invalid-media-type`), because the multipart part would otherwise be sent as
+`itemFiles.upload` sends the file with the media type in `contentType`, or with
+the type of the `Blob` when none is given. A `Blob` lower-cases its whole media
+type, so it is sent in lower case, the value of a parameter included. A
+`contentType` with a character outside printable ASCII is refused with
+`UploadValidationError` (`invalid-media-type`), because the multipart part would
+otherwise be sent as `application/octet-stream`. A `Blob` built with such a type
+has none, so a file uploaded without `contentType` is then sent as
 `application/octet-stream`. Spaces around the `;` of
 a parameter are optional, and one spelling is sent: `text/plain ; charset=utf-8`
 goes out as `text/plain;charset=utf-8`.

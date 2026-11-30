@@ -271,6 +271,26 @@ test("the cost of judging a media type grows with its length and no faster", () 
   assert.ok(performance.now() - started < 1_000);
 });
 
+test("a given contentType is sent or refused, never dropped", async () => {
+  const parts = [];
+  const client = clientWith(async (_url, init) => {
+    parts.push(/^content-type: (.*)\r$/im.exec(await new Response(init.body).text())?.[1]);
+    return json({ id: 7 }, 201);
+  });
+  const upload = (contentType, type = "image/png") =>
+    client.itemFiles.upload({ spaceId: 1, boardId: 2, itemId: 3, file: new Blob(["x"], { type }), fileName: "a.txt", contentType });
+  await upload("text/plain");
+  await upload("Text/CSV; header=Present");
+  await upload(undefined);
+  await upload(undefined, "");
+  assert.deepEqual(parts, ["text/plain", "text/csv;header=present", "image/png", "application/octet-stream"]);
+  // String.prototype.trim also removes these, so they must be refused before it runs.
+  for (const contentType of ["", " ", "text", null, "\u00a0text/plain", "text/plain\ufeff", "text/plain;\u2003a=b", "text/plain;a=b\u00a0", "text/plain\n"]) {
+    await assert.rejects(upload(contentType), { name: "UploadValidationError", code: "invalid-media-type", path: "contentType" }, JSON.stringify(contentType));
+  }
+  assert.equal(parts.length, 4);
+});
+
 test("optional spaces around the ; of a media type parameter are accepted and one spelling is sent", async () => {
   const parts = [];
   const client = clientWith(async (_url, init) => {

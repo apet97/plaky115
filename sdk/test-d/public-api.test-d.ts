@@ -234,7 +234,7 @@ expectType<Promise<ItemGroupShape[]>>(client.itemGroups.listAll(groupIteratorPar
 
 const fileListParams = { spaceId: 1, boardId: 2, itemId: 3 } satisfies ItemFileListParams;
 const fileGetParams = { ...fileListParams, itemFileId } satisfies ItemFileGetParams;
-const fileUploadParams = { ...fileListParams, file: new Blob(["x"]), fileName: "x.txt" } satisfies ItemFileUploadParams;
+const fileUploadParams = { ...fileListParams, file: new Blob(["x"]), fileName: "x.txt", contentType: "text/plain" } satisfies ItemFileUploadParams;
 const fileUpdateBody = { name: "renamed.txt", description: "Current" } satisfies ItemFileUpdateBody;
 const fileUpdateParams = { ...fileGetParams, body: fileUpdateBody } satisfies ItemFileUpdateParams;
 const fileDeleteParams = { ...fileGetParams, idempotencyKey: "key" } satisfies ItemFileDeleteParams;

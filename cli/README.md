@@ -242,7 +242,10 @@ parameter, or the request path) and never prints the value, and the exit status
 is 1. `--idempotency-key` and the upload `--content-type` accept printable
 ASCII only (U+0020 to U+007E). `--content-type` follows the SDK's rule: the
 type and the parameter names are lower-cased, the spaces around them are
-dropped, and every parameter is sent in the order and with the value given.
+dropped, and every parameter is sent in the order and with the value given. (The
+SDK and the MCP server send the file as a JavaScript `Blob`, which lower-cases
+that value as well.) A value that is not `type/subtype` with `;name=value`
+parameters, such as `text`, `attachment` or `text/plain;`, is refused.
 
 ## Exit Status and Errors
 

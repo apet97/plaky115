@@ -214,7 +214,7 @@ dot segment, a slash or backslash, a control character, or a `name` over 255
 UTF-8 bytes is rejected before any request.
 `contentType` must be a media type (`type/subtype` with optional
 `;name=value` parameters) in printable ASCII, U+0020 to U+007E, once
-whitespace around it is trimmed. A JavaScript Blob carries it and lower-cases
+the spaces around it are trimmed. A JavaScript Blob carries it and lower-cases
 all of it, the value of a parameter included. Any other character, such as the `é` in
 `text/plain; name="café"`, is refused in preflight as an invalid media type
 (`code: "invalid-media-type"`, `path: "contentType"`, `attempted: false`)

@@ -88,7 +88,8 @@ export function validateUploadFileName(fileName: unknown): string {
 
 export function normalizeUploadMediaType(contentType: unknown): string {
   if (contentType === undefined) return DEFAULT_CONTENT_TYPE;
-  if (typeof contentType !== "string" || contentType.length === 0 || hasControlCharacter(contentType)) {
+  // The rule precedes trim(), which would drop a Unicode space instead of refusing it.
+  if (typeof contentType !== "string" || !/^[\x20-\x7e]+$/.test(contentType)) {
     throw new UploadValidationError("invalid-media-type", "contentType", "contentType must be a valid media type.");
   }
   const segments = splitMediaType(contentType.trim());
@@ -158,7 +159,7 @@ export function validateBlobUpload(file: Blob, fileName: string | undefined, con
     throw new UploadValidationError("invalid-filename", "file", "file must be a Blob.");
   }
   const name = validateUploadFileName(fileName === undefined ? ("name" in file ? file.name : "blob") : fileName);
-  const mediaType = normalizeUploadMediaType(contentType ?? (file.type || undefined));
+  const mediaType = normalizeUploadMediaType(contentType === undefined ? file.type || undefined : contentType);
   if (file.size > MAX_UPLOAD_BYTES_HARD_CEILING) {
     throw new UploadValidationError("upload-too-large", "file", `Decoded upload exceeds the configured limit of ${MAX_UPLOAD_BYTES_HARD_CEILING} bytes.`);
   }
