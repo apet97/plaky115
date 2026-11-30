@@ -159,6 +159,12 @@ caller-supplied `params.idempotencyKey` takes precedence over the per-request
 manage a stable request identifier explicitly. `[toolkit]`
 (`sdk/test/idempotency.test.mjs`)
 
+The SDK refuses an idempotency key that is blank or not printable ASCII
+(U+0020 to U+007E) before the request interceptor and any request, and a header
+that HTTP cannot carry before fetch is called, so neither is reported as a
+write in doubt. `[toolkit]` (`sdk/test/idempotency.test.mjs`,
+`sdk/test/client.test.mjs`, `sdk/test/formal-preflight.test.mjs`)
+
 The CLI accepts an `--idempotency-key` of printable ASCII only (U+0020 to
 U+007E) and refuses any other value before any request. The check runs
 before the command itself, so before a `--dry-run` plan as well, though the
@@ -168,7 +174,8 @@ Go would otherwise rewrite a non-ASCII parameter in another form. `[toolkit]`
 (`cli/internal/cli/malformed_text_test.go`,
 `cli/internal/plakydx/malformed_text_test.go`,
 `cli/internal/plakysdk/text_test.go`) The SDK and the MCP server refuse an
-upload media type with a character outside printable ASCII as well.
+upload media type with a character outside printable ASCII as well, and accept
+spaces before the `;` of a parameter.
 `[toolkit]` (`sdk/test/item-files.test.mjs`,
 `mcp-server/test/formal-results.test.mjs`)
 

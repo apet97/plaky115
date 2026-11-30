@@ -102,6 +102,16 @@ structured data, which the corpus does not cover:
   "only an exact envelope word is exempt: free text, other positions and an ID
   equal to the key are still redacted", "the envelope vocabulary holds every
   property name and enum value the tool output schemas declare")
+- The words that the SDK and the MCP server write into a receipt or an error
+  themselves are exempt in the same way: an operation ID in `operation`, the
+  property name of a target ID, the name of an error class, the property names
+  of an API problem and of its violations, and the problem family. A target
+  ID's value, a message, a label and an error code the API sent are redacted as
+  before. (`sdk/test/configured-key.test.mjs`: "a receipt keeps an operation
+  ID, a target-ID name and an error name that equal a configured key, and
+  redacts everything else", "an API error keeps its own problem and violation
+  names and its family when a key equals one, and redacts every value";
+  `mcp-server/test/formal-envelope.test.mjs`)
 - The Go client has no such walk. It redacts error text, and the `errorLabel`
   and violation strings after decoding them. A number in the CLI's JSON error
   envelope is never altered; the response body quoted in `message` is text,

@@ -185,7 +185,10 @@ Controls:
   remote bind is explicitly enabled, at least one allowed hostname is named,
   unauthenticated mode is off and the static token has 32 characters or more.
   A programmatic `tokenVerifier` satisfies the last condition without any
-  strength check, so its strength is the integrator's responsibility.
+  strength check, so its strength is the integrator's responsibility. A
+  verifier that throws or rejects refuses the request, and one still pending
+  when its caller disconnects is no longer awaited: nothing is dispatched and
+  its later answer is ignored. The listener sets no deadline of its own for it.
 - The token is at least 16 printable ASCII characters and is compared in
   constant time over SHA-256 digests. Exactly one authentication mode can be
   configured; zero or several fail before the listener exists. Unauthenticated
@@ -198,12 +201,13 @@ Controls:
   before any tool runs. `--max-body-bytes` or the programmatic
   `maxRequestBodySize` sets the limit, up to 35 MiB. Header, request and
   keep-alive timeouts are 15, 120 and 5 seconds.
-- A body over the limit is answered `413` with `Connection: close`, and
-  nothing is dispatched. What happens to the rest of the upload depends on
-  whether the request passed the route, `Host`, `Origin` and authentication
-  checks:
+- A request refused while its body is still arriving is answered with
+  `Connection: close`, and nothing is dispatched: `413` for a body over the
+  limit, `415` for a media type other than JSON, `405` for a method other than
+  `POST`. What happens to the rest of the upload depends on whether the request
+  passed the route, `Host`, `Origin` and authentication checks:
   - If it did, the listener keeps the connection open so the caller can read
-    the `413` instead of a connection reset. It reads the remaining body and
+    the status instead of a connection reset. It reads the remaining body and
     drops it without buffering, and closes when the body ends, the caller
     closes, more than 64 MiB (`MCP_HTTP_REFUSED_BODY_DISCARD_BYTES`) has been
     dropped, or 30 seconds (`MCP_HTTP_REFUSED_BODY_DISCARD_MS`) have passed.
@@ -224,8 +228,8 @@ Controls:
     `tokenVerifier` is called for a declared over-limit request that carries a
     well-formed bearer; its answer decides only whether the body is discarded.
 
-  This bounded discard follows the `413` only; no other status keeps a
-  connection open for it.
+  This bounded discard is the only wait of its kind: a request refused before
+  it is authenticated gets none, whatever its status.
   (`mcp-server/test/http-body-limit.test.mjs`,
   `mcp-server/test/formal-http.test.mjs`)
 - Rejections are fixed strings. Responses, the startup line and errors never

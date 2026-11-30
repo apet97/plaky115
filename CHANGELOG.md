@@ -3,19 +3,220 @@
 All notable user-visible changes are recorded here. The project follows
 semantic versioning from `0.2.0` onward.
 
-## Unreleased
+## [2.0.0] - unreleased
+
+A major release. Several request bodies that earlier versions sent are now
+refused before any request, some TypeScript types changed, the CLI reports API
+failures with new exit statuses, and MCP tool annotations changed. Read
+"Breaking changes" before upgrading from 1.x.
+
+### Breaking changes
+
+SDK (`plaky115`):
+
+- `client.items.updateField` requires `value` in its body, and
+  `client.items.overrideSubscriptions` and its plan normalizer require both
+  `userIds` and `teamIds`. The types make them required and a missing one
+  throws a `TypeError` before any request, in a dry run too. The live API
+  clears the field or removes every subscriber when the property is omitted;
+  pass `null` or `[]` to do that on purpose.
+- A JSON request body or dry-run plan is rejected with a `TypeError` before
+  any request when JSON would send part of it as `null`: `NaN`, `Infinity`, an
+  invalid `Date`, or `undefined`, a function or a symbol as an array element
+  (sparse-array holes included). `bulkUpdateItems` reports such an update as
+  failed and unattempted. A body nested a few thousand levels deep is rejected
+  with a `RangeError`.
+- Text that is not well-formed Unicode (an unpaired surrogate) is refused
+  before any request, on reads as well as writes: in a JSON body or dry-run
+  plan (string values and property names), a raw string body, a request path,
+  a query name or value, and an upload or rename file name. The surfaces used
+  to disagree on what reached the API. An upload media type with a character
+  outside printable ASCII is refused instead of being sent as
+  `application/octet-stream`.
+- Response types accept values the contract does not list. `UserShape.status`,
+  `ShortUserShape.type`, a board field's `type` and the enums inside field
+  configurations are typed as the known values or any other string, so an
+  exhaustive `switch` needs a default branch.
+- `problem.family` is `"domain"` for Plaky's
+  `{errorCode, errorLabel, message, status}` error body, and `"validation"`
+  now requires `violations`. `NormalizedProblemFamily` gains the member.
+- `ItemShape.deleted`, `ItemFileShape.description` and a comment's `updatedAt`
+  admit `null`, as the live API returns them. `BoardShape.defaultValues` and
+  `UserShape.details` are typed.
+- Errors no longer keep a `cause` that carries unchecked values: page and array
+  contract errors drop it, and a cause that quotes a credential or holds
+  object-valued properties is replaced by a redacted copy. `requestId` is
+  redacted.
+- `.` and `..` are rejected as upload and rename file names, and an inherited
+  `Content-Type` header is ignored on multipart uploads.
+- `client.options.apiKey` is a provider function, also for a client configured
+  with a string, so the key does not appear when the client, a resource or an
+  options object is inspected, logged, serialized, cloned or spread. Call it to
+  read the key. The declared type is unchanged.
+- Every promise-returning method reports an invalid ID or other pre-network
+  refusal as a rejection. Thirteen methods, among them `items.get`,
+  `spaces.get`, `boards.get` and `client.request`, used to throw
+  synchronously, so a `.catch()` handler never ran.
+- Binary data (a typed array, `DataView`, `Buffer`, `SharedArrayBuffer`, `Blob`
+  or `File`, at the root or nested) is refused as a JSON body instead of being
+  sent as an object of numbered keys or as `{}`. A root `ArrayBuffer` or `Blob`
+  passed to `client.request` is still sent as raw bytes.
+- An object that JSON sends as `{}` although it holds something is refused as
+  well: a `Map`, `Set`, `WeakMap`, `RegExp`, `Error`, `Promise` or stream, an
+  instance whose state is private, and the like, at the root or nested, in a
+  dry-run plan too. A property whose value is `undefined`, a function or a
+  symbol is still left out, as JSON leaves it out.
+- A header that HTTP cannot carry (a control character, or a character above
+  U+00FF) is refused with a `TypeError` that does not quote its value, after
+  the request interceptor and before fetch is called. It used to fail inside
+  fetch, after the write had been reported as started.
+- `idempotencyKey` must be printable ASCII (U+0020 to U+007E) and not blank.
+  Any other value, an empty string included, is refused with a `TypeError`
+  that does not quote it, before the interceptor and before any request, in a
+  dry run too. The same rule applies to an `Idempotency-Key` given through
+  `headers`. Other characters used to reach the wire as single Latin-1 bytes.
+
+CLI (`plaky115`):
+
+- Exit status `3` means the API request failed with no write left in doubt.
+  Exit status `4` means a write was started and its outcome is unconfirmed.
+  Both were `1` before; `1` remains for usage, validation, configuration and
+  local I/O errors. `items-bulk-update` reports the worst outcome among its
+  entries: `4` when any entry is ambiguous, `3` when the API rejected at least
+  one and none is ambiguous, `1` when an entry was invalid or the run was
+  cancelled between entries. A status of `1` or `3` does not mean nothing was
+  written; the report rows say which entries completed.
+- Raw commands check `--body` against the operation's body schema before any
+  request: required properties, types, string lengths counted in code points,
+  int64 IDs, arrays of IDs, and the upload file-name rule for a renamed file.
+  `raw update-item-field` requires `value` and `raw override-subscriptions`
+  requires both arrays. `items-bulk-update` checks its whole input file before
+  the first write, and a curated `--dry-run` fails exactly as execution would.
+- Integer flags accept only canonical decimal digits (`0x10`, `+5`, `1e3` and
+  `05` are refused). Raw commands refuse an undocumented `expand` value and a
+  `page` or `pageSize` outside the documented `int32` range before sending.
+- A JSON body, a bulk-update entry or a flag value that is not well-formed
+  Unicode (an unpaired surrogate escape or invalid UTF-8) is refused before
+  any request with exit status 1. It used to be sent with U+FFFD or as
+  percent-encoded bytes. `--idempotency-key` and the upload `--content-type`
+  accept printable ASCII only, and a header value with a control character
+  fails before dispatch with exit status 1 instead of 4.
+- A JSON number outside the range of a double (`1e400`, `-1e999`) in a body
+  or bulk-update entry is refused before any request, as the SDK and MCP
+  refuse it. The API accepted `{"value":1e400}` for a number field on
+  2026-11-29 and then answered a read of that item and later field writes to
+  it with HTTP 500; `docs/api-behavior.md` records the observation.
+- An empty value of a flag that can be repeated (`--emails ""`, `--expand ""`,
+  `--user-id ""`) is refused, so an unset shell variable cannot stand for "no
+  filter" or "no subscribers". An empty value of a text flag is refused as
+  well, where it used to be read as "not given": `--idempotency-key`,
+  `--filename`, `--content-type`, `--ranking`, `--server-url`, `--timeout`,
+  `--user-agent`, `find --query` and `doctor --api-key` among them. `find`
+  checks `--page`, `--page-index` and `--limit` for every `--type`.
+- `items-export --format csv` no longer prints a `fields` column holding the
+  raw JSON of every field. The per-field columns remain, and the output now
+  matches the SDK's byte for byte on the shapes
+  `scripts/test-cross-surface-csv.mjs` compares.
+- `plaky115 raw <unknown>` fails with `unknown command` instead of printing
+  help with exit status 0.
+- `--file` refuses a FIFO or other non-regular path, and `.` or `..` as an
+  upload file name.
+
+MCP (`plaky115-mcp`):
+
+- `plaky_update_item_field` requires `value` and `plaky_override_subscriptions`
+  requires `userIds` and `teamIds`. Subscriber arrays must hold int64 IDs, a
+  renamed file `name` follows the upload file-name rule (at most 255 UTF-8
+  bytes), and a JSON number that overflows to `Infinity` (such as `1e999`) is
+  refused by write tools before any request.
+- Tool annotations follow the MCP definitions. `destructiveHint` is `true` for
+  13 of the 17 writes and `false` only for the four that add a record.
+  `idempotentHint` is `false` for `plaky_move_item_to_group` and
+  `plaky_update_item_comment`, whose repeats were observed to change `ranking`
+  and `updatedAt`. The destructive scope and the confirmation requirement
+  still cover the same six operations.
+- A tool refuses a body with an own `__proto__` key instead of sending it
+  without that key, and refuses a body integer outside the safe-integer range
+  (including integer-valued doubles such as `1e21`) instead of sending a
+  rounded value. Send a decimal string where the API accepts one.
+- A mode and scope selection that mounts no tool (`--mode curated` without
+  `--scope read`, or `--scope destructive` alone) is a usage error, on the
+  command line and in `buildServer`, `createPlakyHttpHandler` and
+  `startPlakyHttpServer`. It used to start a server with an empty tool list.
+- The bundled skills are served only with curated tools, not in
+  `--mode generated`.
+
+### Added
 
 - Cover all 35 public Plaky operations (18 GETs and 17 writes): move items
   between groups, read or replace subscribers, set initial user and team
   subscribers at creation, and include `DEPENDENCY` attribute scheduling types.
-- Reconcile 8 live-verified nullable response fields (`UserDetails.*`,
-  `ItemAttributeDefinition.description`, `NumberConfiguration.customUnitValue`)
-  in the OpenAPI 3.1 overlay and narrow discriminated attribute definitions.
+- MCP: an authenticated, stateless Streamable HTTP transport
+  (`plaky115-mcp --transport http`). It binds to loopback by default, requires
+  `PLAKY115_MCP_HTTP_TOKEN` or a programmatic `tokenVerifier`, checks `Host`
+  and `Origin`, serves one request at a time on each connection (a pipelined
+  request gets HTTP 400 and is never dispatched), and waits up to 10 seconds
+  for in-flight requests on shutdown so a dispatched write still returns its
+  receipt. `--max-body-bytes <num>` sets the request body limit (1 to
+  36700160 bytes, default 4194304).
+- MCP: two bundled SEP-2640 skills, and read-only `plaky://docs/*` resources.
+- MCP: `includeRaw: true` on the 22 raw tools that compact their result adds
+  the full API payload, bounded at 128 KiB.
+- MCP: an API tool error carries the Plaky `label` and up to 8 bounded
+  `violations`.
+- CLI: the `--json` error envelope adds `attempted` and `mayHaveCommitted` once
+  a write was started, `code`, `label` and up to 100 `violations` from the
+  API's error body, and `continuation` for a truncated `items-export`. For an
+  incomplete bulk update it always carries `incomplete`, `total`, `attempted`
+  and `mayHaveCommitted`, and the report prints an invalid `itemId` as given.
+- One `description` per operation in the contract reaches the operation
+  metadata, the raw MCP tool description, raw CLI long help and the bundled
+  docs index. It states what a caller must know before a write, such as a
+  cascade or a value that clears data.
+- The operation metadata names body properties that are arrays of int64 IDs
+  (`request.idArrayProperties`) and stored file names
+  (`request.fileNameProperties`); the raw MCP and raw CLI generators enforce
+  both, and each stops on a `request` descriptor key that is not classified
+  for it in `scripts/lib/codegen-common.mjs`.
+- `docs/api-behavior.md` labels every statement as documented, observed live
+  (with its date), toolkit policy or unverified, and records the observed
+  write repeats behind each `idempotentHint`.
+- `npm run live:sweep` exercises field, comment and reaction writes on the API,
+  SDK, CLI and MCP surfaces, and a curated dry run followed by one explicit
+  execution on the SDK, CLI and MCP surfaces.
+
+### Changed
+
 - Migrate MCP to `@modelcontextprotocol/server@2.4.0`, protocol revision
   `2026-07-28`, and native Zod 4; remove Bun, legacy MCP v1 dependencies,
   `plaky_execute_workflow`, and the duplicate `plaky_workspace_context.value`
-  alias. Expose 6 curated and 35 raw tools (41 total) plus read-only
-  `plaky://docs/*` resources.
+  alias. Expose 6 curated and 35 raw tools (41 total).
+- Widen response fields in the OpenAPI 3.1 overlay where the documented
+  contract is narrower than the API (`UserDetails.*`,
+  `ItemAttributeDefinition.description`,
+  `NumberConfiguration.customUnitValue`, a file's `description`, a comment's
+  `updatedAt`), accept `DEPENDENCY` as an item field type, and narrow
+  discriminated attribute definitions. `docs/api-behavior.md` states which of
+  these were observed live.
+- Build the SDK and MCP with TypeScript `7.0.2` on Node.js, bump Go to
+  `1.26.11` (clearing all Go stdlib and npm audit vulnerabilities), retry
+  transient GETs in the Go CLI, protect CSV headers and string cells, and
+  require PowerShell `7.2+` for atomic Windows binary replacement with
+  verified backup recovery.
+- SDK: every optional input accepts an explicit `undefined` under
+  `exactOptionalPropertyTypes`, and the published declarations resolve in a
+  Node-only TypeScript project without the DOM library.
+- `plaky115-mcp --help` prints usage and exits 0 even beside an invalid flag.
+- CLI: an uploaded file's name is written as `filename="…"` in UTF-8, the form
+  `fetch` writes, instead of `filename*=`. Both spellings stored the same name
+  when probed on 2026-11-29; the three surfaces now send the same bytes.
+- CLI: under `--json` every stderr line is one JSON object, including the
+  `--api-key` deprecation warning. The flag stays deprecated in 2.0.0 and will
+  be removed in a later major release.
+- Split npm OIDC release publication into isolated build and publish jobs.
+
+### Fixed
+
 - Bind MCP mutation receipts to the transport dispatch boundary (delivering
   completed receipts on raw success, classifying oversized HTTP 400 as definite
   failure, validating canonical created IDs, and binding upload plans by digest
@@ -25,14 +226,98 @@ semantic versioning from `0.2.0` onward.
   `PlakyUnexpectedStatusError` / Go `*UnexpectedStatusError`, suppress reflected
   signed download URLs on transport/decode errors, redact `PlakyApiError`
   serialization, and support resumable CSV `csvSchema` continuation.
-- Build the SDK and MCP with TypeScript `7.0.2` on Node.js, bump Go to
-  `1.26.11` (clearing all Go stdlib and npm audit vulnerabilities), retry
-  transient GETs in the Go CLI, harden stdin cancellation, protect CSV headers
-  and string cells, and require PowerShell `7.2+` for atomic Windows binary
-  replacement with verified backup recovery.
+- MCP: the HTTP listener answers `TRACE` with 405 and `Allow: POST` instead of
+  500, and answers an error in the body of the request it belongs to.
+- MCP HTTP: a caller that is still uploading reads the status it is refused
+  with: `413` for a body over the limit, `415` for a media type and `405` for
+  a method. Before, most attempts ended in a connection reset. For an admitted
+  caller the listener discards up to 64 MiB of the remaining body for up to 30
+  seconds before closing. A request refused before admission (Host, Origin or
+  bearer token) is still closed at once, with none of its body read.
+- MCP HTTP: a programmatic `tokenVerifier` that never settles no longer holds
+  its request, or a shutdown, after the caller disconnects, and one that throws
+  can no longer end the process when the caller then disconnects.
+- MCP: judging a tool body for exactness takes time and memory linear in the
+  body. A body inside the size limit could take seconds or exhaust the heap.
+- MCP: when `items.updateFields` or `items.bulkUpdate` stops on a Plaky API
+  error, the tool error carries that error's `status`, `code`, `label` and
+  bounded `violations`. Receipts are unchanged.
+- MCP: a raw tool accepts `null` in an optional response array, so a completed
+  write is no longer reported as ambiguous without its ID; the `outputSchema`
+  of 11 tools allows `null` there.
+- The metadata generator rejects an unknown `x-plaky115-*` extension or an
+  unknown key inside one, and the metadata loader enforces the method-bound
+  scope, hint and confirmation rules and the 35-operation inventory. It also
+  stops on a parameter or schema keyword, or a second request media type, that
+  the metadata does not carry, instead of dropping it. The six operations with
+  the destructive scope and the two MCP hint sets are pinned by tests.
+- The CLI generator stops on a parameter keyword the generated Go would not
+  enforce and enforces a required query parameter; both generators stop on a
+  parameter outside path and query or with an unsupported `style` or `explode`.
+  The generated CLI sends an optional parameter given as `""` or `0` where its
+  schema admits the value; no current operation has one.
+- CLI: `--file -` uploads honour cancellation and timeouts while reading
+  stdin; `--json` errors keep the JSON envelope when argument parsing fails
+  first; `find --type item` matches integer field values of one million or
+  more; `items-export` counts pages read toward its 10,000-page valve, so
+  `--page` can resume beyond page 10,000; a failed per-field response check
+  exits `3`.
+- SDK, MCP: an upload media type with spaces before the `;` of a parameter
+  (`text/plain ; charset=utf-8`) is accepted and sent as
+  `text/plain;charset=utf-8`.
+- The PowerShell installer tests archive entry names for a NUL character. The
+  earlier check looked for the two characters `\0`, so it refused an entry
+  such as `tools\0.9` and let a real NUL through.
+
+### Security
+
+- The configured API key is redacted by exact value, whatever its shape, in
+  SDK errors and diagnostics, MCP tool results and CLI error output: trimmed,
+  at least 8 characters, matched as written and as JSON escapes it, before the
+  `plk_` pattern. Structured data is redacted as decoded values, so an ID that
+  merely contains the digits of a digits-only key stays exact in mutation
+  receipts and plan inputs; a value equal to the key is replaced.
+  `security/plaky-api-key-grammar.md` states the rule and
+  `test/fixtures/security/plaky-configured-key-cases.json` holds both toolkits
+  to the same cases.
+- SDK: an invalid API key and rejected response bodies stay out of error
+  messages, stacks and `util.inspect` output.
+- SDK: a request's own errors and request ID are redacted with its key however
+  many keys the process has seen. The context-free `redact` and `redactRecord`
+  functions know the 64 most recently used keys. `redactRecord` accepts
+  `keepNames` and `keepValues` for a caller's own constants.
+- SDK: each write guard judges the one serialization that is sent, so a getter
+  or `toJSON` cannot pass the check with one body and send another.
+- SDK, MCP: a configured key that equals one of the toolkit's own constants (a
+  word of the tool result envelope such as `receipts` or `completed`, an
+  operation ID, a target-ID property name, an error class name or one of the
+  server's own error codes) no longer hides the outcome of a write or turns
+  that field of a receipt into the redaction marker. Target-ID values,
+  messages and API error codes are still redacted.
+- An `Idempotency-Key` header is passed through but never generated, and the
+  help and docs state that Plaky does not deduplicate on it: two requests with
+  one key created two comments on 2026-11-29. Writes stay single-attempt.
+
+### Verification
+
 - Add TLA+/TLC 2.19 formal verification models (`MutationReceipts` and
-  `InstallerReplacement`) wired into `npm run verify:formal` and `npm run verify`,
-  and split npm OIDC release publication into isolated build and publish jobs.
+  `InstallerReplacement`) wired into `npm run verify:formal` and
+  `npm run verify`: 14 invariants, each with negative controls that must
+  violate it, and coupled traces that run the same cases against the SDK, the
+  MCP server and both installers. `MutationReceipts` also covers MCP HTTP
+  admission, a second request on one connection, client disconnect and
+  delivery of the result to the wire. The results are bounded model checking,
+  not a proof of the implementation.
+- Several `npm run verify:formal` runs can share a machine: each model-checker
+  run has its own Java temp directory and the trace stage holds a lock.
+- `npm run examples:check` type-checks the SDK examples and README code
+  blocks, and `npm run package:consumer-smoke` compiles a strict consumer
+  under `node16`, `nodenext` and `bundler` resolution, with
+  `exactOptionalPropertyTypes` and without the DOM library.
+- A cross-surface parity test holds raw MCP and the raw CLI to the same accept
+  or reject decision and the same JSON text for each probed body. Every
+  difference is a declared class with a reason and a pinned row list, the test
+  fails on an undeclared one, and `cli/README.md` lists the classes.
 
 ## [1.0.14] - 2026-09-06
 
