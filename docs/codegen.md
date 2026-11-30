@@ -65,6 +65,13 @@ may carry only the two schema extensions, `x-plaky115-evidence` and
 `OPERATION_EXTENSIONS` or `SCHEMA_EXTENSIONS` in the generator together with
 the code that reads it. (`scripts/test-operation-metadata-v2.rb`)
 
+A request body may use only the keywords in `BODY_KEYS`, at every depth. The
+surfaces check a required string, IDs, arrays of IDs and file names, and leave
+the rest of a body to the API. Composition (`allOf`, `anyOf`, `oneOf`, `not`),
+`additionalProperties: false`, a list of types, a boolean schema, or a range on
+an ID stops generation, because it could hide an ID, a required property or a
+value the contract excludes. (`scripts/test-operation-metadata-v2.rb`)
+
 `scripts/lib/operation-metadata.mjs`, the loader the MCP, CLI and docs-index
 generators read the metadata through, holds the same method-bound rules when
 it reads the file: known distinct scopes, `readOnly` exactly for `GET`,

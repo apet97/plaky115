@@ -683,7 +683,60 @@ class OperationMetadataV2Test < Minitest::Test
     } } } }
     _stdout, stderr, status = run_generator_document(spec)
     refute status.success?
-    assert_match(/parameter title .*const/, stderr)
+    assert_match(/request property title has unsupported keyword const/, stderr)
+  end
+
+  # The surfaces read a body by its properties, their types and the required list.
+  # A shape that states one of those elsewhere would be dropped without a word.
+  def test_a_request_body_shape_the_metadata_does_not_carry_stops_generation
+    id = { "type" => "integer", "format" => "int64" }
+    body = lambda do |property: nil, root: {}|
+      spec = fixture("metadata-json.yaml")
+      spec["components"]["schemas"]["Node"] = { "type" => "object", "properties" => { "child" => { "$ref" => "#/components/schemas/Node" } } }
+      spec.dig("paths", "/fixture/widgets/{widgetId}", "post")["requestBody"] = { "content" => { "application/json" => { "schema" => {
+        "type" => "object", "properties" => { "value" => property || {} }
+      }.merge(root) } } }
+      spec
+    end
+    composed = %w[allOf anyOf oneOf].to_h { |keyword| [keyword, [id]] }
+    refused = composed.flat_map do |keyword, schemas|
+      [
+        [{ property: { keyword => schemas } }, /property value has unsupported keyword #{keyword}/],
+        [{ property: { "type" => "array", "items" => { keyword => schemas } } }, /property value items has unsupported keyword #{keyword}/],
+        [{ property: { "type" => "array", "items" => id, keyword => schemas } }, /property value has unsupported keyword #{keyword}/],
+        [{ property: { "type" => "object", "properties" => { "inner" => { keyword => schemas } } } }, /property value property inner has unsupported keyword #{keyword}/],
+        [{ root: { keyword => [] } }, /request has unsupported keyword #{keyword}/],
+      ]
+    end
+    refused += %w[not maxProperties patternProperties propertyNames dependentRequired dependentSchemas if].map do |keyword|
+      [{ root: { keyword => {} } }, /request has unsupported keyword #{keyword}/]
+    end
+    refused += [
+      [{ root: { "additionalProperties" => false } }, /request has unsupported additionalProperties: false/],
+      [{ property: { "type" => "object", "additionalProperties" => false } }, /property value has unsupported additionalProperties: false/],
+      [{ property: true }, /property value must be a schema object/],
+      [{ property: { "type" => "array", "items" => true } }, /property value items must be a schema object/],
+      [{ property: { "type" => "array" } }, /property value items must be a schema object/],
+      [{ property: { "type" => "null" } }, /property value has unsupported type "null"/],
+      [{ property: { "const" => 1 } }, /property value has unsupported keyword const/],
+      [{ property: id.merge("minimum" => 1) }, /property value has unsupported keyword minimum/],
+      [{ property: { "type" => "array", "items" => id.merge("maximum" => 1) } }, /property value items has unsupported keyword maximum/],
+      [{ property: { "type" => "array", "items" => id, "uniqueItems" => true } }, /property value has unsupported keyword uniqueItems/],
+      [{ property: { "type" => "array", "items" => id, "minItems" => 1 } }, /property value has unsupported keyword minItems/],
+      [{ property: { "type" => "string", "contentEncoding" => "base64" } }, /property value has unsupported keyword contentEncoding/],
+    ]
+    refused.each do |shape, message|
+      _stdout, stderr, status = run_generator_document(body.call(**shape))
+      refute status.success?, shape.inspect
+      assert_match(message, stderr)
+    end
+    [
+      {}, { "type" => "string", "maxLength" => 3, "title" => "t" }, { "type" => "array", "uniqueItems" => true, "items" => { "type" => "object", "required" => ["x"], "properties" => { "x" => { "type" => "string" } } } },
+      { "type" => "object", "additionalProperties" => {} }, { "$ref" => "#/components/schemas/Node" },
+    ].each do |property|
+      _stdout, stderr, status = run_generator_document(body.call(property: property))
+      assert status.success?, stderr
+    end
   end
 
   # A reference is replaced by its target, and a list of types matches no rule: either would drop what it states.
@@ -706,7 +759,7 @@ class OperationMetadataV2Test < Minitest::Test
       [build.call(id, item: id.merge("maximum" => 9)), /keyword maximum beside \$ref/],
       [build.call(id, response: { "$ref" => "#/components/schemas/Ids", "nullable" => true }), /keyword nullable beside \$ref/],
       [build.call({ "type" => %w[integer null], "format" => "int64" }), /request property groupId has a list of types/],
-      [build.call(id, item: { "type" => %w[integer null], "format" => "int64" }), /request property memberIds has a list of types/],
+      [build.call(id, item: { "type" => %w[integer null], "format" => "int64" }), /request property memberIds items has a list of types/],
     ].each do |spec, message|
       _stdout, stderr, status = run_generator_document(spec)
       refute status.success?, message.inspect

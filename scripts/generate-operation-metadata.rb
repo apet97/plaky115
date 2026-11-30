@@ -68,15 +68,6 @@ def fetch_ref(schema, spec, seen = [])
   fetch_ref(resolved, spec, seen + [reference])
 end
 
-# The schema of a request body property. A list of types would match no rule below, and the property would lose the rules that
-# its one type states.
-def property_schema(raw_schema, spec, label)
-  schema = fetch_ref(raw_schema, spec)
-  return schema unless schema.is_a?(Hash) && schema["type"].is_a?(Array)
-
-  raise ArgumentError, "#{label} has a list of types, which is not supported"
-end
-
 def success_responses(operation, spec)
   operation.fetch("responses", {}).each_with_object([]) do |(status, raw_response), responses|
     next unless status.to_s.match?(/\A2\d\d\z/)
@@ -301,6 +292,7 @@ def request_metadata(operation, spec)
 
   schema_ref = raw_schema["$ref"]
   schema = fetch_ref(raw_schema, spec)
+  check_body_schema(schema, spec, "#{selected} request")
   output = {
     "kind" => selected == "application/json" ? "json" : "multipart",
     "required" => request["required"] == true,
@@ -317,7 +309,7 @@ def request_metadata(operation, spec)
     output["requiredProperties"] = required
     if selected == "application/json"
       scalar_schemas = required.each_with_object({}) do |name, schemas|
-        property = property_schema(schema.fetch("properties", {})[name], spec, "#{selected} request property #{name}")
+        property = fetch_ref(schema.fetch("properties", {})[name], spec)
         if property && %w[string integer number boolean].include?(property["type"])
           schemas[name] = parameter_schema(property, spec, name)
         end
@@ -325,14 +317,14 @@ def request_metadata(operation, spec)
       output["requiredScalarSchemas"] = scalar_schemas unless scalar_schemas.empty?
     end
     target_ids = schema.fetch("properties", {}).select do |name, raw_property|
-      property = property_schema(raw_property, spec, "#{selected} request property #{name}")
+      property = fetch_ref(raw_property, spec)
       name.end_with?("Id") && property["type"] == "integer" && property["format"] == "int64"
     end.keys
     output["targetIdProperties"] = target_ids unless target_ids.empty?
     if selected == "application/json"
       id_arrays = schema.fetch("properties", {}).select do |name, raw_property|
-        property = property_schema(raw_property, spec, "#{selected} request property #{name}")
-        items = property["type"] == "array" && property["items"] ? property_schema(property["items"], spec, "#{selected} request property #{name}") : nil
+        property = fetch_ref(raw_property, spec)
+        items = property["type"] == "array" && property["items"] ? fetch_ref(property["items"], spec) : nil
         items && items["type"] == "integer" && items["format"] == "int64"
       end.keys
       output["idArrayProperties"] = id_arrays unless id_arrays.empty?
@@ -360,6 +352,44 @@ def request_metadata(operation, spec)
     }
   end
   output
+end
+
+# The keywords a request body may use. The surfaces check a required string, IDs,
+# arrays of IDs and file names, and leave the rest of a body to the API, so a
+# keyword here is either carried or harmless to leave out. Any other one could
+# hide an ID, a required property or a value the contract excludes.
+BODY_KEYS = {
+  "object" => %w[type properties required minProperties additionalProperties],
+  "array" => %w[type items uniqueItems],
+  "string" => PARAMETER_SCHEMA_KEYS,
+  "integer" => PARAMETER_SCHEMA_KEYS,
+  "number" => PARAMETER_SCHEMA_KEYS,
+  "boolean" => PARAMETER_SCHEMA_KEYS,
+  nil => [],
+}.freeze
+ID_KEYS = %w[type format].freeze
+
+def check_body_schema(raw_schema, spec, label, seen = [])
+  schema = fetch_ref(raw_schema, spec)
+  raise ArgumentError, "#{label} must be a schema object" unless schema.is_a?(Hash)
+  return if seen.any? { |visited| visited.equal?(schema) }
+
+  seen += [schema]
+  type = schema["type"]
+  raise ArgumentError, "#{label} has a list of types, which is not supported" if type.is_a?(Array)
+  raise ArgumentError, "#{label} has unsupported type #{type.inspect}" unless BODY_KEYS.key?(type)
+
+  allowed = type == "integer" && schema["format"] == "int64" ? ID_KEYS : BODY_KEYS.fetch(type)
+  items = type == "array" ? fetch_ref(schema["items"], spec) : nil
+  allowed -= %w[uniqueItems] if items.is_a?(Hash) && items["format"] == "int64"
+  unknown = schema.keys - allowed - DESCRIPTIVE_SCHEMA_KEYS - SCHEMA_EXTENSIONS
+  raise ArgumentError, "#{label} has unsupported keyword #{unknown.first}" unless unknown.empty?
+  if schema["additionalProperties"] == false
+    raise ArgumentError, "#{label} has unsupported additionalProperties: false"
+  end
+
+  check_body_schema(schema["items"], spec, "#{label} items", seen) if type == "array"
+  schema.fetch("properties", {}).each { |name, property| check_body_schema(property, spec, "#{label} property #{name}", seen) }
 end
 
 def multipart_parts(schema, spec)
