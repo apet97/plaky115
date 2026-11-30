@@ -1,7 +1,10 @@
 import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
 import { test } from "node:test";
+import { promisify } from "node:util";
 import { z } from "zod";
 import metadata from "../../openapi/plaky115-operation-metadata.json" with { type: "json" };
+import { refuseInexactJson } from "../esm/runtime/exact-json.js";
 import { createPlakyHttpHandler } from "../esm/server/index.js";
 import { rawTools } from "../esm/tools/raw/index.js";
 import { MUTATION_WORKFLOW_IDS } from "../esm/tools/curated/workflow-schemas.js";
@@ -221,4 +224,41 @@ test("a write response without its created ID, or with a non-array in an array p
     assert.deepEqual([receipt.status, receipt.attempted, receipt.mayHaveCommitted, receipt.targetIds.itemId],
       ["ambiguous", true, true, undefined], JSON.stringify(body));
   }
+});
+
+// The check runs on every JSON body before its schema, so its own cost must not grow with the paths it would
+// report. It is run in a child process with a heap a few times the size of the parsed body: a check that keeps a
+// path per element, or copies the path at each level, exhausts that heap or the time allowed.
+test("the exact-body check on a wide, deep or deep and wide body costs no more than reading it", { timeout: 60_000 }, async () => {
+  const module = new URL("../esm/runtime/exact-json.js", import.meta.url).href;
+  const shapes = {
+    wide: '"[" + "1,".repeat(2_000_000) + "1]"',
+    deep: '"[".repeat(60_000) + "1" + "]".repeat(60_000)',
+    deepAndWide: '"[".repeat(2_000) + "1,".repeat(200_000) + "1" + "]".repeat(2_000)',
+    inexactAtDepth: '"[".repeat(60_000) + "1e21" + "]".repeat(60_000)',
+  };
+  for (const [name, text] of Object.entries(shapes)) {
+    const program = `const { refuseInexactJson } = await import(${JSON.stringify(module)});
+      const value = JSON.parse(${text}); let issues = 0; const started = performance.now();
+      const ok = refuseInexactJson(value, { addIssue() { issues++; } });
+      process.stdout.write(JSON.stringify({ ok, issues, ms: performance.now() - started }));`;
+    const { stdout } = await promisify(execFile)(process.execPath,
+      ["--max-old-space-size=160", "--input-type=module", "-e", program], { timeout: 20_000 });
+    const { ok, issues, ms } = JSON.parse(stdout);
+    assert.deepEqual([ok, issues], name === "inexactAtDepth" ? [false, 1] : [true, 0], name);
+    assert.ok(ms < 1_500, `${name} took ${Math.round(ms)} ms`);
+  }
+});
+
+test("the exact-body check reports the first eight findings in document order with their paths", () => {
+  const issues = [];
+  const value = JSON.parse('{"a":[1,1e21,{"__proto__":1,"b":2e21}],"c":{"d":3e21},"":4e21,"e":[5e21,6e21,7e21,8e21,9e21]}');
+  assert.equal(refuseInexactJson(value, { addIssue: issue => issues.push(issue.path) }, ["body"]), false);
+  assert.deepEqual(issues, [
+    ["body", "a", 1], ["body", "a", 2, "__proto__"], ["body", "a", 2, "b"], ["body", "c", "d"], ["body", ""],
+    ["body", "e", 0], ["body", "e", 1], ["body", "e", 2],
+  ]);
+  const root = [];
+  assert.equal(refuseInexactJson(1e21, { addIssue: issue => root.push(issue.path) }), false);
+  assert.deepEqual(root, [[]]);
 });
