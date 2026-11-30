@@ -7,13 +7,28 @@ semantic versioning from `0.2.0` onward.
 
 A major release. Several request bodies that earlier versions sent are now
 refused before any request, some TypeScript types changed, the CLI reports API
-failures with new exit statuses, and MCP tool annotations changed. Read
-"Breaking changes" before upgrading from 1.x.
+failures with new exit statuses, and the MCP server speaks another protocol
+revision with changed tools. Read "Breaking changes" before upgrading from 1.x;
+`docs/compatibility-inventory.md` lists what stays and how to migrate an MCP
+client.
 
 ### Breaking changes
 
 SDK (`plaky115`):
 
+- A 2xx status the contract does not document is an error for a write
+  (`PlakyUnexpectedStatusError`), because it does not say whether the write was
+  applied. It used to be returned as a success. The CLI exits 4 and an MCP tool
+  returns an ambiguous receipt.
+- Field builders: `linkField` returns `{url, displayText}`, the name the API
+  reads, and takes `text` as another name for it, where it used to return
+  `{url, text}`. `timelineField` refuses a `start` or `end` that is not an ISO
+  date or date-time, and `personField` a selector without a valid ID or a
+  non-empty email or title, with a `TypeError`.
+- `readItemExportChunk` and `iterateItemExportChunks` with `format: "csv"`
+  always write the 17 documented item columns other than `fields`, empty where
+  an item states none, before one column per board field. They used to write
+  only the keys the first items stated.
 - `client.items.updateField` requires `value` in its body, and
   `client.items.overrideSubscriptions` and its plan normalizer require both
   `userIds` and `teamIds`. The types make them required and a missing one
@@ -64,7 +79,8 @@ SDK (`plaky115`):
 - An object that JSON sends as `{}` although it holds something is refused as
   well: a `Map`, `Set`, `WeakMap`, `RegExp`, `Error`, `Promise` or stream, an
   instance whose state is private, and the like, at the root or nested, in a
-  dry-run plan too. A property whose value is `undefined`, a function or a
+  dry-run plan too. A stream that is the whole body of `client.request` is
+  still sent as its bytes. A property whose value is `undefined`, a function or a
   symbol is still left out, as JSON leaves it out.
 - A header that HTTP cannot carry (a control character, or a character above
   U+00FF) is refused with a `TypeError` that does not quote its value, after
@@ -74,7 +90,7 @@ SDK (`plaky115`):
   Any other value, an empty string included, is refused with a `TypeError`
   that does not quote it, before the interceptor and before any request, in a
   dry run too. The same rule applies to an `Idempotency-Key` given through
-  `headers`. Other characters used to reach the wire as single Latin-1 bytes.
+  `headers`, where a blank value removes the header. Other characters used to reach the wire as single Latin-1 bytes.
 
 CLI (`plaky115`):
 
@@ -107,23 +123,40 @@ CLI (`plaky115`):
   2026-11-29 and then answered a read of that item and later field writes to
   it with HTTP 500; `docs/api-behavior.md` records the observation.
 - An empty value of a flag that can be repeated (`--emails ""`, `--expand ""`,
-  `--user-id ""`) is refused, so an unset shell variable cannot stand for "no
-  filter" or "no subscribers". An empty value of a text flag is refused as
+  `--user-id ""`) is refused, so a quoted unset shell variable cannot stand for
+  "no filter" or "no subscribers". An empty value of a text flag is refused as
   well, where it used to be read as "not given": `--idempotency-key`,
   `--filename`, `--content-type`, `--ranking`, `--server-url`, `--timeout`,
   `--user-agent`, `find --query` and `doctor --api-key` among them. `find`
   checks `--page`, `--page-index` and `--limit` for every `--type`.
-- `items-export --format csv` no longer prints a `fields` column holding the
-  raw JSON of every field. The per-field columns remain, and the output now
-  matches the SDK's byte for byte on the shapes
-  `scripts/lib/cross-surface-csv-parity.mjs` compares.
+- A flag value that is the name of a flag of the same command is refused. In
+  `items-create-simple --title $UNSET --dry-run` the title used to become
+  `--dry-run` and the write was sent. A blank `--idempotency-key` or
+  `--user-agent`, which HTTP carries as an empty header, is refused too.
+- The upload `--content-type` is sent as the SDK sends it, with every parameter
+  in the order and with the value given. Parameters used to be sorted, requoted
+  or dropped.
+- `items-export --format csv` always prints the 17 documented item columns,
+  empty where an item states none, and one column per board field. It used to
+  print only the keys some item stated. The output matches SDK `exportItems`
+  byte for byte on the shapes `scripts/lib/cross-surface-csv-parity.mjs`
+  compares.
 - `plaky115 raw <unknown>` fails with `unknown command` instead of printing
   help with exit status 0.
 - `--file` refuses a FIFO or other non-regular path, and `.` or `..` as an
   upload file name.
+- The Windows installer `install.ps1` requires PowerShell 7.2 or later. Windows
+  PowerShell 5.1 is refused before anything is downloaded or replaced.
 
 MCP (`plaky115-mcp`):
 
+- The server speaks protocol revision `2026-07-28` only. A client that knows
+  earlier revisions alone cannot connect.
+- `plaky_execute_workflow` is removed. Use `plaky_execute_read_workflow` for
+  reads and `plaky_execute_mutation_workflow`, which previews unless
+  `dryRun: false`, for writes.
+- `plaky_workspace_context` no longer repeats its result under `value`; read
+  `data`.
 - `plaky_update_item_field` requires `value` and `plaky_override_subscriptions`
   requires `userIds` and `teamIds`. Subscriber arrays must hold int64 IDs, a
   renamed file `name` follows the upload file-name rule (at most 255 UTF-8
@@ -187,10 +220,9 @@ MCP (`plaky115-mcp`):
 
 ### Changed
 
-- Migrate MCP to `@modelcontextprotocol/server@2.4.0`, protocol revision
-  `2026-07-28`, and native Zod 4; remove Bun, legacy MCP v1 dependencies,
-  `plaky_execute_workflow`, and the duplicate `plaky_workspace_context.value`
-  alias. Expose 6 curated and 35 raw tools (41 total).
+- Migrate MCP to `@modelcontextprotocol/server@2.4.0` and native Zod 4; remove
+  Bun and the MCP v1 dependencies. Expose 6 curated and 35 raw tools (41
+  total).
 - Widen response fields in the OpenAPI 3.1 overlay where the documented
   contract is narrower than the API (`UserDetails.*`,
   `ItemAttributeDefinition.description`,
@@ -238,7 +270,11 @@ MCP (`plaky115-mcp`):
   its request, or a shutdown, after the caller disconnects, and one that throws
   can no longer end the process when the caller then disconnects.
 - MCP: judging a tool body for exactness takes time and memory linear in the
-  body. A body inside the size limit could take seconds or exhaust the heap.
+  body. A body inside the size limit could take seconds or exhaust the heap. At
+  most eight bad elements of an input array are reported, where an issue for
+  each could exhaust the heap as well.
+- MCP HTTP: a caller that disconnects is noticed whatever bytes it sent after
+  its request, so a write it had not waited for is not dispatched afterwards.
 - MCP: when `items.updateFields` or `items.bulkUpdate` stops on a Plaky API
   error, the tool error carries that error's `status`, `code`, `label` and
   bounded `violations`. Receipts are unchanged.
@@ -262,6 +298,13 @@ MCP (`plaky115-mcp`):
   more; `items-export` counts pages read toward its 10,000-page valve, so
   `--page` can resume beyond page 10,000; a failed per-field response check
   exits `3`.
+- CLI: `items-bulk-update` whose report cannot be written states by its exit
+  status and error whether a write was sent and may have been applied. A write
+  answered with `null` in an optional array is a completed write.
+- SDK: a number given through `JSON.rawJSON`, or by a `toJSON` that returns one,
+  is sent with its digits, and headers given as iterators that can be read only
+  once reach the request. Judging an upload media type takes time linear in its
+  length.
 - SDK, MCP: an upload media type with spaces before the `;` of a parameter
   (`text/plain ; charset=utf-8`) is accepted and sent as
   `text/plain;charset=utf-8`.
@@ -428,6 +471,7 @@ First complete public release of the hand-crafted Plaky toolkit.
 - Added UUID-scoped sacrificial live proof across API, SDK, CLI, and MCP with
   exact-ID cleanup and a single mutation-attempt budget.
 
+[2.0.0]: https://github.com/apet97/plaky115/releases/tag/v2.0.0
 [1.0.14]: https://github.com/apet97/plaky115/releases/tag/v1.0.14
 [1.0.13]: https://github.com/apet97/plaky115/releases/tag/v1.0.13
 [1.0.1]: https://github.com/apet97/plaky115/releases/tag/v1.0.1
