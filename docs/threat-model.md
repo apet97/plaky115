@@ -117,7 +117,9 @@ size or its timing.
   limit cannot make it exhaust the heap. (`mcp-server/test/exact-body.test.mjs`)
 - Lost receipts: shutdown drains in-flight requests for up to 10 seconds. A
   client disconnect after dispatch, or a write that outlives the grace period,
-  leaves an outcome the caller must read back. A connection serves one request
+  leaves an outcome the caller must read back. So does a receipt written to a
+  client that still sends when the shutdown closes its connection
+  (`mcp-server/README.md`, "The end of a connection"). A connection serves one request
   at a time: a pipelined request is refused undispatched, so it can neither
   run behind a response that closes the connection nor close it under an
   earlier write's receipt. A pipelined `CONNECT` still drops the connection

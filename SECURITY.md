@@ -262,7 +262,9 @@ Operator responsibilities:
   startup scopes. On a shared machine prefer stdio.
 - A client that disconnects after a write was dispatched, or a write still
   running when the shutdown grace period ends, leaves an unknown outcome with
-  no delivered receipt. Read the target back before another write.
+  no delivered receipt. A client that still sends when a shutdown closes its
+  connection can lose a receipt that was already written. Read the target back
+  before another write.
 
 ## Supported surfaces
 

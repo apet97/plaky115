@@ -227,8 +227,9 @@ MCP (`plaky115-mcp`):
   `PLAKY115_MCP_HTTP_TOKEN` or a programmatic `tokenVerifier`, checks `Host`
   and `Origin`, serves one request at a time on each connection (a pipelined
   request gets HTTP 400 and is never dispatched), and waits up to 10 seconds
-  for in-flight requests on shutdown so a dispatched write still returns its
-  receipt. `--max-body-bytes <num>` sets the request body limit (1 to
+  for in-flight requests on shutdown so a dispatched write can return its
+  receipt; `mcp-server/README.md` ("The end of a connection") lists when one is
+  lost. `--max-body-bytes <num>` sets the request body limit (1 to
   36700160 bytes, default 4194304).
 - MCP: two bundled SEP-2640 skills, and read-only `plaky://docs/*` resources.
 - MCP: `includeRaw: true` on the 22 raw tools that compact their result adds
