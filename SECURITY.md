@@ -196,6 +196,35 @@ Controls:
   before any tool runs. `--max-body-bytes` or the programmatic
   `maxRequestBodySize` sets the limit, up to 35 MiB. Header, request and
   keep-alive timeouts are 15, 120 and 5 seconds.
+- A body over the limit is answered `413` with `Connection: close`, and
+  nothing is dispatched. What happens to the rest of the upload depends on
+  whether the request passed the route, `Host`, `Origin` and authentication
+  checks:
+  - If it did, the listener keeps the connection open so the caller can read
+    the `413` instead of a connection reset. It reads the remaining body and
+    drops it without buffering, and closes when the body ends, the caller
+    closes, more than 64 MiB (`MCP_HTTP_REFUSED_BODY_DISCARD_BYTES`) has been
+    dropped, or 30 seconds (`MCP_HTTP_REFUSED_BODY_DISCARD_MS`) have passed.
+    This is a bounded resource an authenticated caller can consume: about
+    64 MiB of reading and up to 30 seconds of one connection for each refused
+    request. In the programmatic unauthenticated loopback mode every caller
+    that passes the `Host` and `Origin` checks is in this position. A write
+    pipelined behind the refused body is never dispatched, and malformed
+    framing closes the connection without a second response.
+  - If it did not, nothing is discarded. Its body is not read or waited for
+    and the connection closes at once.
+  - Once the route matches and `Host` is well-formed, a declared
+    `Content-Length` over the limit is answered `413` whatever the allowed
+    hostnames, `Origin` and authentication checks say. A request with no
+    bearer, a wrong bearer or a foreign `Host` or `Origin` therefore also
+    receives `413`, and the configured limit can be learned without the
+    token. Those checks still run on its headers, which means a programmatic
+    `tokenVerifier` is called for a declared over-limit request that carries a
+    well-formed bearer; its answer decides only whether the body is discarded.
+
+  Only the `413` has this discard today.
+  (`mcp-server/test/http-body-limit.test.mjs`,
+  `mcp-server/test/formal-http.test.mjs`)
 - Rejections are fixed strings. Responses, the startup line and errors never
   contain the token or the API key, and every response is `no-store`.
 - Shutdown waits up to 10 seconds for in-flight requests so a dispatched write
@@ -207,7 +236,9 @@ Operator responsibilities:
   reverse proxy that forwards the original `Host`, and restrict network access
   to it. Without TLS the token and workspace data are readable on the network.
 - There is no rate limiting, connection cap or lockout after failed tokens.
-  Apply those at the proxy or firewall.
+  Apply those at the proxy or firewall. Because there is no connection cap,
+  the per-request discard bound above is not a bound on the whole listener:
+  a token holder can open many connections at once.
 - Any local process or user that can read the token and reach the port has the
   startup scopes. On a shared machine prefer stdio.
 - A client that disconnects after a write was dispatched, or a write still

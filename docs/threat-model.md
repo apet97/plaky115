@@ -88,6 +88,22 @@ size or its timing.
   error, reported before the API key and the token are read and before the
   port is bound, so a mistyped limit never starts a listener with a different
   one.
+- Refused uploads: a body over the limit is answered 413 and never
+  dispatched. For a request that passed the route, `Host`, `Origin` and
+  authentication checks, the listener then reads and drops the rest of the
+  body, unbuffered, until it ends, the caller closes, more than 64 MiB has
+  been dropped or 30 seconds have passed, so that the caller can read the 413
+  instead of a reset. An authenticated caller can therefore make the listener
+  read about 64 MiB and hold one connection for up to 30 seconds per refused
+  request, and with no connection cap can do so on many connections at once.
+  A request that failed one of those checks gets no discard: its body is not
+  read or waited for and the connection closes at once. Once the route matches
+  and `Host` is well-formed, a declared over-limit length is answered 413
+  whatever the allowed-hostname, `Origin` and authentication checks say, so
+  the limit is observable without the token, and a programmatic
+  `tokenVerifier` is called for such a request when it carries a well-formed
+  bearer. Only the 413 has this discard
+  today. (`mcp-server/test/http-body-limit.test.mjs`)
 - Lost receipts: shutdown drains in-flight requests for up to 10 seconds. A
   client disconnect after dispatch, or a write that outlives the grace period,
   leaves an outcome the caller must read back. A connection serves one request
