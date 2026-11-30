@@ -429,6 +429,8 @@ test("HTTP refusal keeps an admitted caller's connection claimed until its body 
       consulted.push(value === token);
       return value === token ? { token: value, clientId: "formal-http", scopes: [] } : undefined;
     } });
+  const timers = () => process.getActiveResourcesInfo().filter(kind => kind === "Timeout").length;
+  const atStart = timers();
   const call = toolCall("plaky_create_item", createItem);
   const behind = rawRequest(server, toolCall("plaky_create_item", createItem, { id: 2 }));
   // A complete, valid create padded with JSON whitespace to twice the limit. `head` is the request line and
@@ -487,8 +489,10 @@ test("HTTP refusal keeps an admitted caller's connection claimed until its body 
   assert.equal(headOnly.text().match(/HTTP\/1\.1 /g).length, 1);
 
   // A caller that leaves while its body is being discarded takes the discard's timer with it.
-  const timers = () => process.getActiveResourcesInfo().filter(kind => kind === "Timeout").length;
+  // The listener sees the callers above close a moment after they do, and their timers go with them.
+  await settled();
   const idle = timers();
+  assert.equal(idle, atStart);
   const leaving = rawConnection(t, server);
   leaving.write(head(declared) + body.slice(0, 1024));
   await leaving.responses(1);

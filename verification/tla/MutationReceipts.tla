@@ -79,15 +79,16 @@ ConnectionClaim(i,c) ==
        SetCall(i, [c EXCEPT !.pipelined = owed, !.pc = IF owed THEN "refused" ELSE "httpAdmission"])
 
 \* The refusal is an ordinary ServerResponse, which node:http queues behind the response that owns the socket.
-\* The "clientError" listener marks a connection with an owed response as faulted and closes it from that
+\* The "clientError" listener marks a connection with an owed response as faulted and ends it from that
 \* response's "close" event instead of ending it at once. Both end the connection only after the owed response
-\* closed. Ending it earlier severs that response. A connection whose served request was admitted is closed by
-\* linger: this side ends behind the responses and what still arrives is dropped, because a socket closed while
-\* it receives is reset and the reset discards what its caller has not read. The model ends at the write, so
-\* that loss lies behind `wire` and the traces cover it. The listener destroys a connection at once only for an error
-\* in a served request that is still arriving and already has its answer, the state of a discarded body. A
-\* request is read to its end before it dispatches, so no response in that state carries a receipt. When the
-\* caller's side ended inside a message the listener ends the socket, which is ClientDisconnect.
+\* closed. Ending it earlier severs that response. endConnection ends every connection that the listener or
+\* node:http decides to end. When its served request was admitted, this side ends behind the responses and what
+\* still arrives is dropped, because a socket closed while it receives is reset and the reset discards what its
+\* caller has not read. The model ends at the write, so that loss lies behind `wire` and the traces cover it. An
+\* error in a served request that is still arriving ends the connection, with a 400 unless that request has its
+\* answer already, the state of a discarded body. A request is read to its end before it dispatches, so no
+\* response in that state carries a receipt. When the caller's side ended inside a message the listener ends the
+\* socket, which is ClientDisconnect.
 CloseAfterOwedResponse(i,c) ==
     /\ c.pc = "refused" /\ calls[3-i].pc = "done"
     /\ LET earlier == calls[3-i] IN

@@ -208,17 +208,23 @@ Controls:
   passed the route, `Host`, `Origin` and authentication checks:
   - If it did, the listener keeps the connection open so the caller can read
     the status instead of a connection reset. It reads the remaining body and
-    drops it without buffering, and closes when the body ends, the caller
-    closes, more than 64 MiB (`MCP_HTTP_REFUSED_BODY_DISCARD_BYTES`) has been
+    drops it without buffering, and ends the connection when the body ends, the
+    caller closes, more than 64 MiB (`MCP_HTTP_REFUSED_BODY_DISCARD_BYTES`) has been
     dropped, or 30 seconds (`MCP_HTTP_REFUSED_BODY_DISCARD_MS`) have passed.
     This is a bounded resource an authenticated caller can consume: about
     64 MiB of reading and up to 30 seconds of one connection for each refused
     request. In the programmatic unauthenticated loopback mode every caller
     that passes the `Host` and `Origin` checks is in this position. A write
     pipelined behind the refused body is never dispatched, and malformed
-    framing closes the connection without a second response.
+    framing ends the connection without a second response.
+  - The same holds whenever the listener ends the connection of an admitted
+    caller, behind a pipelined request or bytes that are no request for example:
+    it ends its own side and drops what still arrives until the caller closes,
+    so a receipt that was written is not lost to a reset. The bounds are those
+    of the refused body and are spent once for each connection.
   - If it did not, nothing is discarded. Its body is not read or waited for
-    and the connection closes at once.
+    and the connection closes as soon as the answer has left, whether or not
+    the caller closes its side, and after 30 seconds if it does not leave.
   - Once the route matches and `Host` is well-formed, a declared
     `Content-Length` over the limit is answered `413` whatever the allowed
     hostnames, `Origin` and authentication checks say. A request with no
@@ -228,8 +234,8 @@ Controls:
     `tokenVerifier` is called for a declared over-limit request that carries a
     well-formed bearer; its answer decides only whether the body is discarded.
 
-  This bounded discard is the only wait of its kind: a request refused before
-  it is authenticated gets none, whatever its status.
+  This bounded discard is the only wait of its kind: a connection whose last
+  served request was not authenticated gets none, whatever was answered.
   (`mcp-server/test/http-body-limit.test.mjs`,
   `mcp-server/test/formal-http.test.mjs`)
 - Rejections are fixed strings. Responses, the startup line and errors never
@@ -244,7 +250,7 @@ Operator responsibilities:
   to it. Without TLS the token and workspace data are readable on the network.
 - There is no rate limiting, connection cap or lockout after failed tokens.
   Apply those at the proxy or firewall. Because there is no connection cap,
-  the per-request discard bound above is not a bound on the whole listener:
+  the per-connection discard bound above is not a bound on the whole listener:
   a token holder can open many connections at once.
 - Any local process or user that can read the token and reach the port has the
   startup scopes. On a shared machine prefer stdio.

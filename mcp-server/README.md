@@ -351,7 +351,7 @@ npx --yes plaky115-mcp --transport http --host 0.0.0.0 \
   checks these are the `413` for a body over the limit, the `415` for a media
   type other than JSON and the `405` for a method other than `POST`. The
   listener then keeps the connection open and reads and drops the rest of the
-  body, without buffering it, so the caller can read the response. It closes
+  body, without buffering it, so the caller can read the response. It ends
   the connection when the body ends or the caller closes, after dropping
   64 MiB (`67108864` bytes), or after 30 seconds, whichever comes first.
   Within those bounds a client reads the status whether the body was declared
@@ -385,13 +385,24 @@ npx --yes plaky115-mcp --transport http --host 0.0.0.0 \
   the connection closes after the earlier response, so a dispatched write
   still returns its receipt. Malformed input behind a fully received request
   gets no answer of its own; the connection closes after that request's
-  response. A connection that is closed while its caller still sends is reset,
-  and the reset can discard a response the caller has not read. For an admitted
-  caller the listener therefore ends its own side first and discards what still
-  arrives, at most 64 MiB for at most 30 seconds; a caller that sends more, or
-  that has not read its response when a shutdown closes the connection, can
-  still lose it. A pipelined `CONNECT` drops the connection at once and counts as a
+  response. A pipelined `CONNECT` drops the connection at once and counts as a
   cancellation.
+- **The end of a connection.** A connection that is closed while its caller
+  still sends is reset, and the reset discards a response the caller has not
+  read. Whenever the listener ends the connection of an admitted caller, it
+  therefore ends its own side first and drops what still arrives until the
+  caller closes. The 64 MiB and the 30 seconds bound this together with the
+  rest of a refused body. A caller reads the response of a write behind
+  whatever it sends, except:
+  - when it sends more, or for longer, than these bounds before it reads;
+  - when a later request on the connection is served on its own and is not
+    admitted: a `401`, `403`, `404` or `417`, or one whose body is malformed
+    before its bearer was accepted. That connection closes at once, so nobody
+    holds it open without a bearer of their own;
+  - when it sends a `CONNECT`;
+  - when a shutdown begins while the connection is idle, that is after its last
+    response was written.
+  Any other connection closes as soon as what was written to it has left.
 - **Cancellation.** Closing the connection before the response completes
   cancels that request. An in-flight Plaky read is aborted and a write that
   has not been dispatched is not sent. A write that was already dispatched

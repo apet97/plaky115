@@ -311,11 +311,13 @@ MCP (`plaky115-mcp`):
   body. A body inside the size limit could take seconds or exhaust the heap. At
   most eight bad elements of an input array are reported, where an issue for
   each could exhaust the heap as well.
-- MCP HTTP: an admitted caller that is still sending, a pipelined request or
-  bytes that are no request, when its response is written reads that response.
-  The connection used to be reset, which could discard the receipt of a
-  completed write. The listener now ends its side and discards what still
-  arrives, at most 64 MiB for at most 30 seconds.
+- MCP HTTP: an admitted caller that still sends behind the response of a write
+  can read that response. The connection used to be reset, which could discard
+  the receipt of a completed write. The listener now ends its side and discards
+  what still arrives, at most 64 MiB for at most 30 seconds. `mcp-server/README.md`
+  lists the cases in which the response can still be lost.
+- MCP HTTP: a caller that was not admitted and keeps its side of a connection
+  open is no longer held after the listener answered it.
 - MCP HTTP: a caller that disconnects is noticed whatever bytes it sent after
   its request, so a write it had not waited for is not dispatched afterwards.
 - MCP: when `items.updateFields` or `items.bulkUpdate` stops on a Plaky API
