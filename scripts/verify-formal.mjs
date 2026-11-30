@@ -588,6 +588,7 @@ async function runTraces() {
     "HTTP disconnect is observed, and a connected caller answered, behind whatever the caller pipelined",
     "HTTP bytes already written to a caller are still flushed when its side ends inside another message",
     "HTTP malformed bytes behind a dispatched write do not cost the write its receipt",
+    "HTTP caller still sending when its write completes reads the receipt, and one that was not admitted is closed at once",
     "HTTP requests that each follow the previous response on one connection are all served",
     "HTTP pipelined CONNECT is observed as a disconnect and no later write is dispatched",
     "HTTP shutdown delivers the receipt of a dispatched write to a caller that is still connected",

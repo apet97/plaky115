@@ -265,7 +265,7 @@ test("a header or idempotency key HTTP cannot carry is refused before the dispat
       assert.deepEqual([seen.dispatched, seen.sent], [0, 0], where);
     }
   }
-  for (const idempotencyKey of ["", "  ", "a\tb", "a\u007fb", "a\u00e9b", "a\nb"]) {
+  for (const idempotencyKey of ["", "  ", " a", "a ", "a\tb", "a\u007fb", "a\u00e9b", "a\nb"]) {
     const { client, seen, options } = observed();
     await assert.rejects(client.items.updateFields({ ...ids, body: { n: 1 } }, { ...options, idempotencyKey }), TypeError, JSON.stringify(idempotencyKey));
     assert.deepEqual(seen, { intercepted: 0, dispatched: 0, sent: [] }, JSON.stringify(idempotencyKey));
