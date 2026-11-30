@@ -160,7 +160,8 @@ manage a stable request identifier explicitly. `[toolkit]`
 (`sdk/test/idempotency.test.mjs`)
 
 The SDK refuses an idempotency key that is blank, is not printable ASCII
-(U+0020 to U+007E) or has spaces around it, before the request interceptor and any request, and a header
+(U+0020 to U+007E) or has spaces around it, before the request interceptor and any request, one that the
+interceptor sets in an object or a list of pairs before fetch is called, and a header
 that HTTP cannot carry before fetch is called, so neither is reported as a
 write in doubt. `[toolkit]` (`sdk/test/idempotency.test.mjs`,
 `sdk/test/client.test.mjs`, `sdk/test/formal-preflight.test.mjs`)

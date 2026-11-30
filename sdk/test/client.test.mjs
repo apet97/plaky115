@@ -1077,7 +1077,8 @@ test("headers that are no headers are refused without a quote, and what is judge
   };
   for (const place of Object.keys(places)) {
     // An array-like is no list: the platform refuses one, and reading it by length would send a header named undefined.
-    for (const headers of [secret, 5, true, [secret], ["ab"], [{ length: 2 }], [{ 0: "x-team", length: 2 }], [{ 0: "x-team", 1: secret, length: 2 }], [["x-team"]], [["x-team", secret, "c"]], { [Symbol("s")]: secret }]) {
+    for (const headers of [secret, 5, true, [secret], ["ab"], [{ length: 2 }], [{ 0: "x-team", length: 2 }], [{ 0: "x-team", 1: secret, length: 2 }], [["x-team"]], [["x-team", secret, "c"]], { [Symbol("s")]: secret },
+      { "x-team": Symbol(secret) }, { "x-team": { toString() { throw new Error(secret); } } }, new Error(secret), Object.defineProperty({}, Symbol("s"), { value: secret })]) {
       if (place === "call" && typeof headers !== "object") continue;
       const { dispatched, sent, error } = await run(place, headers);
       const where = `${place} ${String(inspect(headers))}`;
@@ -1085,11 +1086,33 @@ test("headers that are no headers are refused without a quote, and what is judge
       assert.equal(error.cause, undefined, where);
       assert.deepEqual([dispatched, sent.length], [0, 0], where);
     }
+    if (place === "interceptor") {
+      assert.match(String((await run(place, { "Idempotency-Key": " " })).error), /^TypeError: idempotencyKey must be printable ASCII/);
+      assert.equal((await run(place, { "Idempotency-Key": "" })).sent[0]?.get("idempotency-key"), "");
+    }
     // A getter could answer a check with one value and fetch with another.
     for (const name of ["x-team", "idempotency-key"]) {
       let reads = 0;
       const { sent, error } = await run(place, { get [name]() { return reads++ === 0 ? "first" : "a\u0001b"; }, "x-more": "1" });
       assert.deepEqual([error, reads, sent[0]?.get(name), sent[0]?.get("x-more")], [undefined, 1, "first", "1"], `${place} ${name}`);
+      for (const list of [false, true]) {
+        let texts = 0;
+        const value = { toString: () => texts++ === 0 ? "first" : "a\u0001b" };
+        const text = await run(place, list ? [[name, value]] : { [name]: value });
+        assert.deepEqual([text.error, texts, text.sent[0]?.get(name)], [undefined, 1, "first"], `${place} ${name} ${list}`);
+      }
+    }
+    // Every own property is a header that was given, whether it is enumerable or not.
+    const hidden = Object.defineProperty({ "x-more": "1" }, "x-team", { value: "2" });
+    for (const headers of [hidden, new Proxy(hidden, {}), Object.assign(Object.create(null), { "x-more": "1", "x-team": "2" })]) {
+      const { sent, error } = await run(place, headers);
+      assert.deepEqual([error, sent[0]?.get("x-team"), sent[0]?.get("x-more")], [undefined, "2", "1"], place);
+    }
+    // HTTP drops the spaces around a value, so a key that has them would not be sent as given.
+    for (const headers of [{ "Idempotency-Key": " a" }, { "idempotency-key": "a " }, [["IDEMPOTENCY-KEY", "a "]], new Map([["Idempotency-Key", " a"]])]) {
+      const { dispatched, sent, error } = await run(place, headers);
+      assert.match(String(error), /^TypeError: idempotencyKey must be printable ASCII/, place);
+      assert.deepEqual([dispatched, sent.length], [0, 0], place);
     }
   }
 });

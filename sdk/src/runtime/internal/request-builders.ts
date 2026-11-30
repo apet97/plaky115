@@ -1,7 +1,7 @@
 import { idPathSegment, unpairedSurrogate } from "../../client/path.js";
 import { buildUserAgent } from "../user-agent.js";
 import { rememberApiKey, type ApiKeyHold } from "./secrets.js";
-import { assertIdempotencyHeaderValue } from "./validation.js";
+import { assertIdempotencyHeaderValue, assertIdempotencyKey } from "./validation.js";
 import type { PlakyRequestOptions, RawRequest } from "../http.js";
 import type { HeaderProvider, QueryParams } from "../types.js";
 
@@ -75,12 +75,7 @@ export async function resolveHeaders(headers: HeaderProvider | undefined): Promi
 export function mergeHeadersInto(target: Headers, source?: HeadersInput): void {
   if (!source) return;
 
-  // Read before the platform does: its own error for a value it refuses quotes that value.
-  const read = readHeaders(source);
-  for (const [name, value] of Array.isArray(read) ? read : Object.entries(read)) {
-    if (String(name).toLowerCase() === "idempotency-key") assertIdempotencyHeaderValue(String(value));
-  }
-  platformHeaders(read).forEach((value, key) => {
+  readHeaders(source, assertIdempotencyHeaderValue).forEach((value, key) => {
     if (value === "") target.delete(key);
     else target.set(key, value);
   });
@@ -88,29 +83,47 @@ export function mergeHeadersInto(target: Headers, source?: HeadersInput): void {
 
 // Headers accepts every control character except NUL, CR and LF, and fetch refuses them only once it is called.
 // By then the request counts as dispatched, so a write that never left would be reported as possibly committed.
-// Read here, after the interceptor and before the dispatch hook. Anything but a Headers is replaced by a copy, and
-// fetch is given what was judged.
+// Read here, after the interceptor and before the dispatch hook, and fetch is given what was judged. An empty
+// Idempotency-Key is sent empty, as given: only the headers option removes a header by an empty value.
 export function assertDispatchableHeaders(init: RequestInit): void {
-  const source = init.headers;
+  const source: unknown = init.headers;
   if (source === undefined || source === null) return;
-  if (!(source instanceof Headers)) init.headers = readHeaders(source);
-  platformHeaders(init.headers as HeadersInput).forEach((value, name) => {
+  const headers = readHeaders(source, (value) => { if (value !== "") assertIdempotencyKey(value); });
+  headers.forEach((value, name) => {
     // eslint-disable-next-line no-control-regex
     if (/[\x00-\x08\x0a-\x1f\x7f]/.test(value)) {
       throw new TypeError(`Request header ${name} contains a control character, which HTTP cannot carry`);
     }
   });
+  init.headers = headers;
 }
 
-// A copy that answers the same every time it is read: a list of pairs or a pair in it may be an iterator that can
-// be read only once, and a property may be a getter.
-function readHeaders(source: unknown): [string, string][] | Record<string, string> {
+// Reads a source once, as text, because a list or a pair in it may be an iterator, a property may be a getter and a
+// value may answer differently each time. The platform then refuses what it would have refused in the source. The
+// runtimes differ in whether they read a property that is not enumerable. It is read here, since leaving it out
+// would drop a header that was given. The idempotency key is judged before the platform takes the spaces off it.
+function readHeaders(source: unknown, assertKey: (value: string) => void): Headers {
   if (typeof source !== "object" || source === null) throw invalidHeaders();
-  if (!(Symbol.iterator in source)) return { ...source };
-  return Array.from(source as Iterable<unknown>, (pair) => {
-    if (typeof pair !== "object" || pair === null || !(Symbol.iterator in pair)) throw invalidHeaders();
-    return Array.from(pair as Iterable<string>) as [string, string];
-  });
+  if (source instanceof Headers) return platformHeaders(source);
+  const pairs = Symbol.iterator in source
+    ? Array.from(source as Iterable<unknown>, (pair) => {
+      if (typeof pair !== "object" || pair === null || !(Symbol.iterator in pair)) throw invalidHeaders();
+      return Array.from(pair as Iterable<unknown>, headerText);
+    })
+    : Reflect.ownKeys(source).map((name) => [headerText(name), headerText((source as Record<PropertyKey, unknown>)[name])]);
+  for (const [name, value] of pairs) {
+    if (name?.toLowerCase() === "idempotency-key" && value !== undefined) assertKey(value);
+  }
+  return platformHeaders(pairs as [string, string][]);
+}
+
+// A symbol has no text.
+function headerText(value: unknown): string {
+  try {
+    return `${value as string}`;
+  } catch {
+    throw invalidHeaders();
+  }
 }
 
 // The platform's own error quotes the value it refuses, which is the caller's and may be a secret.
