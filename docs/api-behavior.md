@@ -11,7 +11,7 @@ Every statement below carries one of these tags.
 | Tag | Meaning |
 | --- | --- |
 | `[documented]` | Stated by the accepted [OpenAPI contract](../api-1.yaml). |
-| `[live 2026-11-29]` | Observed on the live API on 2026-11-29 against a sacrificial board. Only statuses, API error labels and value shapes were recorded. |
+| `[live 2026-11-29]` | Observed on the live API on 2026-11-29 against a sacrificial board. Only statuses, API error labels and value shapes were recorded, and for fixed test strings chosen by the probe, the stored code points. |
 | `[live June 2026]` | Observed during the June 2026 workspace sweep and not observed again since, unless a second tag says so. No receipt for that sweep is tracked in this repository. |
 | `[inferred]` | Follows from documented or observed behavior but was not itself documented or observed. |
 | `[not exposed]` | The contract declares no such operation, parameter or guarantee. |
@@ -34,6 +34,7 @@ contract; `archiveItemGroup` was exercised separately. `[live 2026-11-29]`
 | `createItemGroup` | Only `title` is required. `[documented]` | `{title}` and `{title, ranking}` return HTTP 500 `INTERNAL_SERVER_ERROR`, and no group was created. `{title, color}` returns 201 with a server-assigned `ranking`. `[live 2026-11-29]` | SDK, raw CLI and raw MCP require `color` before dispatch. `[toolkit]` (`scripts/test-overlay-application.rb`, `sdk/test/mutation-plans.test.mjs`) |
 | `updateItemGroup` | `title` and `ranking` are required. `[documented]` | `{title}` returns 400 `INVALID_ARGUMENT`. `{title, ranking}` returns HTTP 500. `{title, color, ranking}` returns 200. `[live 2026-11-29]` | SDK, raw CLI and raw MCP require `title`, `ranking` and `color` before dispatch. `[toolkit]` |
 | `updateItemField` | The body has no required property. `[documented]` | `{}` returns 200 and clears the value. Omitting `value` equals `{"value": null}`. `[live 2026-11-29]` | Toolkit policy on every surface, stricter than the API, because the live API clears the field for a body without `value` and a mistyped body would do that silently. The overlay requires `value`, so raw MCP, raw CLI and the generated Go client reject a body without it before dispatch. `client.items.updateField` throws a `TypeError` before any request when the serialized body has no own top-level `value` (`body.value is required; pass { value: null } to clear the field`). Curated MCP has no single-field workflow: `items.updateFields` sends a map of field key to value. `{"value": null}` is still sent and is the explicit way to clear. `[toolkit]` (`scripts/test-overlay-application.rb`, `mcp-server/test/raw-tools.test.mjs`, `sdk/test/client.test.mjs`) |
+| `updateItemField` | A 200 response returns the updated item. `[documented]` | `{"value":1e400}` on a `NUMBER` field returns 200, and a later `GET` of that item with `expand=fields` returns HTTP 500 until the item is deleted. `[live 2026-11-29]` | No surface sends a number that no double holds. See [Numbers a double cannot hold](#numbers-a-double-cannot-hold). `[toolkit]` |
 | `overrideSubscriptions` | Neither array is required. `[documented]` | An omitted array behaves as an empty array. `{}` returns 200 and removes every subscriber. `[live 2026-11-29]` | Toolkit policy on every surface, stricter than the API, because the live API reads an omitted array as empty and removes those subscribers. The overlay requires `userIds` and `teamIds`, so raw MCP, raw CLI and the generated Go client reject a body missing either before dispatch. `client.items.overrideSubscriptions` and `normalizeOverrideSubscriptionsPlan` throw a `TypeError` when either is absent or `undefined`, in a dry run too. The curated MCP workflow requires both arrays, and the curated CLI command always sends both and needs `--clear` to send two empty ones. Explicit empty arrays are still sent and remove every subscriber. `[toolkit]` (`scripts/test-overlay-application.rb`, `mcp-server/test/raw-tools.test.mjs`, `mcp-server/test/protocol.test.mjs`, `cli/internal/cli/item_workflows_test.go`, `sdk/test/client.test.mjs`) |
 | `deleteItemGroup` | "Delete item group", with no stated effect on its items. `[documented]` | Deleting a group deletes the items in it. A second delete returns 400 `ITEM_GROUP_ALREADY_DELETED`, not 404. `[live 2026-11-29]` | Requires the destructive scope on MCP and `--confirm` on the raw CLI. The raw MCP tool description, raw CLI help and the docs-index entry state the cascade. `[toolkit]` (`scripts/test-operation-metadata-v2.rb`, `mcp-server/test/raw-tools.test.mjs`, `scripts/test-codegen-cli-v2.mjs`) |
 | `createItemComment`, `updateItemComment` | `text` is required with no minimum length. `[documented]` | Empty `text` returns 200 on create and on update, where the stored content has length 0 and `updatedAt` is set. Whitespace-only `text` returns 200 on update. Missing `text` returns 400 on create. `[live 2026-11-29]` | Toolkit policy, stricter than the API: the overlay sets `minLength: 1`, so the SDK, raw MCP and the raw CLI reject empty `text` on create and update before dispatch. `[toolkit]` (`mcp-server/test/protocol.test.mjs`, `scripts/test-cross-surface-parity.mjs`) |
@@ -49,6 +50,15 @@ points, so an astral-plane character counts once on each surface (Zod 4 and
 Go `utf8.RuneCountInString`). Raw MCP and the raw CLI also hold a renamed file `name` to the upload
 file-name rule, which allows at most 255 UTF-8 bytes. `[toolkit]`
 (`scripts/test-cross-surface-parity.mjs`)
+
+The same check refuses a body the surface could not send as it was written:
+a string or property name that is not well-formed Unicode, and a number that
+no double holds. Both are refused before any request on the SDK, raw and
+curated MCP and the CLI, and neither is repaired. See
+[Text that is not well-formed Unicode](#text-that-is-not-well-formed-unicode)
+and [Numbers a double cannot hold](#numbers-a-double-cannot-hold). `[toolkit]`
+(`scripts/test-cross-surface-parity.mjs` for the raw CLI and raw MCP; the two
+sections name the tests of the other surfaces)
 
 ## Item groups and subscribers
 
@@ -455,9 +465,9 @@ and `DEPENDENCY` fields.
 
 | Type | Accepted input | Stored value | `null` |
 | --- | --- | --- | --- |
-| `STRING` | A string, stored exactly, including the empty string and a 70,000-character value. A number or boolean is stored as its string form. An object or array returns 400 `ILLEGAL_ATTRIBUTE_VALUE`. | String | Clears to `null` |
+| `STRING` | A string, stored exactly, including the empty string and a 70,000-character value; an unpaired surrogate escape is the one exception seen, and is stored as `?` (see [Text that is not well-formed Unicode](#text-that-is-not-well-formed-unicode)). A number or boolean is stored as its string form. An object or array returns 400 `ILLEGAL_ATTRIBUTE_VALUE`. | String | Clears to `null` |
 | `RICH_TEXT` | A string. Plain text, Markdown-looking text, newlines and simple HTML (`<p>`, `<b>`, `<a href>`) are stored and returned verbatim. A value containing `<script>` and an `onerror` attribute returns 400 `INVALID_CONSTRAINT`. A number is stored as its string form. An object returns 400. | String, in both the short and expanded forms | Clears to `null` |
-| `NUMBER` | A number or a numeric string. A non-numeric value returns 400 `ILLEGAL_ATTRIBUTE_VALUE`. `9007199254740993` is stored and returned exactly; the table after this one says how each surface sends a number that large. | Number | Clears to `null` |
+| `NUMBER` | A number or a numeric string. A non-numeric value returns 400 `ILLEGAL_ATTRIBUTE_VALUE`. `9007199254740993` is stored and returned exactly, `9223372036854775807` returns 400 `INVALID_PROPERTY_VALUE`, and `1e400` is accepted and leaves the item unreadable; the sections after this table say what each surface does with such numbers. | Number | Clears to `null` |
 | `DATE_TIME` | A full ISO date-time. A date without a time returns 400. | Date-time | Clears to `null` |
 | `STATUS` | An option key or title. An unknown option returns 400. | The key string, or `{key, label, color}` when fields are expanded | 400 |
 | `TAG` | Keys or titles, as an array or a single scalar. | An array of key strings, or `[{key, label, color}]` when expanded | `[]` |
@@ -481,21 +491,47 @@ attribute values are not supported via the public API". `[unsupported]`
 field definition carries `{linkedAttributeKey, mode}`; the one observed named a
 `TIMELINE` field with `mode: "STRICT"`. `[documented]` `[live 2026-11-29]`
 
-`NaN` and `Infinity` are never sent. JSON has no spelling for them and
-`JSON.stringify` writes `null` in their place, which the API reads as a request
-to clear the value. The SDK therefore rejects a JSON request body or a dry-run
-plan that contains one, at any depth, with a `TypeError` before any request.
-A JSON number too large for a double, such as `1e999`, is parsed as `Infinity`
-by the MCP server, and the MCP write tools refuse it the same way: the
-mutation plan is an error, the mutation workflow reports `attempted: false`,
-and the raw `plaky_update_item_field`, `plaky_update_item_fields` and
-`plaky_create_item` return a failed receipt with `attempted: false`. No write
-request is made. `[toolkit]` (`sdk/test/client.test.mjs`,
-`mcp-server/test/http.test.mjs`)
+### Numbers a double cannot hold
 
-An integer beyond the safe range (above 2^53 - 1 in magnitude) in a request
-body is handled differently by each surface, because only one of them still
-holds the digits the caller wrote. `[toolkit]`
+JSON text can spell a number that no IEEE double holds, such as `1e400`. These
+bodies were sent to `updateItemField` on a `NUMBER` field as hand-written JSON
+text: `[live 2026-11-29]`
+
+| Body | Write | Afterwards |
+| --- | --- | --- |
+| `{"value":5}` | 200 | The value read back as 5. |
+| `{"value":1e400}`, on the same item | 200 | `GET` of the item with `expand=fields` returned HTTP 500 `INTERNAL_SERVER_ERROR`. Four later field writes to that item also returned 500. `deleteItem` returned 200. |
+| `{"value":-1e400}` | 400 `INVALID_PROPERTY_VALUE` (4007003) | Not read back. |
+| `{"value":9223372036854775807}` | 400 `INVALID_PROPERTY_VALUE` (4007003) | Not read back. |
+
+One accepted write therefore left an item that could not be read with its
+fields, or written to, until it was deleted. This is the strongest reason for
+the toolkit policy: no surface sends a number that no double holds, `NaN` or
+`Infinity`, and each refuses the body before any request. `[toolkit]`
+
+| Surface | What refuses it | Result | Backing test |
+| --- | --- | --- | --- |
+| SDK | A JavaScript caller cannot write `1e400`; the value it holds is `Infinity`, and `JSON.stringify` would write `null`, which the API reads as a request to clear the value. The body encoder (`stringifyJsonBody` in `sdk/src/runtime/internal/request-builders.ts`), which serializes every JSON request body and every dry-run plan snapshot, refuses `NaN` and `Infinity` at any depth with a `TypeError`. | The call rejects before the request interceptor and `fetch`. `bulkUpdateItems` records that entry as failed and unattempted and keeps the completed entries before it. | `sdk/test/client.test.mjs` ("a JSON body with a non-finite number is refused before any request", "bulkUpdateItems reports a non-finite number as failed and unattempted and keeps the completed prefix"), `sdk/test/formal-preflight.test.mjs` |
+| MCP, raw and curated | The client's JSON parser reads `1e400` as `Infinity`. `exactJson` tests integers only and passes it; the SDK encoder that every tool sends its body through, and that snapshots every plan, then refuses it. | A write tool returns a failed receipt with `attempted: false`. `plaky_plan_mutation` returns an error and no plan. | `mcp-server/test/http.test.mjs` ("a JSON number that overflows to Infinity is refused unattempted, never planned or sent as null"), `mcp-server/test/formal-results.test.mjs` ("a tool body that cannot be sent as written is refused before any request") |
+| CLI | The strict JSON reader in `cli/internal/plakydx/helpers.go`, which every `--body` (inline, `@file`, `@-`) and every `items-bulk-update` entry passes through, refuses a number whose value is infinite as a double and names its JSON pointer, never the number. A finite number keeps the digits as written. | Exit status 1 and no request. One such entry refuses a whole bulk file, in a `--dry-run` too. | `cli/internal/cli/nonfinite_number_test.go` |
+
+`scripts/test-cross-surface-parity.mjs` holds the raw CLI and raw MCP to the
+same refusal for `1e400`, `1e999` and `-1e400` in a field value, inside an
+array or object, in `updateItemFields` and in an ID position.
+
+The SDK encoder also refuses binary data as a JSON body: a typed array, a
+`DataView`, a `Buffer`, an `ArrayBuffer` or a `SharedArrayBuffer` at any depth,
+and a view or `Buffer` at the root, with a `TypeError` before any request.
+`JSON.stringify` would have written each as an object of indexes or as `{}`.
+An `ArrayBuffer` passed as the whole body of `client.request` is still sent as
+bytes. `[toolkit]` (`sdk/test/client.test.mjs`: "binary data is refused as a
+JSON body, at the root and nested, before any request")
+
+`9223372036854775807` is a different case: it is finite, and JSON text carries
+it, but a double does not hold it exactly. The API answered 400 to those
+digits. `[live 2026-11-29]` An integer beyond the safe range (above 2^53 - 1 in
+magnitude) in a request body is handled differently by each surface, because
+only one of them still holds the digits the caller wrote. `[toolkit]`
 
 | Surface | `{"value":9007199254740993}` in a body | Backing test |
 | --- | --- | --- |
@@ -523,6 +559,46 @@ otherwise send a body other than the one it was given and report the write
 completed. `constructor`, `toString` and other ordinary names are sent as
 given. `[toolkit]` (`mcp-server/test/exact-body.test.mjs`,
 `scripts/test-codegen-mcp-v2.mjs`)
+
+### Text that is not well-formed Unicode
+
+These bodies were sent to `updateItemField` on a `STRING` field as hand-written
+JSON text, one fresh item for each. Every write returned 200.
+`[live 2026-11-29]`
+
+| Value sent | Stored value, as code points |
+| --- | --- |
+| `"abc"` | U+0061 U+0062 U+0063 |
+| `a`, U+1F600 written as the escape pair `😀`, `b` | U+0061 U+1F600 U+0062 |
+| The same three characters with U+1F600 as literal UTF-8 | U+0061 U+1F600 U+0062 |
+| `a`, a literal U+FFFD, `b` | U+0061 U+FFFD U+0062 |
+| `"a\ud800b"`, an unpaired high surrogate escape | U+0061 U+003F U+0062: the surrogate is stored as `?` |
+
+A later plain write to the item that received the unpaired surrogate returned
+200 and read back correctly. `[live 2026-11-29]`
+
+The API therefore answers 200 and stores something other than what was sent.
+The toolkit policy is stricter: no surface sends text that is not well-formed
+Unicode, and none repairs it by writing U+FFFD or `?` in its place. Each
+refuses the call before any request is made. `[toolkit]` One repair happens
+outside the toolkit: the platform's `File` constructor has already replaced an
+unpaired surrogate in a file name with U+FFFD before the SDK sees the object.
+(`sdk/test/client.test.mjs`)
+
+| Surface | What refuses it | Backing test |
+| --- | --- | --- |
+| SDK | The body encoder refuses an unpaired surrogate in a string or property name of a JSON body or plan, at any depth, with a `TypeError`. The transport refuses one in the path, a query name or value and a text body, and upload validation refuses one in a file name. | `sdk/test/client.test.mjs` ("a JSON body string or property name with an unpaired surrogate is refused before any request", "an unpaired surrogate in a path, query, raw string body or upload file name is refused before any request"), `sdk/test/formal-preflight.test.mjs` |
+| MCP, raw and curated | The tool receives the unpaired surrogate from its client's JSON parser, and the SDK encoder and upload validation refuse it. A raw write tool, and a mutation workflow as a preview or as an execution, returns a failed receipt with `attempted: false`. | `mcp-server/test/formal-results.test.mjs` ("a tool body that cannot be sent as written is refused before any request"), `scripts/test-cross-surface-parity.mjs` |
+| CLI | The strict JSON reader refuses a string or property name with an escape in U+D800 to U+DFFF outside a high-then-low pair, or with bytes that are not UTF-8, and names its JSON pointer, never the value. The Go client refuses a flag value with bytes that are not UTF-8 where it would become a body property, a query value, a path segment or an upload file name. Exit status 1. | `cli/internal/cli/malformed_text_test.go`, `cli/internal/plakydx/malformed_text_test.go`, `cli/internal/plakysdk/text_test.go` |
+
+Well-formed text is sent as written on every surface: an astral character, a
+literal U+FFFD and control characters reach the wire unchanged. `[toolkit]`
+(`sdk/test/client.test.mjs`: "well-formed strings, astral characters, U+FFFD
+and control characters reach the wire byte for byte";
+`cli/internal/cli/malformed_text_test.go`;
+`scripts/test-cross-surface-parity.mjs`, which also holds the raw CLI and raw
+MCP to the same refusal for an unpaired high or low surrogate in a field value,
+a field key, a title, a comment text, a file name and a reaction value)
 
 ## CSV export
 
@@ -670,6 +746,34 @@ The update sets `updatedAt`, also when the text is the text already stored.
 empty name returns 400. `deleteItemFile` returns 200 with an empty body, after
 which `GET` and `DELETE` return 404. `[live 2026-11-29]`
 
+The stored `name` of an upload is the file name without its extension. These
+`Content-Disposition` headers of the file part were sent in hand-built
+multipart bodies, and each upload returned 201: `[live 2026-11-29]`
+
+| File part header | Stored `name` |
+| --- | --- |
+| `form-data; name="file"; filename="plain.txt"` | `plain` |
+| `filename="résumé.txt"`, quoted, as raw UTF-8 | `résumé` |
+| `form-data; filename*=utf-8''r%C3%A9sum%C3%A9.txt; name=file`, the RFC 5987 form with no plain `filename` | `résumé` |
+| `filename="a`, U+1F600, `b.txt"`, quoted, as raw UTF-8 | `a`, U+1F600, `b` |
+| `filename="we%22ird.txt"` | `we_ird` |
+| `filename="we\"ird.txt"` | `we_ird` |
+
+Both spellings of a non-ASCII name gave the same stored name, and both
+spellings of a double quote were stored as `_`. `[live 2026-11-29]`
+
+Every surface writes the quoted form: `form-data; name="file";
+filename="<name>"`, with the name as raw UTF-8 and a double quote written as
+`%22`. The SDK and MCP send the part the platform's `FormData` serializes, and
+the Go client writes the same header by hand; it used to send a non-ASCII name
+in the `filename*` form and a quote with a backslash. `[toolkit]`
+(`scripts/test-cross-surface-parity.mjs` compares the header raw MCP and the
+raw CLI send for an ASCII, an accented, a CJK and an astral name and for names
+with a quote, a semicolon and a percent sign, and the header the SDK sends for
+an ASCII name; `cli/internal/plakysdk/multipart_name_test.go`) A name with a
+double quote uploaded through the toolkit is therefore expected to be stored
+with `_` in its place. `[inferred]`
+
 ## Webhooks (none exposed)
 
 Plaky's public API exposes no webhooks endpoint: the generated OpenAPI types
@@ -694,8 +798,25 @@ statements above as their tags say.
   [Field permissions](#field-permissions), which needs a second user.
 - **`DEPENDENCY` value shape.** The value of a dependency set in the Plaky UI
   has not been observed; only the unset `null` has.
-- **IDs above 2^53 as real entity IDs.** A `NUMBER` field value above 2^53
-  round-trips exactly, but no real entity ID that large has been seen.
+- **IDs above 2^53 as real entity IDs.** A `NUMBER` field value of
+  `9007199254740993` round-trips exactly, but no real entity ID that large has
+  been seen.
+- **The largest `NUMBER` value.** `9007199254740993` is stored and
+  `9223372036854775807` returns 400; the boundary between them was not
+  searched. A number as a JavaScript program would write the double nearest
+  the largest `int64` was not sent.
+- **An item after `1e400`.** Whether the HTTP 500 ever clears without deleting
+  the item, and whether `getItem` without `expand=fields` or `listItems` on
+  the board also fail. Only a read with `expand=fields`, later field writes and
+  the delete were observed. `1e400` was sent through `updateItemField` only,
+  not through `updateItemFields` or `createItem`, and to a `NUMBER` field only.
+- **Unpaired surrogates elsewhere.** Only a high surrogate in a `STRING` field
+  value was sent. A low surrogate alone, and any other position (a `RICH_TEXT`
+  value, a title, a comment text, a field key), were not.
+- **Upload file names.** Only a double quote was seen to be replaced. Whether
+  other characters are replaced, what is stored for a name with no extension
+  or with several dots, and which name wins when a part states both `filename`
+  and `filename*`, were not observed.
 - **Rate limiting.** The 429 body and any `Retry-After` header.
 - **Tenant host.** Whether the generic host ever fails to route for an account,
   and the webhooks 404 on the tenant host, last observed in June 2026.
