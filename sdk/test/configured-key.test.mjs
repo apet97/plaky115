@@ -553,3 +553,21 @@ test("a receipt keeps an operation ID, a target-ID name and an error name that e
   new PlakyClient({ apiKey: unknown });
   assert.equal(frozen({ error: { name: unknown, message: "m" } }).error.name, MARKER);
 });
+
+test("an API error keeps its own problem and violation names and its family when a key equals one, and redacts every value", async () => {
+  const problem = async (key, route) => {
+    const error = await new PlakyClient({ apiKey: key, serverURL }).request({ method: "GET", path: route }).then(() => assert.fail("resolved"), (caught) => caught);
+    assert.ok(error instanceof PlakyApiError, key);
+    return error.problem;
+  };
+  for (const key of ["violations", "fieldName", "validation", "instance", opaqueKey("problem")]) {
+    assert.deepEqual(await problem(key, "/violations"), {
+      family: "validation", status: 400, message: "INVALID_ARGUMENT", code: 1, label: "INVALID_ARGUMENT",
+      violations: [{ fieldName: MARKER, message: `bad ${MARKER}` }],
+    }, key);
+    assert.deepEqual(await problem(key, "/problem"), {
+      family: "rfc7807", status: 404, message: `No route for ${MARKER}`, title: MARKER, detail: `No route for ${MARKER}`,
+      instance: `/keys/${MARKER}`, type: MARKER,
+    }, key);
+  }
+});

@@ -139,6 +139,17 @@ export type NormalizedProblem = {
 
 export type PlakyProblem = NormalizedProblem;
 
+// The names the SDK itself gives a problem, and the one name documented inside a violation. A configured key that
+// equals one is not a secret there, and replacing it would hide which field the API rejected. Every value is
+// still redacted.
+const PROBLEM_NAMES: ReadonlySet<string> = new Set<string>([
+  ...Object.keys({
+    family: true, status: true, message: true, code: true, label: true, title: true, detail: true, instance: true,
+    type: true, violations: true,
+  } satisfies Record<keyof NormalizedProblem, true>),
+  "fieldName",
+]);
+
 export type ApiErrorInput = {
   cause?: unknown;
   status: number;
@@ -170,7 +181,9 @@ export class PlakyApiError extends PlakyError {
     this.headers = input.headers;
     Object.defineProperty(this, "body", { value: input.body, enumerable: false });
     Object.defineProperty(this, "headers", { enumerable: false });
-    if (input.problem !== undefined) this.problem = redactRecord(input.problem);
+    if (input.problem !== undefined) {
+      this.problem = { ...redactRecord(input.problem, { keepNames: PROBLEM_NAMES }), family: input.problem.family };
+    }
     if (input.requestId !== undefined) this.requestId = presentationText(input.requestId);
     if (input.retryAfterMs !== undefined) this.retryAfterMs = input.retryAfterMs;
 
@@ -260,7 +273,7 @@ export function normalizeProblem(body: unknown, status: number): NormalizedProbl
     ...(detail !== undefined ? { detail: presentationText(detail) } : {}),
     ...(instance !== undefined ? { instance: presentationText(instance) } : {}),
     ...(type !== undefined ? { type: presentationText(type) } : {}),
-    ...(violations !== undefined ? { violations: redactRecord(violations) } : {}),
+    ...(violations !== undefined ? { violations: redactRecord(violations, { keepNames: PROBLEM_NAMES }) } : {}),
   };
   return problem;
 }

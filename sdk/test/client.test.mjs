@@ -542,7 +542,7 @@ test("updateField refuses a body that would reach the API without value", async 
     // An object whose own state JSON cannot see is refused for that reason first; neither message lets it through.
     const opaque = body instanceof URLSearchParams || (body !== null && typeof body === "object" && Object.getPrototypeOf(body)?.value === 1);
     await assert.rejects(client.items.updateField({ ...field, body }, options), error =>
-      error instanceof TypeError && (opaque ? /^Request body contains an object with no JSON form/.test(error.message)
+      error instanceof TypeError && (opaque ? error.message.startsWith("Request body contains an object with no JSON form")
         : error.message === "body.value is required; pass { value: null } to clear the field"),
     `incomplete body ${index}`);
   }
