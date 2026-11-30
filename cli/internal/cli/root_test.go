@@ -677,7 +677,7 @@ func TestPersistentTimeoutAndUserAgentFlagsConfigureClient(t *testing.T) {
 	if err := cmd.ParseFlags([]string{"--api-key", "from-flag", "--timeout", "7s", "--user-agent", "agent-test/1.0"}); err != nil {
 		t.Fatalf("parse flags: %v", err)
 	}
-	client, err := buildClient(cmd)
+	client, err := buildClient(&keySource{root: cmd})
 	if err != nil {
 		t.Fatalf("buildClient: %v", err)
 	}
@@ -1029,7 +1029,7 @@ func TestZeroTimeoutUsesDocumentedDefault(t *testing.T) {
 	if err := root.ParseFlags([]string{"--timeout", "0s"}); err != nil {
 		t.Fatal(err)
 	}
-	client, err := buildClient(root)
+	client, err := buildClient(&keySource{root: root})
 	if err != nil {
 		t.Fatal(err)
 	}

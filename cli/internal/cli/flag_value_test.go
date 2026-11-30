@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bytes"
+	"io"
 	"slices"
 	"strings"
 	"testing"
@@ -14,7 +15,7 @@ import (
 // takes --dry-run as the title. Without a check the preview becomes a write.
 // Every flag that takes text refuses the name of every flag of its command.
 func TestAFlagGivenAsTheValueOfAnotherFlagIsRefused(t *testing.T) {
-	root, _, err := newRootCommand(nil)
+	root, _, err := newRootCommand(nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -88,6 +89,24 @@ func TestARequestRefusedBeforeItIsSentIsNotAFailedRequest(t *testing.T) {
 		code, out, rec := runMalformed(t, "", args...)
 		if code != ExitError || rec.calls.Load() != 0 || !strings.Contains(out, "request header User-Agent has a control character") {
 			t.Fatalf("%v: exit %d, %d request(s), output %q", command, code, rec.calls.Load(), out)
+		}
+	}
+}
+
+// HTTP drops the spaces around a header value, so a padded one could not be sent as given.
+func TestAHeaderFlagWithSpacesAroundItIsRefused(t *testing.T) {
+	for _, name := range []string{"--idempotency-key", "--user-agent"} {
+		for value, want := range map[string]string{" a": "spaces around", "a ": "spaces around", " ": "blank value", "a b": ""} {
+			root, _, err := newRootCommand(nil, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			root.SetOut(io.Discard)
+			root.SetArgs([]string{"items-move-to-group", "--space-id", "1", "--board-id", "1", "--item-id", "1", "--item-group-id", "1", "--dry-run", name, value})
+			err = root.Execute()
+			if (err == nil) != (want == "") || err != nil && !strings.Contains(err.Error(), want) {
+				t.Errorf("%s %q: %v", name, value, err)
+			}
 		}
 	}
 }

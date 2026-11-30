@@ -35,7 +35,7 @@ var apiKeyPattern = regexp.MustCompile(`plk_[A-Za-z0-9_-]+`)
 // The rule is the TypeScript SDK's (sdk/src/runtime/internal/secrets.ts), and
 // test/fixtures/security/plaky-configured-key-cases.json holds both to it.
 type Redactor struct {
-	// forms are the spellings of the configured key to replace, longest first.
+	// forms are the spellings of the configured keys to replace, longest first.
 	forms []string
 }
 
@@ -43,17 +43,24 @@ type Redactor struct {
 // key is trimmed first: an HTTP client sends it without surrounding whitespace.
 // A key that is too short, that is part of the marker, or that the key pattern
 // already covers in full adds nothing and is not remembered.
-func NewRedactor(apiKey string) Redactor {
-	key := strings.TrimFunc(apiKey, isECMAScriptWhitespace)
-	if len(utf16.Encode([]rune(key))) < MinExactRedactionLength ||
-		strings.Contains(apiKeyRedactionMarker, key) ||
-		apiKeyPattern.ReplaceAllString(key, "") == "" {
-		return Redactor{}
+func NewRedactor(apiKeys ...string) Redactor {
+	var forms []string
+	for _, apiKey := range apiKeys {
+		key := strings.TrimFunc(apiKey, isECMAScriptWhitespace)
+		if len(utf16.Encode([]rune(key))) < MinExactRedactionLength ||
+			strings.Contains(apiKeyRedactionMarker, key) ||
+			apiKeyPattern.ReplaceAllString(key, "") == "" {
+			continue
+		}
+		for _, form := range []string{jsonStringEscape(key), key} {
+			if !slices.Contains(forms, form) {
+				forms = append(forms, form)
+			}
+		}
 	}
-	if escaped := jsonStringEscape(key); escaped != key {
-		return Redactor{forms: []string{escaped, key}}
-	}
-	return Redactor{forms: []string{key}}
+	// A key that contains another one is replaced whole.
+	slices.SortStableFunc(forms, func(a, b string) int { return len(b) - len(a) })
+	return Redactor{forms: forms}
 }
 
 // isECMAScriptWhitespace reports what String.prototype.trim removes: the

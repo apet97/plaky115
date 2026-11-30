@@ -13,7 +13,7 @@ import (
 // "command path --flag".
 func repeatedFlags(t *testing.T) []string {
 	t.Helper()
-	root, _, err := newRootCommand(nil)
+	root, _, err := newRootCommand(nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

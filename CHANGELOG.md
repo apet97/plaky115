@@ -132,7 +132,8 @@ CLI (`plaky115`):
 - A flag value that is the name of a flag of the same command is refused. In
   `items-create-simple --title $UNSET --dry-run` the title used to become
   `--dry-run` and the write was sent. A blank `--idempotency-key` or
-  `--user-agent`, which HTTP carries as an empty header, is refused too.
+  `--user-agent`, or one with spaces around it, is refused too: HTTP would
+  carry an empty header, or drop the spaces.
 - The upload `--content-type` is sent as the SDK sends it, with every parameter
   in the order and with the value given. Parameters used to be sorted, requoted
   or dropped.

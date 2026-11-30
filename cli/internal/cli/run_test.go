@@ -328,7 +328,7 @@ func TestConfiguredAPIKeyIsRedactedInErrorsTheCLIBuilds(t *testing.T) {
 		t.Setenv("PLAKY115_API_KEY_AUTH", "")
 		export := []string{"--server-url", server.URL, "items-export", "--space-id", "1", "--board-id", "2", "--format", "csv", "--page-size", "1"}
 		for name, args := range map[string][]string{"flag": append([]string{"--api-key", key}, export...), "stdin": append([]string{"--api-key-stdin"}, export...)} {
-			root, printer, err := newRootCommand(nil)
+			root, printer, err := newRootCommand(nil, nil)
 			if err != nil {
 				t.Fatal(err)
 			}

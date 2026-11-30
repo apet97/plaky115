@@ -144,8 +144,11 @@ on it on 2026-11-29, and the CLI never retries a write. Stdin inputs (`--api-key
 
 A raw `--body` (inline, `@file`, or `@-`) and every `items-bulk-update` entry
 are checked before any request against the constraints the raw MCP tools
-enforce: required properties, string types, and string lengths counted in
-Unicode code points. A body ID such as `itemGroupId`, `groupId`, `parentId`, or
+enforce: that required properties are there, the type of a required string and
+its length counted in Unicode code points, IDs, and file names. What an optional
+property holds (the title given to `create-item`, for example) is otherwise left
+to the API. An `items-bulk-update` entry with a property other than `spaceId`,
+`boardId`, `itemId` and `body` is refused. A body ID such as `itemGroupId`, `groupId`, `parentId`, or
 `repliesToId` may be a JSON integer or a canonical digit string and is sent as
 a JSON number with every digit intact, including values above 2^53. An array of
 IDs (`subscribedUserIds` and `subscribedTeamIds` on `create-item`, `userIds` and
@@ -213,8 +216,8 @@ therefore cannot stand for "no header", "the default name", "the public API" or
 would be taken as the value: a value that is the name of a flag of the same
 command (`--title --dry-run`, also with `=...` behind the name, or `-h`) is
 refused the same way. Text that only looks like a flag is sent as text. A value
-of spaces alone is refused for `--idempotency-key` and `--user-agent`, which
-HTTP would carry as an empty header. A zero given to an integer flag is sent where it is a value of the
+of spaces alone, or with spaces around it, is refused for `--idempotency-key`
+and `--user-agent`, because HTTP drops those spaces. A zero given to an integer flag is sent where it is a value of the
 parameter (`--parent-id 0`, `--board-view-id 0`), refused where the range of
 the flag excludes it (`--page 0`, `--page-size 0`, `--limit 0`,
 `--max-items 0`, `--max-bytes 0`), and means what the flag says for
@@ -265,7 +268,12 @@ rule, read from the report rows:
 | No entry was rejected by the API and none is `ambiguous`: an entry failed validation or the client could not be set up (nothing is sent), or the run was cancelled between entries (the rest are `unattempted`). | `1` |
 | The API rejected at least one entry (`failed` with `attempted: true`) and no entry is `ambiguous`, whether the other entries completed or were rejected too. | `3` |
 | At least one entry is `ambiguous`: its write was sent and has no confirmed outcome. | `4` |
-| The report could not be written, and at least one entry was sent and not rejected: what became of it is known only to the API. | `4` |
+| The report could not be written, because the reader of stdout had closed it for example, and at least one entry was sent and not rejected: what became of it is known only to the API. | `4` |
+
+A command that sent no write and finds stdout closed by its reader
+(`items-export ... | head`) ends silently with status `141`, the status a shell
+gives a process that SIGPIPE ends. A command that sent a write reports its
+outcome on stderr and by the statuses above.
 
 A status of `1` or `3` therefore does not mean that nothing was written: the
 rows with `status: "completed"` were applied.
@@ -274,7 +282,9 @@ Error text, in either format and in the `items-bulk-update` report, replaces
 anything shaped like a Plaky API key with `[REDACTED_PLAKY_API_KEY]`. It also
 replaces the exact configured key, whatever its shape, by the rule the SDK
 uses: the key is trimmed, and it is matched as written and as JSON escapes it
-when it is at least 8 characters long. Successful response data on stdout is
+when it is at least 8 characters long. That holds for every key the run was
+given, by `--api-key`, by either environment variable or on stdin, used or not,
+and for an error raised before the flags were read. Successful response data on stdout is
 never redacted.
 
 Response data is decoded and written again, not copied byte for byte. JSON

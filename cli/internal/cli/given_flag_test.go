@@ -35,7 +35,7 @@ type scalarFlag struct {
 // it out means. A list flag has TestAnEmptyEntryOfARepeatedFlagIsRefused.
 func scalarFlags(t *testing.T) []scalarFlag {
 	t.Helper()
-	root, _, err := newRootCommand(nil)
+	root, _, err := newRootCommand(nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -257,7 +257,7 @@ func TestMaxRetriesZeroSendsAFailedReadOnce(t *testing.T) {
 			w.Header().Set("Retry-After", "0")
 			w.WriteHeader(http.StatusServiceUnavailable)
 		}))
-		root, _, err := newRootCommand(nil)
+		root, _, err := newRootCommand(nil, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -287,7 +287,7 @@ func TestAFlagMarkedAsAdmittingAnEmptyValueIsPassedOn(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		root, _, err := newRootCommand(nil)
+		root, _, err := newRootCommand(nil, nil)
 		if err != nil {
 			t.Fatal(err)
 		}

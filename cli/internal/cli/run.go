@@ -2,11 +2,13 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"strconv"
 	"strings"
 	"sync/atomic"
+	"syscall"
 )
 
 func Run(args []string, stdout, stderr io.Writer) int {
@@ -15,13 +17,14 @@ func Run(args []string, stdout, stderr io.Writer) int {
 
 func RunContext(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	var writeSent atomic.Bool
-	root, printer, err := newRootCommand(func() { writeSent.Store(true) })
+	root, printer, err := newRootCommand(args, func() { writeSent.Store(true) })
 	if err != nil {
 		PrintError(stderr, err, false)
 		return ExitError
 	}
 	root.SetArgs(args)
-	root.SetOut(stdout)
+	out := &pipeWriter{Writer: stdout}
+	root.SetOut(out)
 	root.SetErr(stderr)
 	if err := root.ExecuteContext(ctx); err != nil {
 		asJSON, _ := root.PersistentFlags().GetBool("json")
@@ -30,6 +33,10 @@ func RunContext(ctx context.Context, args []string, stdout, stderr io.Writer) in
 		}
 		sent := writeSent.Load()
 		uncertain := sent && !definiteRejection(err)
+		var partial *PartialBatchError
+		if out.closed && !sent && !errors.As(err, &partial) {
+			return ExitClosedPipe
+		}
 		if asJSON {
 			printer().printJSON(stderr, err, sent, uncertain)
 		} else {
@@ -38,6 +45,22 @@ func RunContext(ctx context.Context, args []string, stdout, stderr io.Writer) in
 		return exitCode(err, uncertain)
 	}
 	return 0
+}
+
+// pipeWriter notes that the reader of stdout has gone. A command that sent no
+// write then ends silently, as a process that SIGPIPE ends. One that did still
+// has an outcome to report.
+type pipeWriter struct {
+	io.Writer
+	closed bool
+}
+
+func (w *pipeWriter) Write(data []byte) (int, error) {
+	n, err := w.Writer.Write(data)
+	if errors.Is(err, syscall.EPIPE) {
+		w.closed = true
+	}
+	return n, err
 }
 
 // jsonRequested reports whether argv asks for --json. Cobra returns an unknown

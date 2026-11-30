@@ -18,6 +18,9 @@ const (
 	// ExitUncertainWrite means a write was sent without a confirmed outcome. For
 	// a bulk update: at least one entry is ambiguous.
 	ExitUncertainWrite = 4
+	// ExitClosedPipe means the reader of stdout closed it and no write was sent.
+	// It is the status a shell gives a process that SIGPIPE ends.
+	ExitClosedPipe = 141
 )
 
 // definiteRejection reports whether the API refused the request outright. Only

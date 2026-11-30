@@ -29,15 +29,16 @@ const (
 )
 
 func NewRootCommand() (*cobra.Command, error) {
-	root, _, err := newRootCommand(nil)
+	root, _, err := newRootCommand(nil, nil)
 	return root, err
 }
 
-// newRootCommand builds the command tree. onWriteDispatch, when set, runs each
-// time a command hands a write to the HTTP client, which lets the caller tell
-// a failure before any write apart from one that may have been applied. The
-// second result presents errors with the key this run is configured with.
-func newRootCommand(onWriteDispatch func()) (*cobra.Command, func() errorPrinter, error) {
+// newRootCommand builds the command tree. args is the command line, searched
+// for keys. onWriteDispatch, when set, runs each time a command hands a write to
+// the HTTP client, which lets the caller tell a failure before any write apart
+// from one that may have been applied. The second result presents errors with
+// the keys this run was given.
+func newRootCommand(args []string, onWriteDispatch func()) (*cobra.Command, func() errorPrinter, error) {
 	root := &cobra.Command{
 		Use:           "plaky115",
 		Short:         "Unofficial Plaky115 CLI (hand-crafted toolkit).",
@@ -71,30 +72,21 @@ func newRootCommand(onWriteDispatch func()) (*cobra.Command, func() errorPrinter
 		return validateHeaderFlags(cmd)
 	}
 
-	// The key read from stdin is known once the client is built. The others can
-	// be read at any time, and so before a command has failed.
-	stdinKey := ""
+	keys := &keySource{root: root, args: args}
 	getClient := func(cmd *cobra.Command) (*plakysdk.Client, error) {
-		client, err := buildClient(cmd.Root())
+		client, err := buildClient(keys)
 		if err != nil {
 			return nil, err
 		}
-		stdinKey = client.APIKey()
 		if onWriteDispatch == nil {
 			return client, nil
 		}
 		return client.WithWriteDispatchObserver(onWriteDispatch), nil
 	}
-	printer := func() errorPrinter {
-		key := stdinKey
-		if key == "" {
-			key = givenAPIKey(root)
-		}
-		return errorPrinter{redactor: plakysdk.NewRedactor(key)}
-	}
+	printer := func() errorPrinter { return errorPrinter{redactor: plakysdk.NewRedactor(keys.all()...)} }
 
 	root.AddCommand(raw.NewRawRoot(getClient))
-	root.AddCommand(newDoctorCommand())
+	root.AddCommand(newDoctorCommand(keys))
 	root.AddCommand(newWorkspaceMapCommand(getClient))
 	root.AddCommand(newFindCommand(getClient))
 	root.AddCommand(newFieldsListCommand(getClient))
@@ -116,6 +108,60 @@ func newRootCommand(onWriteDispatch func()) (*cobra.Command, func() errorPrinter
 	return root, printer, nil
 }
 
+// keySource holds where the API key of a run comes from. A run uses one key and
+// may have been given others, on a command line that was refused before its flags
+// were applied for example, and no error may print any of them.
+type keySource struct {
+	root     *cobra.Command
+	args     []string
+	read     bool
+	stdinKey string
+	stdinErr error
+}
+
+// fromStdin reads the key of --api-key-stdin once.
+func (s *keySource) fromStdin() (string, error) {
+	if !s.read {
+		s.read = true
+		s.stdinKey, s.stdinErr = readAPIKey(s.root)
+	}
+	return s.stdinKey, s.stdinErr
+}
+
+// all returns every key this run was given. An error can precede the read of
+// --api-key-stdin, so that read is made up for here, except from a terminal,
+// where nothing has been typed yet.
+func (s *keySource) all() []string {
+	flag, _ := s.root.PersistentFlags().GetString("api-key")
+	keys := []string{flag, os.Getenv("PLAKY115_API_KEY"), os.Getenv("PLAKY115_API_KEY_AUTH")}
+	stdin, _ := s.root.PersistentFlags().GetBool("api-key-stdin")
+	for index, arg := range s.args {
+		name, value, assigned := strings.Cut(arg, "=")
+		switch {
+		case name == "--api-key" && assigned:
+			keys = append(keys, value)
+		case name == "--api-key" && index+1 < len(s.args):
+			keys = append(keys, s.args[index+1])
+		case name == "--api-key-stdin":
+			stdin = true
+		}
+	}
+	if stdin && (s.read || !isTerminal(s.root.InOrStdin())) {
+		key, _ := s.fromStdin()
+		keys = append(keys, key)
+	}
+	return keys
+}
+
+func isTerminal(input any) bool {
+	file, ok := input.(*os.File)
+	if !ok {
+		return false
+	}
+	info, err := file.Stat()
+	return err == nil && info.Mode()&os.ModeCharDevice != 0
+}
+
 // givenAPIKey is the key given by flag or by environment.
 func givenAPIKey(root *cobra.Command) string {
 	if key, _ := root.PersistentFlags().GetString("api-key"); key != "" {
@@ -127,8 +173,8 @@ func givenAPIKey(root *cobra.Command) string {
 	return os.Getenv("PLAKY115_API_KEY_AUTH")
 }
 
-func buildClient(root *cobra.Command) (*plakysdk.Client, error) {
-	opts, err := clientOptions(root)
+func buildClient(keys *keySource) (*plakysdk.Client, error) {
+	opts, err := clientOptions(keys)
 	if err != nil {
 		return nil, err
 	}
@@ -138,7 +184,8 @@ func buildClient(root *cobra.Command) (*plakysdk.Client, error) {
 	return plakysdk.New(opts)
 }
 
-func clientOptions(root *cobra.Command) (plakysdk.ClientOptions, error) {
+func clientOptions(keys *keySource) (plakysdk.ClientOptions, error) {
+	root := keys.root
 	apiKey := givenAPIKey(root)
 	readStdin, _ := root.PersistentFlags().GetBool("api-key-stdin")
 	if root.PersistentFlags().Changed("api-key") {
@@ -147,7 +194,7 @@ func clientOptions(root *cobra.Command) (plakysdk.ClientOptions, error) {
 		}
 		warnDeprecatedFlag(root, "--api-key", "--api-key exposes credentials through argv; prefer PLAKY115_API_KEY or --api-key-stdin")
 	} else if readStdin {
-		value, err := readAPIKey(root)
+		value, err := keys.fromStdin()
 		if err != nil {
 			return plakysdk.ClientOptions{}, err
 		}
@@ -215,14 +262,22 @@ func readAPIKey(cmd *cobra.Command) (string, error) {
 // validateHeaderFlags runs before every command that has the flag, raw or
 // curated, so a --dry-run refuses the key that execution would refuse. Go would
 // send any other character as UTF-8 bytes, where a fetch client sends Latin-1
-// or refuses the value, and a value of spaces alone as an empty header.
+// or refuses the value, and a value with spaces around it without them.
 func validateHeaderFlags(cmd *cobra.Command) error {
 	if flag := cmd.Flags().Lookup("idempotency-key"); flag != nil && !plakysdk.IsPrintableASCII(flag.Value.String()) {
 		return fmt.Errorf("--idempotency-key must use printable ASCII only")
 	}
 	for _, name := range []string{"idempotency-key", "user-agent"} {
-		if flag := cmd.Flags().Lookup(name); flag != nil && flag.Changed && strings.TrimSpace(flag.Value.String()) == "" {
+		flag := cmd.Flags().Lookup(name)
+		if flag == nil || !flag.Changed {
+			continue
+		}
+		switch value := flag.Value.String(); strings.Trim(value, " \t") {
+		case "":
 			return fmt.Errorf("--%s: a blank value is not allowed", name)
+		case value:
+		default:
+			return fmt.Errorf("--%s: spaces around the value are not allowed, because HTTP drops them", name)
 		}
 	}
 	return nil
@@ -323,13 +378,13 @@ func commandStdinConsumers(cmd *cobra.Command) map[string]bool {
 	return consumers
 }
 
-func newDoctorCommand() *cobra.Command {
+func newDoctorCommand(keys *keySource) *cobra.Command {
 	return &cobra.Command{
 		Use:   "doctor",
 		Short: "Print CLI configuration and basic status",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			opts, err := clientOptions(cmd.Root())
+			opts, err := clientOptions(keys)
 			if err != nil {
 				return err
 			}

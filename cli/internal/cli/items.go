@@ -3,6 +3,7 @@ package cli
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/apet97/plaky115-cli/internal/plakydx"
@@ -117,7 +118,7 @@ func newItemsBulkUpdateCommand(getClient clientFactory, printer func() errorPrin
 				results[i] = row
 				switch {
 				case validationErrors[i] != "":
-					row["status"], row["detail"] = "failed", validationErrors[i]
+					row["status"], row["detail"] = "failed", printer.redactor.SafeErrorText(validationErrors[i])
 				case setupErr != nil:
 					row["status"], row["detail"] = "failed", printer.format(setupErr)
 				case ctx.Err() != nil:
@@ -193,8 +194,6 @@ func (e *PartialBatchError) Error() string {
 	return text
 }
 
-func (e *PartialBatchError) Unwrap() error { return e.ReportErr }
-
 // uncertain reports whether a write may have been applied without the caller
 // knowing it: an ambiguous entry, or any entry the API did not reject when the
 // report that names its outcome was lost.
@@ -259,6 +258,12 @@ func parseBulkUpdates(cmd *cobra.Command, file string) ([]bulkUpdate, []string, 
 			continue
 		}
 		var details []string
+		for name := range record {
+			if !slices.Contains([]string{"spaceId", "boardId", "itemId", "body"}, name) {
+				details = append(details, path+"/"+name+": unknown property")
+			}
+		}
+		slices.Sort(details)
 		updates[index].SpaceID, details = bulkID(record, "spaceId", path, details)
 		updates[index].BoardID, details = bulkID(record, "boardId", path, details)
 		updates[index].ItemID, details = bulkID(record, "itemId", path, details)

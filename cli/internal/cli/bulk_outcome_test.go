@@ -245,3 +245,23 @@ func TestBulkReportPrintsAnInvalidItemIDAsGiven(t *testing.T) {
 		}
 	}
 }
+
+// A property the command does not know cannot be sent, so it is refused rather than left out.
+func TestBulkUpdateRefusesAnEntryPropertyItDoesNotKnow(t *testing.T) {
+	calls := 0
+	useWorkflowTransport(t, func(*http.Request) (*http.Response, error) { calls++; return nil, io.ErrUnexpectedEOF })
+	t.Setenv("PLAKY115_API_KEY", "fixture-key-abcdef01")
+	file := filepath.Join(t.TempDir(), "entries.json")
+	entry := `{"spaceId":"1","boardId":"1","itemId":"1","body":{}`
+	if err := os.WriteFile(file, []byte("["+entry+`},`+entry+`,"idempotencyKey":"k","extra":5}]`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, flags := range [][]string{nil, {"--dry-run"}} {
+		var stdout, stderr bytes.Buffer
+		code := Run(append([]string{"items-bulk-update", "--file", file}, flags...), &stdout, &stderr)
+		want := "bulk update /1/extra: unknown property; bulk update /1/idempotencyKey: unknown property"
+		if code != ExitError || calls != 0 || !strings.Contains(stdout.String(), want) {
+			t.Errorf("%v: exit %d, %d calls, %s", flags, code, calls, stdout.String())
+		}
+	}
+}

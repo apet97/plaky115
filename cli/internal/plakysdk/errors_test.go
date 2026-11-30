@@ -158,6 +158,21 @@ func TestRedactorEscapedFormsAndAbsentKey(t *testing.T) {
 	}
 }
 
+// A run can be given several keys, and one can contain another.
+func TestRedactorReplacesEveryKeyAndTheLongerOneWhole(t *testing.T) {
+	marker := loadRedactionCorpus(t).Marker
+	const short, long = "fixture-key", "fixture-key-and-more"
+	for _, keys := range [][]string{{short, long, short, "", "tiny"}, {long, short}} {
+		redactor := NewRedactor(keys...)
+		if got, want := redactor.Redact("a "+long+" b "+short+" tiny"), "a "+marker+" b "+marker+" tiny"; got != want {
+			t.Errorf("Redact() = %q, want %q", got, want)
+		}
+		if redactor.RedactToken(long) != marker || redactor.RedactToken(short) != marker || redactor.RedactToken(long+"x") != long+"x" {
+			t.Errorf("a token is replaced when it equals one of the keys: %v", keys)
+		}
+	}
+}
+
 func TestClientRedactsItsOwnKeyFromEveryResponseDerivedError(t *testing.T) {
 	const key = "not-a-prefixed-fixture-value"
 	for name, respond := range map[string]func(w http.ResponseWriter){

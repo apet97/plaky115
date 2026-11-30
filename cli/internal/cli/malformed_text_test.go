@@ -32,7 +32,7 @@ func runMalformed(t *testing.T, stdin string, args ...string) (int, string, *raw
 	server, rec := rawRecorder(t)
 	defer server.Close()
 	sent := false
-	root, _, err := newRootCommand(func() { sent = true })
+	root, _, err := newRootCommand(nil, func() { sent = true })
 	if err != nil {
 		t.Fatal(err)
 	}
