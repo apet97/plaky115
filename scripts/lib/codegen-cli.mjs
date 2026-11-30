@@ -109,6 +109,9 @@ export function buildCobraCommand(op) {
   }
   for (const parameter of queryParameters) {
     lines.push(cobraFlagLine(parameter));
+    if (admitsEmptyString(parameter)) {
+      lines.push(`\t_ = cmd.Flags().SetAnnotation(${JSON.stringify(flagFor(parameter.name))}, plakydx.EmptyValueAllowed, []string{"true"})`);
+    }
   }
   if (descriptor.requestKind === "json") {
     const required = op.request.required ? " (required)" : "";
@@ -198,7 +201,7 @@ export function buildGoOperations(ops) {
     }
     for (const parameter of queryParameters) {
       lines.push(...goRequiredQueryLines(op, descriptor, parameter));
-      lines.push(...queryValidation(parameter, `opts.${cap(parameter.name)}`, descriptor));
+      lines.push(...optionValidation(parameter, descriptor));
       lines.push(...goIntegerBoundsLines(op, descriptor, parameter));
     }
     lines.push(`\tpath := ${formatGoPath(op.path, pathParameters.map(({ name }) => name))}`);
@@ -290,7 +293,7 @@ function goRunnerLines(op) {
     lines.push(...runnerFlagRead(parameter, false));
     if (needsQueryValidation(parameter)) {
       lines.push(`  if cmd.Flags().Changed(${JSON.stringify(flagFor(parameter.name))}) {`);
-      lines.push(...queryValidation(parameter, localName(parameter.name)));
+      lines.push(...queryValidation(parameter, `${isGivenPointer(parameter) ? "*" : ""}${localName(parameter.name)}`));
       lines.push("  }");
     }
   }
@@ -360,9 +363,35 @@ function formatGoPath(path, params) {
   return expr;
 }
 
-// An optional parameter is left out of the request at its zero value. A
-// required one is always sent: the string and the int32 as they are, since ""
-// and 0 are values the caller gave, and the others once they are present.
+// A flag the caller gave is sent or refused, never read back as "not given".
+// The zero value of an optional string or int32 option stands for "not given"
+// only where the schema refuses that value: an enum without "", a minimum of
+// at least 1. The runner refuses such a flag given as "" or 0. Where the
+// schema admits the zero value the option is a pointer, set when the flag was
+// given. A required one is always sent as it is.
+function admitsEmptyString({ schema }) {
+  return schema.type === "string" && !(schema.enum && !schema.enum.includes(""));
+}
+
+function isInt32(parameter) {
+  return parameter.schema.type === "integer" && !isInt64(parameter);
+}
+
+function isGivenPointer(parameter) {
+  if (parameter.required) return false;
+  if (parameter.schema.type === "string") return admitsEmptyString(parameter);
+  return isInt32(parameter) && !(parameter.schema.minimum >= 1);
+}
+
+// The checks of one option in the operation method, after the pointer of an
+// option that tells "given" apart has been found set.
+function optionValidation(parameter, descriptor) {
+  const field = `opts.${cap(parameter.name)}`;
+  if (!isGivenPointer(parameter)) return queryValidation(parameter, field, descriptor);
+  const lines = queryValidation(parameter, `*${field}`, descriptor, true);
+  return lines.length ? [`if ${field} != nil {`, ...lines, "}"] : [];
+}
+
 function goRequiredQueryLines(op, descriptor, parameter) {
   if (!parameter.required) return [];
   const field = `opts.${cap(parameter.name)}`;
@@ -382,10 +411,12 @@ function goQueryLines(parameter) {
   switch (parameter.schema.type) {
     case "string":
       if (parameter.required) return [`\tquery.Set(${name}, ${field})`];
+      if (isGivenPointer(parameter)) return [`\tif ${field} != nil {`, `\t\tquery.Set(${name}, *${field})`, `\t}`];
       return [`\tif ${field} != "" {`, `\t\tquery.Set(${name}, ${field})`, `\t}`];
     case "integer":
       if (isInt64(parameter)) return [`\tif ${field} != nil {`, `\t\tquery.Set(${name}, fmt.Sprintf("%d", *${field}))`, `\t}`];
       if (parameter.required) return [`\tquery.Set(${name}, fmt.Sprintf("%d", ${field}))`];
+      if (isGivenPointer(parameter)) return [`\tif ${field} != nil {`, `\t\tquery.Set(${name}, fmt.Sprintf("%d", *${field}))`, `\t}`];
       return [`\tif ${field} != 0 {`, `\t\tquery.Set(${name}, fmt.Sprintf("%d", ${field}))`, `\t}`];
     case "number":
       return [`\tif ${field} != nil {`, `\t\tquery.Set(${name}, fmt.Sprintf("%g", *${field}))`, `\t}`];
@@ -413,7 +444,9 @@ function splitsItemEnum({ schema, explode }) {
   return schema.type === "array" && Array.isArray(schema.items?.enum) && explode === false;
 }
 
-function queryValidation(parameter, field, descriptor) {
+// `given` is true where the value is one the caller gave: in the runner under
+// Changed, and behind a pointer. Elsewhere "" is the option that was not set.
+function queryValidation(parameter, field, descriptor, given = !descriptor) {
   if (!needsQueryValidation(parameter)) return [];
   const errorReturn = message => {
     const error = `fmt.Errorf(${JSON.stringify(message)})`;
@@ -421,7 +454,7 @@ function queryValidation(parameter, field, descriptor) {
   };
   if (parameter.schema.type === "string") {
     const allowed = new Set(parameter.schema.enum);
-    if (descriptor) allowed.add("");
+    if (!given) allowed.add("");
     return [
       `switch ${field} {`, `case ${[...allowed].map(value => JSON.stringify(value)).join(", ")}:`, "default:",
       errorReturn(`invalid ${parameter.name}`), "}",
@@ -450,16 +483,18 @@ function queryValidation(parameter, field, descriptor) {
 function goIntegerBoundsLines(op, descriptor, parameter) {
   const bounds = integerBounds(parameter.schema);
   if (!bounds) return [];
-  const field = `opts.${cap(parameter.name)}`;
+  const pointer = isGivenPointer(parameter);
+  const field = `${pointer ? "*" : ""}opts.${cap(parameter.name)}`;
+  const given = pointer ? `opts.${cap(parameter.name)} != nil && ` : "";
   const lines = [];
   const errorReturn = (message) => `\t\t${goErrorReturn(descriptor, `fmt.Errorf(${JSON.stringify(message)})`)}`;
   if (bounds.minimum !== undefined) {
-    lines.push(`\tif ${parameter.required ? "" : `${field} != 0 && `}${field} < ${goNumberLiteral(bounds.minimum)} {`);
+    lines.push(`\tif ${pointer ? given : parameter.required ? "" : `${field} != 0 && `}${field} < ${goNumberLiteral(bounds.minimum)} {`);
     lines.push(errorReturn(`${op.operationId}: ${parameter.name} must be at least ${bounds.minimum}`));
     lines.push(`\t}`);
   }
   if (bounds.maximum !== undefined) {
-    lines.push(`\tif ${field} > ${goNumberLiteral(bounds.maximum)} {`);
+    lines.push(`\tif ${given}${field} > ${goNumberLiteral(bounds.maximum)} {`);
     lines.push(errorReturn(`${op.operationId}: ${parameter.name} must be at most ${bounds.maximum}`));
     lines.push(`\t}`);
   }
@@ -468,8 +503,8 @@ function goIntegerBoundsLines(op, descriptor, parameter) {
 
 function goOptionType(parameter) {
   switch (parameter.schema.type) {
-    case "string": return "string";
-    case "integer": return parameter.schema.format === "int64" ? "*int64" : "int";
+    case "string": return isGivenPointer(parameter) ? "*string" : "string";
+    case "integer": return parameter.schema.format === "int64" ? "*int64" : isGivenPointer(parameter) ? "*int" : "int";
     case "number": return "*float64";
     case "boolean": return "*bool";
     case "array":
@@ -488,8 +523,8 @@ function runnerFlagRead(parameter, required) {
   if (required) helper = isInt64(parameter) ? "requiredInt64IDFlag" : "requiredStringFlag";
   else {
     switch (parameter.schema.type) {
-      case "string": helper = "optionalStringFlag"; break;
-      case "integer": helper = parameter.schema.format === "int64" ? "optionalInt64Flag" : "optionalIntFlag"; break;
+      case "string": helper = isGivenPointer(parameter) ? "optionalStringPointerFlag" : "optionalStringFlag"; break;
+      case "integer": helper = parameter.schema.format === "int64" ? "optionalInt64Flag" : isGivenPointer(parameter) ? "optionalIntPointerFlag" : "optionalIntFlag"; break;
       case "number": helper = "optionalFloat64Flag"; break;
       case "boolean": helper = "optionalBoolFlag"; break;
       case "array": helper = "optionalStringArrayFlag"; break;
@@ -497,12 +532,13 @@ function runnerFlagRead(parameter, required) {
     }
   }
   const helperArguments = [`cmd`, flag];
-  if (!required && helper === "optionalIntFlag") {
+  // The helper takes a minimum, or a minimum and a maximum. A maximum that
+  // stands alone is enforced by the operation method.
+  if (!required && isInt32(parameter)) {
     const bounds = integerBounds(parameter.schema);
-    if (bounds?.minimum !== undefined) helperArguments.push(goNumberLiteral(bounds.minimum));
-    if (bounds?.maximum !== undefined) {
-      if (bounds.minimum === undefined) helperArguments.push("0");
-      helperArguments.push(goNumberLiteral(bounds.maximum));
+    if (bounds?.minimum !== undefined) {
+      helperArguments.push(goNumberLiteral(bounds.minimum));
+      if (bounds.maximum !== undefined) helperArguments.push(goNumberLiteral(bounds.maximum));
     }
   }
   return [

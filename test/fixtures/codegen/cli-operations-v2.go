@@ -23,8 +23,8 @@ func (c *Client) GetWidget(ctx context.Context, opts GetWidgetOptions) (any, err
 	if opts.Status != "" {
 		query.Set("status", opts.Status)
 	}
-	if opts.Limit != 0 {
-		query.Set("limit", fmt.Sprintf("%d", opts.Limit))
+	if opts.Limit != nil {
+		query.Set("limit", fmt.Sprintf("%d", *opts.Limit))
 	}
 	if opts.Cursor != nil {
 		query.Set("cursor", fmt.Sprintf("%d", *opts.Cursor))
@@ -47,7 +47,7 @@ func (c *Client) GetWidget(ctx context.Context, opts GetWidgetOptions) (any, err
 type GetWidgetOptions struct {
 	WidgetId string
 	Status   string
-	Limit    int
+	Limit    *int
 	Cursor   *int64
 	Labels   []string
 }

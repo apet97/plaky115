@@ -240,6 +240,39 @@ func TestDecimalFlagValuesKeepPflagAccessorsAndRejectOtherSpellings(t *testing.T
 	}
 }
 
+// A flag whose schema admits "" or 0 is read as nil until it is given, and as
+// the value given after that, the zero value included.
+func TestPointerFlagsTellAGivenZeroFromAFlagNotGiven(t *testing.T) {
+	cmd := &cobra.Command{Use: "fixture"}
+	cmd.Flags().String("note", "", "")
+	cmd.Flags().Var(DecimalInt(), "offset", "")
+	if note, err := optionalStringPointerFlag(cmd, "note"); err != nil || note != nil {
+		t.Fatalf("unset note = %v, %v", note, err)
+	}
+	if offset, err := optionalIntPointerFlag(cmd, "offset", 0, 100); err != nil || offset != nil {
+		t.Fatalf("unset offset = %v, %v", offset, err)
+	}
+	for flag, text := range map[string]string{"note": "", "offset": "0"} {
+		if err := cmd.Flags().Set(flag, text); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if note, err := optionalStringPointerFlag(cmd, "note"); err != nil || note == nil || *note != "" {
+		t.Fatalf("note given as an empty string = %v, %v", note, err)
+	}
+	if offset, err := optionalIntPointerFlag(cmd, "offset", 0, 100); err != nil || offset == nil || *offset != 0 {
+		t.Fatalf("offset given as 0 = %v, %v", offset, err)
+	}
+	for text, want := range map[string]string{"-1": "--offset must be at least 0", "101": "--offset must be at most 100"} {
+		if err := cmd.Flags().Set("offset", text); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := optionalIntPointerFlag(cmd, "offset", 0, 100); err == nil || err.Error() != want {
+			t.Fatalf("--offset %s: %v", text, err)
+		}
+	}
+}
+
 func helperCommand() *cobra.Command {
 	cmd := &cobra.Command{Use: "fixture"}
 	cmd.Flags().String("body", "", "")

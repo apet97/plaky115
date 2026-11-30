@@ -25,7 +25,7 @@ func RunGetWidget(ctx context.Context, cmd *cobra.Command, getClient func(*cobra
 			return fmt.Errorf("invalid status")
 		}
 	}
-	limit, err := optionalIntFlag(cmd, "limit")
+	limit, err := optionalIntPointerFlag(cmd, "limit")
 	if err != nil {
 		return err
 	}

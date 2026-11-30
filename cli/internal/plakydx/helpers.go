@@ -138,6 +138,25 @@ func optionalIntFlag(cmd *cobra.Command, name string, bounds ...int) (int, error
 	return value, nil
 }
 
+// optionalStringPointerFlag and optionalIntPointerFlag read a flag whose schema
+// admits "" or 0. They return nil unless the flag was given, so the zero value
+// the caller gave is sent and not read back as "not given".
+func optionalStringPointerFlag(cmd *cobra.Command, name string) (*string, error) {
+	if !cmd.Flags().Changed(name) {
+		return nil, nil
+	}
+	value, err := cmd.Flags().GetString(name)
+	return &value, err
+}
+
+func optionalIntPointerFlag(cmd *cobra.Command, name string, bounds ...int) (*int, error) {
+	if !cmd.Flags().Changed(name) {
+		return nil, nil
+	}
+	value, err := optionalIntFlag(cmd, name, bounds...)
+	return &value, err
+}
+
 func optionalInt64Flag(cmd *cobra.Command, name string) (*int64, error) {
 	if !cmd.Flags().Changed(name) {
 		return nil, nil

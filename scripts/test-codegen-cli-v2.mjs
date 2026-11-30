@@ -476,8 +476,8 @@ test("the CLI generator enforces a required query parameter", () => {
   for (const [field, name] of [["Labels", "labels"], ["Kinds", "kinds"]]) {
     assert.ok(operations.includes(`\tif len(opts.${field}) == 0 {\n\t\treturn nil, fmt.Errorf("searchWidgets: ${name} is required")\n\t}\n`), `${name}:\n${operations}`);
   }
-  // An optional parameter keeps its zero value as "not given".
-  assert.ok(operations.includes('\tif opts.Note != "" {\n\t\tquery.Set("note", opts.Note)\n\t}\n'));
+  // An optional parameter is sent when it was given: the next test states how each kind tells.
+  assert.ok(operations.includes('\tif opts.Note != nil {\n\t\tquery.Set("note", *opts.Note)\n\t}\n'));
   assert.ok(operations.includes("\tif opts.Page != 0 && opts.Page < 1 {\n"));
 
   // A required array of plain strings is the only fmt user in its file.
@@ -486,6 +486,72 @@ test("the CLI generator enforces a required query parameter", () => {
   assert.match(buildGoOperations([labelsOnly]), /^\t"fmt"$/m);
   assert.match(buildGoOperations([labelsOnly]), /return fmt\.Errorf\("labelWidgets: labels is required"\)/);
   assert.match(buildGoRunners([labelsOnly]), /^\t"fmt"$/m);
+});
+
+// A flag the caller gave is sent or refused, never read back as "not given".
+// The zero value of an option can stand for "not given" only where the schema
+// refuses that value; everywhere else the option is a pointer the runner sets
+// when the flag was given.
+test("the CLI generator sends an optional parameter given as \"\" or 0 where the schema admits it", () => {
+  const metadata = operation({
+    operationId: "searchWidgets",
+    parameters: [
+      parameter("note", "query", { type: "string" }, false, "Note."),
+      parameter("mode", "query", { type: "string", enum: ["", "strict"] }, false, "Mode."),
+      parameter("kind", "query", { type: "string", enum: ["a", "b"] }, false, "Kind."),
+      parameter("offset", "query", { type: "integer", format: "int32", minimum: 0, maximum: 100 }, false, "Offset."),
+      parameter("shift", "query", { type: "integer", format: "int32" }, false, "Shift."),
+      parameter("below", "query", { type: "integer", format: "int32", maximum: -1 }, false, "Below."),
+      parameter("page", "query", { type: "integer", format: "int32", minimum: 1, maximum: 10 }, false, "Page."),
+      parameter("term", "query", { type: "string" }, true, "Term."),
+      parameter("widgetKey", "query", { type: "string", enum: ["a"] }, true, "Key."),
+    ],
+  });
+  const runners = buildGoRunners([metadata]);
+  const operations = buildGoOperations([metadata]);
+  const command = buildCobraCommand(metadata);
+  assertGofmt(runners);
+  assertGofmt(operations);
+  assertGofmt(command);
+
+  // "" is a value of note and of mode, and 0 of offset, shift and below (which refuses it by its maximum).
+  for (const [field, name] of [["Note", "note"], ["Mode", "mode"]]) {
+    assert.match(operations, new RegExp(`^\\t${field} +\\*string$`, "m"), operations);
+    assert.ok(operations.includes(`\tif opts.${field} != nil {\n\t\tquery.Set("${name}", *opts.${field})\n\t}\n`), operations);
+    assert.ok(runners.includes(`\t${name}, err := optionalStringPointerFlag(cmd, "${name}")\n`), runners);
+  }
+  assert.ok(operations.includes('\tif opts.Mode != nil {\n\t\tswitch *opts.Mode {\n\t\tcase "", "strict":\n\t\tdefault:\n\t\t\treturn nil, fmt.Errorf("invalid mode")\n\t\t}\n\t}\n'), operations);
+  assert.ok(runners.includes('\tif cmd.Flags().Changed("mode") {\n\t\tswitch *mode {\n\t\tcase "", "strict":\n'), runners);
+  for (const [field, name, bounds] of [["Offset", "offset", ", 0, 100"], ["Shift", "shift", ""], ["Below", "below", ""]]) {
+    assert.match(operations, new RegExp(`^\\t${field} +\\*int$`, "m"), operations);
+    assert.ok(operations.includes(`\tif opts.${field} != nil {\n\t\tquery.Set("${name}", fmt.Sprintf("%d", *opts.${field}))\n\t}\n`), operations);
+    assert.ok(runners.includes(`\t${name}, err := optionalIntPointerFlag(cmd, "${name}"${bounds})\n`), runners);
+  }
+  assert.ok(operations.includes("\tif opts.Offset != nil && *opts.Offset < 0 {\n"), operations);
+  assert.ok(operations.includes("\tif opts.Offset != nil && *opts.Offset > 100 {\n"), operations);
+  assert.ok(operations.includes("\tif opts.Below != nil && *opts.Below > -1 {\n"), operations);
+
+  // The root command refuses an empty value of a string flag unless the flag says "" is a value.
+  for (const flag of ["note", "mode", "term"]) {
+    assert.ok(command.includes(`\t_ = cmd.Flags().SetAnnotation("${flag}", plakydx.EmptyValueAllowed, []string{"true"})\n`), command);
+  }
+  for (const flag of ["kind", "widget-key", "offset", "page"]) assert.ok(!command.includes(`SetAnnotation("${flag}"`), command);
+
+  // The enum of kind refuses "" and the minimum of page refuses 0, so the
+  // zero value of each is free to mean "not given", and the runner refuses it
+  // when the flag was given.
+  assert.match(operations, /^\tKind +string$/m);
+  assert.match(operations, /^\tPage +int$/m);
+  assert.ok(operations.includes('\tif opts.Kind != "" {\n\t\tquery.Set("kind", opts.Kind)\n\t}\n'));
+  assert.ok(operations.includes('\tif opts.Page != 0 {\n\t\tquery.Set("page", fmt.Sprintf("%d", opts.Page))\n\t}\n'));
+  assert.ok(runners.includes('\tif cmd.Flags().Changed("kind") {\n\t\tswitch kind {\n\t\tcase "a", "b":\n'), runners);
+  assert.ok(runners.includes('\tpage, err := optionalIntFlag(cmd, "page", 1, 10)\n'), runners);
+
+  // No tracked operation has an optional parameter whose schema admits "" or 0: nothing drifts.
+  const tracked = JSON.parse(readFileSync(join(root, "openapi/plaky115-operation-metadata.json"), "utf8")).operations;
+  assert.doesNotMatch(buildGoOperations(tracked), /^\t\w+ +\*(?:string|int)$/m);
+  assert.doesNotMatch(buildGoRunners(tracked), /PointerFlag/);
+  for (const entry of tracked) assert.ok(!buildCobraCommand(entry).includes("EmptyValueAllowed"), entry.operationId);
 });
 
 test("the shared normalization refuses a parameter serialization neither generator emits", () => {
