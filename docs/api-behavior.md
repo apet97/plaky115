@@ -685,8 +685,13 @@ fixture is shaped like the contract: two pages, every item states all 18
 documented `ItemResponse` keys, some item carries every board field, and the
 values include duplicate labels, a label equal to a top-level key, integers
 above 2^53, number spellings such as `1.0` and `1e2`, nested arrays and
-objects, and cells that need spreadsheet protection. Neither output has a
-`fields` column: the per-field columns carry that array.
+objects, and cells that need spreadsheet protection.
+
+No writer has a `fields` column: the per-field columns carry that array. An
+entry of it that is not an object, or that has neither a `name`, a `title` nor
+a `key` as non-empty text, has no column, and neither does a second entry of an
+item with the same key. The contract documents no such entry; use JSON or JSONL
+where they matter.
 
 Outside that fixture the writers differ. Each difference below was produced
 by running them against one loopback fixture; no tracked test asserts any of
@@ -697,7 +702,7 @@ them. The two SDK writers share their sorting and quoting code
 | --- | --- | --- | --- |
 | A board with no items | Prints nothing. | Prints nothing. | Prints the header row. |
 | A board field that no item carries | No column. | A column. | A column. |
-| Top-level columns | The keys that some item states, without `fields`. | All 18 documented keys, `fields` included: the `fields` array is a column of JSON beside the per-field columns. (`sdk/test/workflows.test.mjs`: "streaming CSV keeps all ItemResponse columns and the seed schema when resumed on a later page") | The 17 documented keys other than `fields`, empty where an item states none. |
+| Top-level columns | The keys that some item states, without `fields`. | The 17 documented keys other than `fields`, empty where an item states none. (`sdk/test/workflows.test.mjs`: "streaming CSV keeps the ItemResponse columns and the seed schema when resumed on a later page") | As the chunk readers. |
 | A label with an astral character beside a label that starts in U+E000 to U+FFFF | The astral label sorts first: JavaScript compares UTF-16 code units. | As `exportItems`. | The astral label sorts last: Go compares bytes. |
 | A cell that starts with U+FEFF | Quoted. | Quoted. | Not quoted. |
 | A cell that starts with U+0085 | Not quoted. | Not quoted. | Quoted. |

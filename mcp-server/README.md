@@ -118,10 +118,10 @@ is omitted when it would exceed that bound. Workspace context returns bounded
 `data`, `complete`, and `truncated` fields.
 Export responses contain one bounded chunk and expose a continuation cursor
 (plus `csvSchema` for CSV exports) when more items remain. Pass both back to
-resume with the original column layout. A CSV export has the eighteen columns
-of an item response, `fields` as JSON among them, followed by one column for
-each board field, which is the layout of the SDK's chunk readers; the CLI's
-`items-export` and the SDK's `exportItems` have no `fields` column.
+resume with the original column layout. A CSV export has the seventeen columns
+of an item response other than `fields`, followed by one column for each board
+field, which is the layout of the SDK's chunk readers and of the CLI's
+`items-export`.
 
 Ordinary tool results include redacted JSON text in `content[0].text` and the
 same machine-readable object in `structuredContent`. Bounded export results use

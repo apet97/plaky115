@@ -2,8 +2,9 @@ import { PlakyMaterializationLimitError, utf8ByteLength, type PageCursor } from 
 import { PlakyError } from "../../runtime/errors.js";
 import { sourceNumber } from "../../runtime/internal/responses.js";
 
+// The ItemResponse keys without fields, whose entries are the per-field columns.
 const streamingItemKeys = [
-  "archived", "board", "commentCount", "createdAt", "createdBy", "deleted", "deletedAt", "fields",
+  "archived", "board", "commentCount", "createdAt", "createdBy", "deleted", "deletedAt",
   "fileCount", "group", "id", "parent", "ranking", "space", "subitems", "subscribedTeams", "subscribedUsers", "title",
 ];
 
@@ -61,7 +62,7 @@ export function renderItemsCsvChunk(items: JsonRecord[], safety: CsvSafety, sche
     const values = collectFieldValues(item);
     if (cursor) {
       for (const key of Object.keys(item)) {
-        if (!schema.topKeys.includes(key) && item[key] != null) throw new PlakyCsvSchemaChangeError(cursor, key);
+        if (key !== "fields" && !schema.topKeys.includes(key) && item[key] != null) throw new PlakyCsvSchemaChangeError(cursor, key);
       }
       for (const [identity, field] of values) {
         if (!schema.identities.has(identity) && field["value"] != null) throw new PlakyCsvSchemaChangeError(cursor, identity);
