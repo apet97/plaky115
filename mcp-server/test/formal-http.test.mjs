@@ -1,6 +1,7 @@
 // Coupled traces for the MutationReceipts model over the loopback MCP HTTP listener.
 // scripts/verify-formal.mjs binds these exact titles. The Plaky upstream is a local fixture.
 import assert from "node:assert/strict";
+import { subscribe, unsubscribe } from "node:diagnostics_channel";
 import { createServer, request as httpRequest } from "node:http";
 import { connect } from "node:net";
 import { test } from "node:test";
@@ -160,8 +161,8 @@ function wireResponses(received) {
 
 // One client connection that the test writes to in steps. `closed` settles with every complete response once the
 // connection has ended, and `responses(count)` once that many have arrived.
-function rawConnection(t, server) {
-  const socket = connect(server.port, "127.0.0.1");
+function rawConnection(t, server, options = {}) {
+  const socket = connect({ port: server.port, host: "127.0.0.1", ...options });
   const closed = Promise.withResolvers();
   const waiters = [];
   let received = Buffer.alloc(0);
@@ -530,6 +531,117 @@ test("HTTP disconnect is still observed behind a refused request whose body is u
   const sentinel = await result(server, toolCall("plaky_create_item", createItem, { id: 3 }));
   assert.deepEqual(sentinel.structuredContent.receipts, completedCreate);
   assert.deepEqual(upstream.wire(), ["GET /v1/public/spaces", "POST /v1/public/spaces/1/boards/2/items"]);
+});
+
+// What a caller can leave behind a request in flight that would keep the listener from noticing that it has gone:
+// bytes that are never read, more refusals than one connection may queue, and a message that ends early.
+const leftBehind = server => {
+  const call = { ...toolCall("plaky_create_item", createItem, { id: 2 }), body: "x".repeat(1 << 20) };
+  const refused = rawRequest(server, call);
+  const expecting = rawRequest(server, call, { expect: "x" });
+  const small = rawRequest(server, { ...call, body: "" });
+  return [
+    ["a refused expectation with an unread body", expecting],
+    ["a refused expectation with half its body", expecting.slice(0, expecting.length / 2)],
+    ["400 refused requests", small.repeat(400)],
+    ["5000 refused requests", small.repeat(5000)],
+    ["5000 refused requests of the least size", "POST / HTTP/1.1\r\nhost: x\r\ncontent-length: 0\r\n\r\n".repeat(5000)],
+    ["a refused request with half its body", refused.slice(0, refused.length / 2)],
+    ["part of a request line", "POST "],
+    ["part of the headers of a request", small.slice(0, 40)],
+  ];
+};
+
+test("HTTP disconnect is observed, and a connected caller answered, behind whatever the caller pipelined", { timeout: 60_000 }, async t => {
+  const hold = heldReplies();
+  let leaving = true;
+  const upstream = await upstreamFixture(t, entry => leaving ? HOLD : hold.reply(entry));
+  const server = await mcpFixture(t, upstream, { responseMode: "json" });
+  const call = workflow("items.bulkUpdate", { spaceId: "1", boardId: "2", updates: ["100", "101"].map(itemId => ({ itemId, body: { Status: "Done" } })) });
+  for (const leave of ["destroy", "end"]) {
+    for (const [label, behind] of leftBehind(server)) {
+      const before = upstream.requests.length;
+      const connection = rawConnection(t, server);
+      connection.write(rawRequest(server, call));
+      const held = await upstream.arrived(before + 1);
+      connection.write(behind);
+      await settled();
+      assert.equal(connection.bytes(), 0, label);
+      connection.socket[leave]();
+      const observed = await Promise.race([held.aborted.then(() => true), new Promise(resolve => setTimeout(resolve, 2_000, false))]);
+      assert.equal(observed, true, `${label}: ${leave}`);
+      await settled();
+      assert.equal(upstream.requests.length, before + 1, `${label}: ${leave}`);
+    }
+  }
+  leaving = false;
+  for (const [label, behind] of leftBehind(server)) {
+    const before = upstream.requests.length;
+    const connection = rawConnection(t, server);
+    connection.write(rawRequest(server, toolCall("plaky_create_item", createItem)));
+    await upstream.arrived(before + 1);
+    connection.write(behind);
+    await settled();
+    assert.deepEqual([connection.bytes(), connection.socket.readyState], [0, "open"], label);
+    hold.release();
+    const [served] = await connection.responses(1);
+    assert.equal(served?.status, 200, label);
+    assert.deepEqual(receiptsOf(served), completedCreate, label);
+    assert.equal(upstream.requests.length, before + 1, label);
+    connection.socket.destroy();
+  }
+  // One refusal a connection, however many requests follow, and what follows it is not parsed: bytes that are no
+  // request would end the connection before the refusal is sent.
+  for (const [label, parts] of [
+    ["many requests", [rawRequest(server, { ...toolCall("plaky_create_item", createItem), body: "" }).repeat(400)]],
+    ["bytes that are not a request", [rawRequest(server, toolCall("plaky_create_item", createItem)), "NOT HTTP\r\n\r\n"]],
+  ]) {
+    const before = upstream.requests.length;
+    const connection = rawConnection(t, server);
+    connection.write(rawRequest(server, toolCall("plaky_create_item", createItem)));
+    await upstream.arrived(before + 1);
+    for (const part of parts) {
+      connection.write(part);
+      await settled();
+    }
+    hold.release();
+    const responses = await connection.closed;
+    assert.deepEqual(responses.map(response => response.status), [200, 400], label);
+    assert.deepEqual(receiptsOf(responses[0]), completedCreate, label);
+    assert.equal(upstream.requests.length, before + 1, label);
+  }
+});
+
+test("HTTP bytes already written to a caller are still flushed when its side ends inside another message", { timeout: 30_000 }, async t => {
+  const data = Array.from({ length: 100 }, (_, index) => ({ id: index + 1, title: "x".repeat(5_000) }));
+  const upstream = await upstreamFixture(t, () => ({ status: 200, body: { data, hasMore: false } }));
+  const server = await mcpFixture(t, upstream, { responseMode: "json" });
+  let exchange;
+  const started = message => { if (message.socket.localPort === server.port) exchange = message; };
+  subscribe("http.server.request.start", started);
+  t.after(() => unsubscribe("http.server.request.start", started));
+  const call = rawRequest(server, toolCall("plaky_list_items", { spaceId: 1, boardId: 2, includeRaw: true }));
+  // The first row is the caller's side ending between messages, which node:http handles by itself.
+  for (const behind of ["", "POST "]) {
+    const connection = rawConnection(t, server, { allowHalfOpen: true });
+    connection.socket.pause();
+    // The caller reads nothing, so one of these responses cannot leave the listener's socket.
+    for (let owed = false, sent = 0; !owed; sent += 1) {
+      assert.ok(sent < 40, "the socket never filled");
+      const before = upstream.requests.length;
+      connection.write(call);
+      await upstream.arrived(before + 1);
+      await settled();
+      owed = exchange.socket.writableLength > 0;
+    }
+    const written = exchange.socket.bytesWritten;
+    if (behind) connection.write(behind);
+    connection.socket.end();
+    await settled();
+    connection.socket.resume();
+    await connection.closed;
+    assert.equal(connection.bytes(), written, behind);
+  }
 });
 
 test("HTTP malformed bytes behind a dispatched write do not cost the write its receipt", { timeout: 30_000 }, async t => {

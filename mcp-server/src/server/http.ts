@@ -323,9 +323,11 @@ export async function startPlakyHttpServer(opts: HttpServerOptions): Promise<Pla
   // A connection carries one exchange at a time. Node emits a pipelined request while the response ahead of it
   // still owns the socket and can close it, which would drop the response of a write that was already dispatched.
   // `outstanding` holds the last exchange started on each connection until its response closes, and whether it
-  // is served or was refused; `faulted` marks a connection to drop once a response on it has closed.
+  // is served or was refused; `faulted` marks a connection to drop once a response on it has closed, and `refused`
+  // one on which a pipelined request was refused.
   const outstanding = new WeakMap<Duplex, { req: IncomingMessage; res: ServerResponse; served: boolean }>();
   const faulted = new WeakSet<Duplex>();
+  const refused = new WeakSet<Duplex>();
   const claim = (req: IncomingMessage, res: ServerResponse): boolean => {
     const { socket } = req;
     const served = socket.writable && !outstanding.has(socket);
@@ -336,23 +338,32 @@ export async function startPlakyHttpServer(opts: HttpServerOptions): Promise<Pla
     });
     return served;
   };
+  // Refuses a request that was pipelined behind another, before any check. It is never served, and neither is
+  // anything behind it, so the first refusal on a connection is its only one, and the bytes that follow are read
+  // and thrown away unparsed. They have to be read: a connection that Node stops reading, because a body is left
+  // unread or because the refusals queued on it are too large, does not report that its caller has gone, and the
+  // call in flight would keep writing. Adding a listener makes Node hand its own reads back to the socket. The send
+  // may never settle, so nothing awaits it.
+  const refuse = (req: IncomingMessage, res: ServerResponse, status: number, message: string): void => {
+    const { socket } = req;
+    if (refused.has(socket)) return;
+    refused.add(socket);
+    const parsers = socket.listeners("data") as ((chunk: Buffer) => void)[];
+    socket.on("data", () => undefined);
+    for (const parser of parsers) socket.off("data", parser);
+    res.setHeader("connection", "close");
+    void sendResponse(res, rejection(status, message)).catch(() => res.destroy());
+  };
   const server = createServer({ requireHostHeader: false, headersTimeout: 15_000, requestTimeout: 120_000, keepAliveTimeout: 5_000 },
     (req, res) => {
-      if (!claim(req, res)) {
-        // Refused before any check and never served. Its body is discarded so the socket keeps being read and
-        // the earlier request's disconnect is still observed. The send may never settle, so nothing awaits it.
-        req.resume();
-        res.setHeader("connection", "close");
-        void sendResponse(res, rejection(400, "Pipelined requests are not supported")).catch(() => res.destroy());
-        return;
-      }
+      if (!claim(req, res)) return refuse(req, res, 400, "Pipelined requests are not supported");
       const exchange = serveRequest(req, res, handler, path, limit).catch(() => { res.destroy(); });
       if (req.headers["mcp-method"] === "subscriptions/listen") return;
       draining.add(exchange);
       void exchange.finally(() => draining.delete(exchange));
     });
   server.on("checkExpectation", (req, res) => {
-    claim(req, res);
+    if (!claim(req, res)) return refuse(req, res, 417, "Expectation failed");
     res.setHeader("connection", "close");
     void sendResponse(res, rejection(417, "Expectation failed")).catch(() => res.destroy());
   });
@@ -360,8 +371,11 @@ export async function startPlakyHttpServer(opts: HttpServerOptions): Promise<Pla
     const last = outstanding.get(socket);
     // An error while the served request is still arriving belongs to that request, which has dispatched nothing,
     // and is answered at once. Any other error lies behind a response that is still owed: writing here would
-    // precede that response and end the socket under it.
+    // precede that response and end the socket under it. When the error is that the caller's side ended inside a
+    // message, the caller has gone, and the socket is ended as Node ends it when that side ends between messages:
+    // a call in flight is aborted, and the bytes already written to the socket are still flushed.
     if (last && (!last.served || last.req.complete)) {
+      if (socket.readableEnded) return socket.end();
       faulted.add(socket);
       return;
     }
