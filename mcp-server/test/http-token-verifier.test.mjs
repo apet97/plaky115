@@ -1,10 +1,12 @@
 // A programmatic tokenVerifier that never settles. The listener cannot answer for it, so what matters is that
 // nothing is read, dispatched or kept once the caller has gone. Loopback sockets and a local upstream fixture only.
 import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
 import { createServer } from "node:http";
 import { connect as openSocket } from "node:net";
 import { test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
+import { promisify } from "node:util";
 import { setFlagsFromString } from "node:v8";
 import { runInNewContext } from "node:vm";
 import { createPlakyHttpHandler, startPlakyHttpServer } from "../esm/server/index.js";
@@ -111,4 +113,39 @@ test("the handler stops waiting for the token verifier when its request is abort
   later.abort();
   await delay(10);
   assert.deepEqual(requests, []);
+});
+
+// An embedding server may abort the request's signal when the connection closes, after the answer. A rejection
+// that nothing awaits ends a Node.js process, so this runs in a child process with the default behaviour.
+test("a verifier that throws, rejects or answers leaves nothing behind for a later abort to reject", { timeout: 30_000 }, async () => {
+  const module = new URL("../esm/server/index.js", import.meta.url).href;
+  const verifiers = {
+    throws: '() => { throw new Error("refused"); }',
+    rejects: 'async () => { throw new Error("refused"); }',
+    refuses: "() => undefined",
+    "rejects after the abort": '() => new Promise((_, reject) => setTimeout(() => reject(new Error("late")), 30))',
+    "aborts, then rejects": '() => { controller.abort(); return Promise.reject(new Error("refused")); }',
+    "aborts, then never settles": "() => { controller.abort(); return new Promise(() => undefined); }",
+    "aborts, then throws": '() => { controller.abort(); throw new Error("refused"); }',
+  };
+  for (const [name, verifier] of Object.entries(verifiers)) {
+    const program = `import { createPlakyHttpHandler } from ${JSON.stringify(module)};
+      const controller = new AbortController(); const listeners = new Set();
+      const handler = createPlakyHttpHandler({ apiKey: "token-verifier-plaky-fixture-key", mode: "all", scopes: ["read"],
+        serverURL: "https://plaky.test", tokenVerifier: ${verifier} });
+      const request = new Request("http://localhost/mcp", { method: "POST", body: "{}", signal: controller.signal, headers: {
+        host: "localhost", authorization: "Bearer ${token}", "content-type": "application/json" } });
+      const add = request.signal.addEventListener, remove = request.signal.removeEventListener;
+      request.signal.addEventListener = function (...args) { listeners.add(args[1]); return add.apply(this, args); };
+      request.signal.removeEventListener = function (...args) { listeners.delete(args[1]); return remove.apply(this, args); };
+      const answer = handler.fetch(request);
+      if (${JSON.stringify(name)} === "rejects after the abort") controller.abort();
+      const { status } = await answer;
+      controller.abort();
+      await new Promise(resolve => setTimeout(resolve, 80));
+      await handler.close();
+      process.stdout.write(JSON.stringify({ status, listeners: listeners.size }));`;
+    const { stdout } = await promisify(execFile)(process.execPath, ["--input-type=module", "-e", program], { timeout: 10_000 });
+    assert.deepEqual(JSON.parse(stdout), { status: 401, listeners: 0 }, name);
+  }
 });

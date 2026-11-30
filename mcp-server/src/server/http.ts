@@ -109,12 +109,7 @@ function authenticator(opts: HttpHandlerOptions, hosts: string[]) {
       if (expected && timingSafeEqual(expected, digest(token))) return { token, clientId: "plaky115-http", scopes: [...scopes] };
       if (tokenVerifier) {
         try {
-          // A verifier that never settles is awaited only while its request is live, so the exchange of a caller
-          // that has gone ends here and is not held until shutdown.
-          const { signal } = request;
-          signal.throwIfAborted();
-          const gone = new Promise<never>((_, reject) => { signal.addEventListener("abort", () => reject(signal.reason), { once: true }); });
-          const info = await Promise.race([tokenVerifier(token, request), gone]);
+          const info = await whileLive(request.signal, () => tokenVerifier(token, request));
           if (info) return info;
         } catch {
           return rejection(401, "Unauthorized");
@@ -123,6 +118,23 @@ function authenticator(opts: HttpHandlerOptions, hosts: string[]) {
     }
     return rejection(401, "Unauthorized");
   };
+}
+
+// A verifier that never settles is awaited only while its request is live, so the exchange of a caller that has
+// gone ends here and is not held until shutdown. The abort promise exists only once the verifier has returned and
+// is always raced: made earlier, a verifier that throws would leave it unobserved, and a later abort would reject
+// it with nothing to handle that, which ends the process. A verifier may abort the signal itself, so it is checked
+// again before the listener is added, and the listener never outlives the answer.
+async function whileLive<T>(signal: AbortSignal, verify: () => T | PromiseLike<T>): Promise<T> {
+  signal.throwIfAborted();
+  const verdict = Promise.resolve(verify());
+  let leave = (): void => undefined;
+  const gone = new Promise<never>((_, reject) => {
+    leave = () => reject(signal.reason);
+    if (signal.aborted) leave();
+    else signal.addEventListener("abort", leave, { once: true });
+  });
+  return Promise.race([verdict, gone]).finally(() => signal.removeEventListener("abort", leave));
 }
 
 function validAuthority(host: string | null): boolean {
