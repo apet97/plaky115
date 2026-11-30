@@ -402,13 +402,13 @@ npx --yes plaky115-mcp --transport http --host 0.0.0.0 \
   - when it sends a `CONNECT`;
   - during a shutdown. It closes an idle connection when it begins, a kept-alive
     one, that of every SSE response among them, as soon as no request is in
-    flight on any connection, and every other after at most 10 seconds. A caller
-    that has read what came before and sends nothing behind its request reads the
-    response then too.
+    flight and no connection of an admitted caller is ending, and every other
+    after at most 10 seconds. A caller that has read what came before and sends
+    nothing behind its request reads the response then too.
   Any other connection closes as soon as what was written to it has left. A
   caller that reads none of it keeps its connection, with or without a bearer,
-  until it leaves, a request that is still arriving runs out of time, or a
-  shutdown closes it.
+  until it leaves or a shutdown closes it. If a request that is still arriving
+  fails or runs out of time, the connection closes at most 30 seconds later.
 - **Cancellation.** Closing the connection before the response completes
   cancels that request. An in-flight Plaky read is aborted and a write that
   has not been dispatched is not sent. A write that was already dispatched

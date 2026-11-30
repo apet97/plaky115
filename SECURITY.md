@@ -227,8 +227,9 @@ Controls:
   - If it did not, nothing is discarded. Its body is not read or waited for
     and the connection closes as soon as the answer has left, whether or not
     the caller closes its side. The answer of a caller that does not read does
-    not leave: that caller keeps its connection until it leaves, a request that
-    is still arriving runs out of time, or a shutdown closes it.
+    not leave: that caller keeps its connection until it leaves or a shutdown
+    closes it. If a request that is still arriving fails or runs out of time,
+    the connection closes at most 30 seconds later.
   - Once the route matches and `Host` is well-formed, a declared
     `Content-Length` over the limit is answered `413` whatever the allowed
     hostnames, `Origin` and authentication checks say. A request with no

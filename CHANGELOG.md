@@ -371,13 +371,13 @@ MCP (`plaky115-mcp`):
   `test/fixtures/security/plaky-configured-key-cases.json` holds both toolkits
   to the same cases.
 - CLI: no error or report row prints a key the run was given, by flag, by either
-  environment variable or on stdin, whether or not the key was accepted, also
+  environment variable or on a stdin that was read, accepted or not, also
   when the error precedes the reading of the flags. An error that precedes the
   key announced by `--api-key-stdin` waits at most one second for it. If no line
   of it was read, the error leaves out the arguments of at least 8 characters that
-  `cli/README.md` names. No error reads stdin or leaves out an argument once the
-  CLI has its key, so none does after a write was sent. The rule covers keys of at
-  least 8 characters.
+  `cli/README.md` names. Once the CLI has its key, and so after every request, no
+  error reads stdin for one or takes other arguments for one. The rule covers keys
+  of at least 8 characters.
 - SDK: an invalid API key and rejected response bodies stay out of error
   messages, stacks and `util.inspect` output.
 - SDK: a request's own errors and request ID are redacted with its key however

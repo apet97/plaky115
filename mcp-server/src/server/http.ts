@@ -358,7 +358,7 @@ export async function startPlakyHttpServer(opts: HttpServerOptions): Promise<Pla
     return served;
   };
   // Ends a connection after a last response, on a timeout, and behind bytes that are no request. A shutdown, a CONNECT
-  // and a caller that ended its own side inside a request do not lead here. A socket closed while it receives is reset, and the reset
+  // and the end of the caller's side behind an owed response do not lead here. A socket closed while it receives is reset, and the reset
   // discards the responses its caller has not read yet, the receipt of a write among them. So this side ends behind
   // the responses, and what an admitted caller still sends is read and dropped until it closes or the bounds of a
   // discard are reached. Any other caller is owed nothing, and its connection closes as soon as what was written
