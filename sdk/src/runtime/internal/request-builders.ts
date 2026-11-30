@@ -76,8 +76,8 @@ export function mergeHeadersInto(target: Headers, source?: HeadersInput): void {
   if (!source) return;
 
   // Read before the platform does: its own error for a value it refuses quotes that value. The pairs are
-  // read once and handed on, because a source may be an iterator that cannot be read a second time.
-  const pairs: HeadersInput = Symbol.iterator in source ? Array.from(source as Iterable<[string, string]>) : source;
+  // read once and handed on, because a source or a pair may be an iterator that cannot be read a second time.
+  const pairs: HeadersInput = Symbol.iterator in source ? readPairs(source as Iterable<unknown>) : source;
   for (const [name, value] of Array.isArray(pairs) ? pairs : Object.entries(pairs)) {
     if (String(name).toLowerCase() === "idempotency-key") assertIdempotencyHeaderValue(String(value));
   }
@@ -89,20 +89,23 @@ export function mergeHeadersInto(target: Headers, source?: HeadersInput): void {
 
 // Headers accepts every control character except NUL, CR and LF, and fetch refuses them only once it is called.
 // By then the request counts as dispatched, so a write that never left would be reported as possibly committed.
-// Read here, after the interceptor and before the dispatch hook. A source that can be read only once is replaced
-// by the pairs read from it, and a source the caller can read again is handed to fetch as it is.
+// Read here, after the interceptor and before the dispatch hook. A list of pairs is replaced by a copy, because it
+// or a pair in it may be an iterator that can be read only once.
 export function assertDispatchableHeaders(init: RequestInit): void {
   const source = init.headers;
   if (source === undefined || source === null) return;
-  if (!(source instanceof Headers) && !Array.isArray(source) && Symbol.iterator in source) {
-    init.headers = Array.from(source as Iterable<[string, string]>);
-  }
+  if (!(source instanceof Headers) && Symbol.iterator in source) init.headers = readPairs(source as Iterable<unknown>);
   platformHeaders(init.headers as HeadersInput).forEach((value, name) => {
     // eslint-disable-next-line no-control-regex
     if (/[\x00-\x08\x0a-\x1f\x7f]/.test(value)) {
       throw new TypeError(`Request header ${name} contains a control character, which HTTP cannot carry`);
     }
   });
+}
+
+// A pair that is no list is left for the platform to refuse.
+function readPairs(source: Iterable<unknown>): [string, string][] {
+  return Array.from(source, (pair) => (typeof pair === "object" && pair !== null ? Array.from(pair as Iterable<string>) : pair) as [string, string]);
 }
 
 // The platform's own error quotes the value it refuses, which is the caller's and may be a secret.
@@ -133,7 +136,7 @@ export function serializeBody(body: unknown, headers: Headers, operationId?: str
   }
 
   const idFields = operationId === undefined ? undefined : bodyIdFields.get(operationId);
-  if (!idFields || typeof body !== "object" || Array.isArray(body)) return stringifyJsonBody(body);
+  if (!idFields || typeof body !== "object" || Array.isArray(body) || isRawJson(body)) return stringifyJsonBody(body);
   if (hasNoJsonForm(body)) throw noJsonForm();
   const entries: string[] = [];
   for (const [key, value] of Object.entries(body)) {
@@ -178,6 +181,10 @@ export function serializeBody(body: unknown, headers: Headers, operationId?: str
 // its state in private fields. A plain object, an array, a boxed primitive, an
 // object with toJSON and an instance with enumerable properties are not affected.
 //
+// JSON.rawJSON writes its text into the output as it is, so that text is held to
+// the same rules: a number outside the range of a double and an unpaired
+// surrogate are refused. Digits a double cannot hold are sent as written.
+//
 // The replacer returns every value unchanged, so all other output is what
 // JSON.stringify alone produces.
 export function stringifyJsonBody(value: unknown): string {
@@ -187,6 +194,15 @@ export function stringifyJsonBody(value: unknown): string {
 // JSON.stringify calls the replacer with the holder as `this` and with the
 // value after toJSON has run, so `this[key]` is still the original value.
 function refuseUnfaithfulValue(this: unknown, key: string, value: unknown): unknown {
+  if (isRawJson(value)) {
+    const read: unknown = JSON.parse(value.rawJSON);
+    if (typeof read === "number" && !Number.isFinite(read)) {
+      throw new TypeError("Request body contains a JSON number outside the range of a double");
+    }
+    if (!key.isWellFormed()) throw unpairedSurrogate(BODY_PROPERTY_NAME);
+    if (typeof read === "string" && !read.isWellFormed()) throw unpairedSurrogate("body contains a string with");
+    return value;
+  }
   const omitted = value === undefined || typeof value === "function" || typeof value === "symbol";
   let found: string | undefined;
   if ((typeof value === "number" || value instanceof Number) && !Number.isFinite(Number(value))) {
@@ -210,6 +226,19 @@ function refuseUnfaithfulValue(this: unknown, key: string, value: unknown): unkn
 }
 
 const BODY_PROPERTY_NAME = "body contains a property name with";
+
+type RawJson = { readonly rawJSON: string };
+// Absent from a runtime without JSON.rawJSON, where no caller can have made such a value.
+const rawJson = JSON as { rawJSON?: (text: string) => RawJson; isRawJSON?: (value: unknown) => value is RawJson };
+
+function isRawJson(value: unknown): value is RawJson {
+  return rawJson.isRawJSON?.(value) === true;
+}
+
+/** The number `value`, or its own text when JSON.stringify would write it differently. */
+export function exactNumber(value: number, source: string | undefined): number | object {
+  return source === undefined || JSON.stringify(value) === source ? value : rawJson.rawJSON?.(source) ?? value;
+}
 
 function binaryBody(): TypeError {
   return new TypeError("Request body contains binary data (an ArrayBuffer, a typed array, a Buffer, a Blob or a File), which JSON cannot carry");

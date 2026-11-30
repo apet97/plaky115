@@ -627,6 +627,9 @@ test("finite numbers and exact ID strings reach the wire byte for byte", async (
   assert.deepEqual(seen.fetch, sent.flatMap(([, token]) => [["PATCH", `{"value":${token}}`], ["PATCH", `{"Field":${token}}`]]));
   await client.items.create({ ...scope, body: { title: "t", groupId: largestId, fields: { Estimate: -0 } } }, options);
   assert.deepEqual(seen.fetch.at(-1), ["POST", `{"title":"t","groupId":${largestId},"fields":{"Estimate":0}}`]);
+  // A whole body that is raw JSON has no properties, whatever operation it is for.
+  await client.request({ method: "POST", path: "/v1/public/echo", operationId: "createItem", body: JSON.rawJSON("1.50") }, options);
+  assert.deepEqual(seen.fetch.at(-1), ["POST", "1.50"]);
 });
 
 test("bulkUpdateItems reports a non-finite number as failed and unattempted and keeps the completed prefix", async () => {
@@ -994,6 +997,10 @@ test("an object JSON would send as {} whatever it holds is refused before any re
       () => client.request({ method: "POST", path: "/v1/public/echo", body: { f: value } }, options),
       () => client.request({ method: "POST", path: "/v1/public/echo", operationId: "createItem", body: { f: value } }, options),
     ].entries()) await assert.rejects(run(), refused, `value ${index} call ${call}`);
+  }
+  // The body itself, for an operation whose ID fields are written one property at a time.
+  for (const body of [new Map([["title", "t"]]), new Set(), new Error("lost"), new Sealed()]) {
+    await assert.rejects(client.request({ method: "POST", path: "/v1/public/echo", operationId: "createItem", body }, options), refused);
   }
   // An unhandled rejection would fail the run, so the stored Promise above must stay an ordinary resolved one.
   assert.deepEqual(seen, { fetch: [], interceptor: 0, dispatch: 0 });

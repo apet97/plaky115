@@ -1,5 +1,5 @@
 import { idPathSegment } from "../client/path.js";
-import { stringifyJsonBody } from "../runtime/internal/request-builders.js";
+import { exactNumber, stringifyJsonBody } from "../runtime/internal/request-builders.js";
 import {
   MAX_UPLOAD_BYTES_HARD_CEILING,
   normalizeUpload,
@@ -269,7 +269,7 @@ function conflict(left: string, right: string): TypeError {
 // and the copy is what is sent, so a getter, a toJSON method or a proxy that
 // answers differently the next time it is read cannot pass a guard with one
 // value and reach the API with another.
-function jsonBody(value: unknown): Readonly<Record<string, unknown>> {
+export function jsonBody(value: unknown): Readonly<Record<string, unknown>> {
   return snapshotBody(plainBody(value, "body"));
 }
 
@@ -277,9 +277,14 @@ export function snapshotBody(body: Record<string, unknown>): Readonly<Record<str
   return plainBody(snapshotJson(body), "body");
 }
 
-/** A deeply frozen JSON copy of `value`, or `undefined` when JSON has nothing to send for it. */
+/**
+ * A deeply frozen JSON copy of `value`, or `undefined` when JSON has nothing to send for it. A number the caller
+ * wrote with JSON.rawJSON stays the text it was written as, because a double may not hold its digits.
+ */
 export function snapshotJson(value: unknown): unknown {
   const json: string | undefined = stringifyJsonBody(value);
-  return json === undefined ? undefined : JSON.parse(json, (_key, member: unknown) =>
-    member !== null && typeof member === "object" ? Object.freeze(member) : member);
+  return json === undefined ? undefined : JSON.parse(json, (_key, member: unknown, context?: { source?: string }) => {
+    if (typeof member === "number") return exactNumber(member, context?.source);
+    return member !== null && typeof member === "object" ? Object.freeze(member) : member;
+  });
 }

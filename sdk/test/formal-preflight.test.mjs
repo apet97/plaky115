@@ -23,7 +23,7 @@ function observed(extra = {}) {
       const path = new URL(url).pathname;
       if (init.method === "GET") return Response.json({ id: Number(path.split("/").at(-1)), title: "Entity" });
       seen.sent.push(`${init.method} ${path} ${init.body}`);
-      return init.method === "PUT" ? new Response(null, { status: 200 }) : Response.json({ id: 3 }, { status: init.method === "POST" && !path.endsWith("/comments") ? 201 : 200 });
+      return init.method === "PUT" && !path.endsWith("/reactions") ? new Response(null, { status: 200 }) : Response.json({ id: 3 }, { status: init.method === "POST" && !path.endsWith("/comments") ? 201 : 200 });
     },
   });
   return { client, seen, options: { onBeforeDispatch() { seen.dispatched++; } } };
@@ -53,6 +53,9 @@ const unsendable = [
   ["a Map", { m: new Map([["a", 1]]) }],
   ["a Set nested in an array", { m: [new Set([1])] }],
   ["an Error", { m: new Error("lost") }],
+  // Text that JSON.stringify writes into the body as it is.
+  ["a raw JSON number outside the range of a double", { n: JSON.rawJSON("1e400") }],
+  ["a raw JSON string with an unpaired surrogate", { t: [JSON.rawJSON('"a\\ud800b"')] }],
   ["an instance with private state", { m: new (class { #state = 1; get state() { return this.#state; } })() }],
 ];
 
@@ -125,6 +128,12 @@ test("a write sends the body as it was when the call was made, read once", { tim
     ["comments.create", body => (client, options) => client.comments.create({ ...ids, body }, options), () => ({ text: "x" }),
       body => { body.text = lone; body.late = NaN; },
       `POST ${item}/comments {"text":"x"}`],
+    ["reactions.replace", body => (client, options) => client.reactions.replace({ ...ids, itemCommentId: 4, body }, options), () => ({ reactions: ["1f44d"] }),
+      body => { body.reactions.push(lone); body.late = NaN; },
+      `PUT ${item}/comments/4/reactions {"reactions":["1f44d"]}`],
+    ["numbers a double cannot hold", body => fields(body), () => ({ n: JSON.rawJSON("9007199254740993"), f: [JSON.rawJSON("0.12345678901234567890123"), JSON.rawJSON("1.50")] }),
+      body => { body.n = 1; body.f.pop(); },
+      `PATCH ${item}/fields {"n":9007199254740993,"f":[0.12345678901234567890123,1.50]}`],
   ];
   for (const [label, write, make, spoil, wire] of rows) {
     // Changed as soon as the call returns, before anything was awaited.
@@ -232,6 +241,7 @@ test("a header or idempotency key HTTP cannot carry is refused before the dispat
       ["client and call", [0, 1], value(bad), undefined],
       ["interceptor object", [1], undefined, () => value(bad)],
       ["interceptor iterator", [1], undefined, () => Object.entries(value(bad))[Symbol.iterator]()],
+      ["interceptor list of iterators", [1], undefined, () => Object.entries(value(bad)).map(pair => pair[Symbol.iterator]())],
     ]) {
       const seen = { intercepted: 0, dispatched: 0, sent: 0 };
       const client = new PlakyClient({ apiKey, maxRetries: 3, fetch: async () => { seen.sent++; return Response.json({ id: 3 }); },

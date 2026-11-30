@@ -171,6 +171,17 @@ test("every call that can carry an idempotency key is listed, and each sends a p
   await client.request(rawWrite, { ...options, headers: once() });
   await client.request(rawWrite, { ...options, headers: () => new Map([["idempotency-key", "from a map"]]) });
   assert.deepEqual(seen.keys.slice(-2), ["read once", "from a map"]);
+  // So do pairs that can each be read only once, from the call and from an interceptor.
+  const pair = () => ["Idempotency-Key", "a pair read once"][Symbol.iterator]();
+  await client.request(rawWrite, { ...options, headers: [pair()] });
+  let sent;
+  const intercepted = new PlakyClient({
+    apiKey: "test-api-key", maxRetries: 0,
+    fetch: async (_url, init) => { sent = new Headers(init.headers).get("idempotency-key"); return Response.json({ id: 1 }); },
+    interceptors: { request: ({ url, init }) => ({ url, init: { ...init, headers: [pair()] } }) },
+  });
+  await intercepted.request(rawWrite);
+  assert.deepEqual([seen.keys.at(-1), sent], ["a pair read once", "a pair read once"]);
 });
 
 test("an idempotency key that is blank or not printable ASCII is refused before the interceptor and dispatch, and never echoed", async () => {
@@ -189,7 +200,8 @@ test("an idempotency key that is blank or not printable ASCII is refused before 
   // The same header supplied through `headers` follows the same rule. An empty value there removes the header.
   for (const bad of unprintable) {
     const label = `header ${JSON.stringify(bad)}`;
-    for (const headers of [{ "Idempotency-Key": bad }, { "idempotency-key": bad }, [["IDEMPOTENCY-KEY", bad]], () => ({ "Idempotency-Key": bad }), async () => [["Idempotency-Key", bad]]]) {
+    for (const headers of [{ "Idempotency-Key": bad }, { "idempotency-key": bad }, [["IDEMPOTENCY-KEY", bad]], () => ({ "Idempotency-Key": bad }), async () => [["Idempotency-Key", bad]],
+      () => new Map([["Idempotency-Key", bad]]), () => [["Idempotency-Key", bad]].values(), () => [["Idempotency-Key", bad].values()]]) {
       await assert.rejects(client.request(rawWrite, { ...options, headers }), refusedKey, label);
       const { client: configured, options: configuredOptions } = keyClient({ headers });
       await assert.rejects(configured.items.delete(ids, configuredOptions), refusedKey, label);

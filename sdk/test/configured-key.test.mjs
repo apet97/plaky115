@@ -220,6 +220,15 @@ test("remembered keys are bounded and the most recently configured ones are kept
   assert.equal(redact(newest), MARKER);
   assert.equal(redact(reused), MARKER);
   assert.equal(redact(oldest), oldest);
+
+  // Configured again, the oldest of the 64 is the newest of them.
+  const again = opaqueKey("bounded");
+  new PlakyClient({ apiKey: again });
+  for (let index = 0; index < 63; index++) new PlakyClient({ apiKey: opaqueKey("bounded") });
+  assert.equal(redact(again), MARKER);
+  new PlakyClient({ apiKey: again });
+  for (let index = 0; index < 10; index++) new PlakyClient({ apiKey: opaqueKey("bounded") });
+  assert.equal(redact(again), MARKER);
 });
 
 test("the remembered keys are not reachable from the public surface", () => {
