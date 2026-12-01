@@ -23,7 +23,9 @@ drift checks, SDK/MCP lint and tests, live-sweep source guard, CLI
 tests/build/help/doctor, cross-surface parity, strict surface checks, package
 artifact audit, pack smoke, package-consumer smoke, secret scan, and GoReleaser
 validation. Native Windows CI must also execute the PowerShell `7.2+` installer
-runtime test before tagging.
+runtime test before tagging. Read the log of its job as well: the script goes on
+after a failing `go test`, so a green check does not state that the Go tests
+passed on Windows.
 
 The workflow-policy gate parses every root workflow, rejects mutable or short
 external action references, enforces same-line version comments and least
