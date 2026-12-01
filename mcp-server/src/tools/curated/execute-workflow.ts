@@ -8,6 +8,7 @@ import {
   workspaceMap,
   describeFields,
   PlakyPartialMutationError,
+  PlakyResponseContractError,
   readItemExportChunk,
   asSpaceId,
   asBoardId,
@@ -53,6 +54,7 @@ export {
 } from "./workflow-schemas.js";
 
 const EXPORT_CHUNK_BYTES = 128 * 1024;
+const describedBoard = z.object({ groups: z.array(z.object({})).nullish(), fields: z.array(z.unknown()).nullish() });
 
 export async function executeWorkflow(
   input: WorkflowArguments,
@@ -81,6 +83,7 @@ export async function executeWorkflow(
     case "boards.describe": {
       const { spaceId, boardId } = await resolveEntityPath(args, false, ctx) as { spaceId: string; boardId: string };
       const board = await ctx.client.boards.get({ spaceId, boardId }, { signal: ctx.signal });
+      if (!describedBoard.safeParse(board).success) throw new PlakyResponseContractError("getBoard", "/");
       const groups = (board.groups ?? []).map(({ id, title }) => ({ id, title }));
       return ctx.respond({ id: board.id, title: board.title, groups, fields: describeFields(board) });
     }

@@ -1184,6 +1184,22 @@ test("boards.describe states the groups of a board and what each field accepts",
   }
 });
 
+test("boards.describe reports a board whose lists break the contract as a response it cannot decode", async t => {
+  let stored;
+  const client = await session(t, () => Response.json({ id: 2, title: "Roadmap", ...stored }));
+  const describe = async lists => {
+    stored = lists;
+    return (await workflow(client, read, "boards.describe", { spaceId: 1, boardId: 2 })).structuredContent;
+  };
+  for (const lists of [{ groups: {} }, { groups: [null] }, { groups: [4] }, { fields: {} }, { fields: "none" }]) {
+    const { error } = await describe(lists);
+    assert.deepEqual([error.category, error.message], ["decode", "Invalid getBoard response at /."], JSON.stringify(lists));
+  }
+  for (const lists of [{}, { groups: null, fields: null }, { groups: [], fields: [null, {}] }]) {
+    assert.deepEqual(await describe(lists), { id: 2, title: "Roadmap", groups: [], fields: [] });
+  }
+});
+
 test("items.get returns one item with its field values and option labels", async t => {
   const queries = [];
   const stored = {
@@ -1253,6 +1269,27 @@ test("find searches users and teams without a space", async t => {
   assert.deepEqual((await search("team", "every")).data, [{ id: 9, title: "Everyone", allUsersTeam: true }]);
   assert.equal((await search("user", "ada", { includeRaw: true })).raw.data[0].timezone, "omit");
   assert.deepEqual(pages, [...Array(4).fill(["/v1/public/users", "1", "100"]), ["/v1/public/teams", "1", "100"], ["/v1/public/users", "1", "100"]]);
+});
+
+test("find starts each type of search at its cursor and stops it at its limit", async t => {
+  const pages = [];
+  const client = await session(t, url => {
+    const { pathname, searchParams } = new URL(url);
+    pages.push([pathname, searchParams.get("page")]);
+    return Response.json({ data: [10, 11, 12].map(id => ({ id, title: "Match", name: "Match" })), hasMore: true });
+  });
+  const board = "/v1/public/spaces/1/boards/2";
+  for (const [type, scope, path] of [
+    ["space", {}, "/v1/public/spaces"], ["user", {}, "/v1/public/users"], ["team", {}, "/v1/public/teams"],
+    ["board", { spaceId: 1 }, "/v1/public/spaces/1/boards"],
+    ["group", { spaceId: 1, boardId: 2 }, `${board}/item-groups`], ["item", { spaceId: 1, boardId: 2 }, `${board}/items`],
+  ]) {
+    const { structuredContent: found } = await client.callTool({
+      name: "plaky_find", arguments: { type, query: "match", ...scope, limit: 1, cursor: { page: 3, index: 1 } },
+    });
+    assert.deepEqual([found.data.map(({ id }) => id), found.scanned, found.matched, found.continuation], [[11], 1, 1, { page: 3, index: 2 }], type);
+    assert.deepEqual(pages.splice(0), [[path, "3"]], type);
+  }
 });
 
 test("find stops title resolution at its record bound even when it has seen one match", async t => {

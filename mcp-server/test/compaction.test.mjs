@@ -37,6 +37,24 @@ test("compactByKind keeps the comment body and author id (content/createdBy)", (
   assert.deepEqual(compacted, { id: 42, content: "Looks good", text: "Looks good", createdAt: "t", createdBy: 7 });
 });
 
+test("a compact result has the properties of its kind and no other", () => {
+  const properties = {
+    item: ["id", "title", "group", "archived", "deleted"],
+    comment: ["id", "content", "text", "createdAt", "createdBy", "author"],
+    itemGroup: ["id", "title", "color", "ranking"],
+    itemFile: ["id", "name", "description", "size", "extension", "fileType", "uploadedBy", "createdAt"],
+    downloadLink: ["url", "expiresInSeconds"],
+    user: ["id", "name", "email", "type", "status"],
+    team: ["id", "title", "allUsersTeam"],
+  };
+  const every = [...new Set(Object.values(properties).flat()), "fields", "members", "photoUrl"];
+  const full = Object.fromEntries(every.map((name) => [name, `the ${name}`]));
+  for (const [kind, names] of Object.entries(properties)) {
+    assert.deepEqual(compactByKind(full, kind), Object.fromEntries(names.map((name) => [name, `the ${name}`])), kind);
+    assert.deepEqual(compactByKind({ ignored: 1 }, kind), {}, kind);
+  }
+});
+
 test("compactByKind normalizes a bare comment array into a paged shape with bodies preserved", () => {
   const compacted = compactByKind(
     [
