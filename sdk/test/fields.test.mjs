@@ -104,7 +104,7 @@ test("describeFields states what each field of a board accepts", () => {
   const values = [{ key: "0", title: "" }, { key: "1", title: "To do", color: "red", isFinal: false }];
   const board = { fields: [
     { id: 1, key: "status-1", name: "Status", type: "STATUS", configuration: { values, defaultValue: "0" } },
-    { id: 2, key: "tag-1", name: "Tag", type: "TAG", configuration: { values: [{ key: "4", title: "Tag 1" }] } },
+    { id: 2, key: "tag-1", name: "Tag", type: "TAG", configuration: { values: [{ key: 1, title: "number" }, "text", null, { key: "5" }, { key: "4", title: "Tag 1" }] } },
     { id: 3, key: "dependency-1", name: "Dependency", type: "DEPENDENCY", configuration: { mode: "STRICT", linkedAttributeKey: "timeline-1" } },
     { key: "new-1", title: "Later", type: "LATER_TYPE", configuration: { values: "none" } },
     { key: "status-2", type: "STATUS" }, { key: "x", name: "Proto", type: "constructor" }, { name: "keyless", type: "STRING" }, null,

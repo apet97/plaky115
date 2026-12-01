@@ -52,7 +52,7 @@ test("the wait is not counted against the request timeout", async () => {
   assertTurns(sent, started, 100);
 });
 
-test("an abort while a write waits sends nothing and leaves it unattempted", async () => {
+test("an abort while a write waits sends nothing and leaves it unattempted", { timeout: 30_000 }, async () => {
   const { sent, client } = paced(1);
   await client.items.get(target);
   const controller = new AbortController();
@@ -89,6 +89,7 @@ test("a client made by withOptions shares the pace unless it is given its own", 
   await client.withOptions({ maxRetries: 0 }).withOptions({ timeoutMs: 1000 }).items.get(target);
   assert.equal(sent.length, 3);
   assertTurns(sent, started, 40);
+  assert.equal(client.withOptions({ timeoutMs: 1000 }).options.requestsPerMinute, 1500);
   const slow = paced(1);
   await slow.client.items.get(target);
   const own = slow.client.withOptions({ requestsPerMinute: 60_000 });

@@ -14,6 +14,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/apet97/plaky115-cli/internal/plakydx"
 	"github.com/apet97/plaky115-cli/internal/plakysdk"
 	"github.com/spf13/cobra"
 )
@@ -108,7 +109,16 @@ func operationOf(t *testing.T, method, path string) string {
 
 func TestTheManifestNamesEveryCommandAndEachOperationOnce(t *testing.T) {
 	list, details := manifest(t)
-	if list.Version != Version || len(list.ExitStatuses) != 5 || len(list.GlobalFlags) == 0 {
+	var statuses []int
+	for _, status := range list.ExitStatuses {
+		statuses = append(statuses, status.Status)
+	}
+	var flags []string
+	for _, flag := range list.GlobalFlags {
+		flags = append(flags, flag.Name)
+	}
+	if list.Version != Version || !slices.Equal(statuses, []int{0, ExitError, ExitAPI, ExitUncertainWrite, ExitClosedPipe}) ||
+		!slices.Equal(flags, []string{"api-key-stdin", "json", "max-retries", "requests-per-minute", "server-url", "timeout", "user-agent"}) {
 		t.Fatalf("%+v", list)
 	}
 	raw := map[string]string{}
@@ -201,6 +211,18 @@ func TestACommandSendsExactlyTheOperationsTheManifestStates(t *testing.T) {
 				t.Fatalf("sends %v with effect %s, states %v with effect %s", got, effect, declared, detail.Effect)
 			}
 		})
+	}
+}
+
+func TestACommandHasTheStrongestEffectOfItsOperations(t *testing.T) {
+	for operations, effect := range map[string]string{
+		"": "local", "getItem": "read", "getItem,createItem": "write", "createItem,getItem": "write",
+		"deleteItem,createItem": "destructive", "createItem,deleteItem,getItem": "destructive",
+	} {
+		command := &cobra.Command{Use: "x", Annotations: map[string]string{plakydx.OperationsAnnotation: operations}}
+		if got := describeCommand(command).Effect; got != effect {
+			t.Errorf("%q has effect %s, want %s", operations, got, effect)
+		}
 	}
 }
 

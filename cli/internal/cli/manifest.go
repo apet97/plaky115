@@ -185,7 +185,7 @@ func splitList(text string) []string {
 func describeFlags(flags *pflag.FlagSet) []commandFlag {
 	described := []commandFlag{}
 	flags.VisitAll(func(flag *pflag.Flag) {
-		if flag.Hidden || flag.Name == "help" || flag.Name == "api-key" {
+		if flag.Name == "help" || flag.Name == "api-key" {
 			return
 		}
 		_, repeatable := flag.Value.(pflag.SliceValue)

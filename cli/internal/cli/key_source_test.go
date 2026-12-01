@@ -13,6 +13,8 @@ import (
 	"testing"
 	"testing/iotest"
 	"time"
+
+	"github.com/apet97/plaky115-cli/internal/plakysdk"
 )
 
 type heldInput struct {
@@ -62,6 +64,19 @@ func TestNoErrorReadsStdinForASettledKeyOrAgainstTheFlag(t *testing.T) {
 			t.Errorf("%s: %d reads, want %d, in %s", test.name, reads, test.reads, took)
 		}
 		close(input.released)
+	}
+}
+
+func TestOnlyAKeySettlesWhichKeyIsUsed(t *testing.T) {
+	for key, settled := range map[string]bool{"": false, " ": false, "fixture-key-abcdef01": true} {
+		root, _, err := newRootCommand(nil, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		keys := &keySource{root: root}
+		if _, err := keys.client(plakysdk.ClientOptions{APIKey: key}); (err == nil) != settled || keys.settled != settled {
+			t.Errorf("key %q: error %v, settled %v", key, err, keys.settled)
+		}
 	}
 }
 

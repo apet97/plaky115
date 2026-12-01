@@ -1203,6 +1203,35 @@ test("items.get returns one item with its field values and option labels", async
   assert.equal((await workflow(client, read, "items.get", { spaceId: 1, boardId: 2 })).isError, true);
 });
 
+test("a cancelled read aborts the request it waits for", { timeout: 30_000 }, async t => {
+  const board = { spaceId: 1, boardId: 2 };
+  let asked;
+  const client = await session(t, (url, init) => new Promise((_resolve, reject) => {
+    init.signal.addEventListener("abort", () => reject(init.signal.reason), { once: true });
+    asked({ path: new URL(url).pathname, signal: init.signal });
+  }), { scopes: ["read"] });
+  const inputs = {
+    "workspace.map": {}, "items.search": { ...board, query: "x" }, "boards.describe": board, "items.get": item,
+    "items.getSubscriptions": item, "comments.thread": item, "export.items": { ...board, format: "jsonl" },
+  };
+  assert.deepEqual(Object.keys(inputs).sort(), [...READ_WORKFLOW_IDS].sort());
+  const calls = [
+    ...Object.entries(inputs).map(([workflowId, input]) => ({ name: read, arguments: { workflowId, input } })),
+    ...["space", "board", "item", "group", "user", "team"].map(type => ({ name: "plaky_find", arguments: { type, query: "x", ...board } })),
+  ];
+  for (const call of calls) {
+    const label = JSON.stringify(call.arguments);
+    const controller = new AbortController();
+    const request = new Promise(resolve => { asked = resolve; });
+    const answer = client.callTool(call, { signal: controller.signal }).catch(error => error);
+    const { signal } = await Promise.race([request, answer.then(result => assert.fail(`${label}: ${result.message ?? JSON.stringify(result)}`))]);
+    assert.equal(signal.aborted, false, label);
+    controller.abort();
+    await answer;
+    while (!signal.aborted) await new Promise(resolve => setTimeout(resolve, 5));
+  }
+});
+
 test("find searches users and teams without a space", async t => {
   const pages = [];
   const client = await session(t, url => {
@@ -1211,7 +1240,7 @@ test("find searches users and teams without a space", async t => {
     return pathname === "/v1/public/users"
       ? Response.json({ data: [
         { id: 7, name: "Ada", email: "ada@example.com", type: "MEMBER", status: "ACTIVE", photoUrl: "omit", timezone: "omit" },
-        { id: 8, name: "Grace", email: "grace@example.com", type: "ADMIN", status: "PENDING" },
+        { id: 8, name: "Grace", email: "hopper@example.com", type: "ADMIN", status: "PENDING" },
       ], hasMore: false })
       : Response.json({ data: [{ id: 9, title: "Everyone", allUsersTeam: true, members: [7, 8], iconUrl: "omit" }], hasMore: false });
   });
@@ -1219,10 +1248,11 @@ test("find searches users and teams without a space", async t => {
   const ada = { id: 7, name: "Ada", email: "ada@example.com", type: "MEMBER", status: "ACTIVE" };
   assert.deepEqual(await search("user", "ADA@"), { data: [ada], scanned: 2, matched: 1, complete: true, truncated: false });
   assert.deepEqual((await search("user", "ada")).data, [ada]);
+  assert.deepEqual((await search("user", "grace")).data.map(({ id }) => id), [8]);
   assert.deepEqual((await search("user", "member")).data, []);
   assert.deepEqual((await search("team", "every")).data, [{ id: 9, title: "Everyone", allUsersTeam: true }]);
   assert.equal((await search("user", "ada", { includeRaw: true })).raw.data[0].timezone, "omit");
-  assert.deepEqual(pages, [...Array(3).fill(["/v1/public/users", "1", "100"]), ["/v1/public/teams", "1", "100"], ["/v1/public/users", "1", "100"]]);
+  assert.deepEqual(pages, [...Array(4).fill(["/v1/public/users", "1", "100"]), ["/v1/public/teams", "1", "100"], ["/v1/public/users", "1", "100"]]);
 });
 
 test("find stops title resolution at its record bound even when it has seen one match", async t => {

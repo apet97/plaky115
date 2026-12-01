@@ -419,7 +419,7 @@ test("unexpected success status and abort after dispatch remain ambiguous and no
     }), error => {
       const detail = toToolErrorResponse(error, attempt.snapshot()).structuredContent.error;
       if (failure === "unexpected status") {
-        assert.equal(detail.name, "PlakyUnexpectedStatusError");
+        assert.deepEqual([detail.name, detail.category], ["PlakyUnexpectedStatusError", "api"]);
         assert.equal(detail.status, 202);
         assert.equal(detail.requestId, "req-202");
       } else {

@@ -12,6 +12,7 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -790,6 +791,31 @@ func TestWorkspaceMapDrainsPaginatedSpacesAndBoards(t *testing.T) {
 	}
 	if len(got) != 2 {
 		t.Fatalf("workspace-map should include both paged spaces, got %d: %s", len(got), out.String())
+	}
+}
+
+func TestRequestsPerMinuteSpacesTheRequestsOfACommand(t *testing.T) {
+	paged := pagedWorkspaceServer(t)
+	defer paged.Close()
+	var mu sync.Mutex
+	var times []time.Time
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		times = append(times, time.Now())
+		mu.Unlock()
+		paged.Config.Handler.ServeHTTP(w, r)
+	}))
+	defer server.Close()
+	t.Setenv("PLAKY115_API_KEY", "pacing-fixture-key")
+	var stdout, stderr bytes.Buffer
+	started := time.Now()
+	if code := Run([]string{"--server-url", server.URL, "--requests-per-minute", "1500", "workspace-map"}, &stdout, &stderr); code != 0 || len(times) < 3 {
+		t.Fatalf("exit %d, %d requests, stderr %s", code, len(times), &stderr)
+	}
+	for turn, at := range times {
+		if at.Sub(started) < time.Duration(turn)*40*time.Millisecond {
+			t.Fatalf("request %d of %d after %s", turn, len(times), at.Sub(started))
+		}
 	}
 }
 
