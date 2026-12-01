@@ -239,6 +239,8 @@ MCP (`plaky115-mcp`):
   take a `Date`.
 - MCP: the read workflow `items.get` returns one item with its field values, and
   `plaky_find` searches users and teams.
+- The description of every operation with a JSON body names the properties of
+  that body.
 - MCP: the workflow tools share one definition of an entity reference. The tool
   list of the default mode is 28 KB where it was 70 KB, and a test holds each
   mode to a size budget.

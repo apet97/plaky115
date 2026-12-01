@@ -94,6 +94,18 @@ class OperationMetadataV2Test < Minitest::Test
     end
   end
 
+  def test_description_names_every_property_of_a_json_body
+    contract = File.join(ROOT, "openapi/plaky115-dx.openapi.yaml")
+    document = YAML.safe_load(File.read(contract), aliases: false)
+    named = generate(contract).fetch("operations").to_h do |operation|
+      schema = document.dig("components", "schemas", operation.dig("request", "schemaRef").to_s.split("/").last) || {}
+      properties = operation.dig("request", "kind") == "json" ? schema.fetch("properties", {}).keys : []
+      properties.each { |name| assert_match(/\b#{name}\b/, operation.fetch("description"), operation.fetch("operationId")) }
+      [operation.fetch("operationId"), properties.length]
+    end
+    assert_equal 24, named.values.sum
+  end
+
   def test_field_and_subscription_requests_require_their_body_properties
     operations = generate(File.join(ROOT, "openapi/plaky115-dx.openapi.yaml")).fetch("operations")
     required = operations.to_h { |operation| [operation.fetch("operationId"), operation.dig("request", "requiredProperties")] }

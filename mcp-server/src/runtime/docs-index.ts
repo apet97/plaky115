@@ -69,7 +69,7 @@ export const docsIndex: PlakyDocsEntry[] = [
     "id": "op:createItemGroup",
     "kind": "operation",
     "title": "Create item group",
-    "text": "Create an item group\nCreate an item group on one Plaky board. color is required because the API answers HTTP 500 without it.\nPath: POST /v1/public/spaces/{spaceId}/boards/{boardId}/item-groups\nMCP tool: plaky_create_item_group\nScopes: write",
+    "text": "Create an item group\nCreate an item group on one Plaky board. Body: title, color (#RRGGBB), and optionally ranking. color is required because the API answers HTTP 500 without it.\nPath: POST /v1/public/spaces/{spaceId}/boards/{boardId}/item-groups\nMCP tool: plaky_create_item_group\nScopes: write",
     "operationId": "createItemGroup",
     "scopes": [
       "write"
@@ -100,7 +100,7 @@ export const docsIndex: PlakyDocsEntry[] = [
     "id": "op:updateItemGroup",
     "kind": "operation",
     "title": "Update item group",
-    "text": "Update an item group\nReplace the editable fields of one Plaky item group. color is required because the API answers HTTP 500 without it.\nPath: PUT /v1/public/spaces/{spaceId}/boards/{boardId}/item-groups/{itemGroupId}\nMCP tool: plaky_update_item_group\nScopes: write",
+    "text": "Update an item group\nReplace the title, color and ranking of one Plaky item group. color is required because the API answers HTTP 500 without it.\nPath: PUT /v1/public/spaces/{spaceId}/boards/{boardId}/item-groups/{itemGroupId}\nMCP tool: plaky_update_item_group\nScopes: write",
     "operationId": "updateItemGroup",
     "scopes": [
       "write"
@@ -131,7 +131,7 @@ export const docsIndex: PlakyDocsEntry[] = [
     "id": "op:createItem",
     "kind": "operation",
     "title": "Create item",
-    "text": "Create an item\nCreate a Plaky item using a title, group, parent, and optional field values. DEPENDENCY field values are read-only (HTTP 400 ILLEGAL_ATTRIBUTE_VALUE).\nPath: POST /v1/public/spaces/{spaceId}/boards/{boardId}/items\nMCP tool: plaky_create_item\nScopes: write",
+    "text": "Create an item\nCreate a Plaky item. Body, all optional: title, groupId or groupTitle, parentId (for a subitem), fields (values by field key or title), subscribedUserIds and subscribedTeamIds. DEPENDENCY field values are read-only (HTTP 400 ILLEGAL_ATTRIBUTE_VALUE).\nPath: POST /v1/public/spaces/{spaceId}/boards/{boardId}/items\nMCP tool: plaky_create_item\nScopes: write",
     "operationId": "createItem",
     "scopes": [
       "write"
@@ -172,7 +172,7 @@ export const docsIndex: PlakyDocsEntry[] = [
     "id": "op:createItemComment",
     "kind": "operation",
     "title": "Create item comment",
-    "text": "Create item comment\nAdd a comment or reply to one Plaky item.\nPath: POST /v1/public/spaces/{spaceId}/boards/{boardId}/items/{itemId}/comments\nMCP tool: plaky_create_item_comment\nScopes: write",
+    "text": "Create item comment\nAdd a comment to one Plaky item. Body: text, and repliesToId to reply to a comment.\nPath: POST /v1/public/spaces/{spaceId}/boards/{boardId}/items/{itemId}/comments\nMCP tool: plaky_create_item_comment\nScopes: write",
     "operationId": "createItemComment",
     "scopes": [
       "write"
@@ -193,7 +193,7 @@ export const docsIndex: PlakyDocsEntry[] = [
     "id": "op:updateItemComment",
     "kind": "operation",
     "title": "Update item comment",
-    "text": "Update item comment\nReplace the text of one Plaky item comment. A repeat with the same text still moves updatedAt.\nPath: PUT /v1/public/spaces/{spaceId}/boards/{boardId}/items/{itemId}/comments/{itemCommentId}\nMCP tool: plaky_update_item_comment\nScopes: write",
+    "text": "Update item comment\nReplace the text of one Plaky item comment. Body: text, and optionally repliesToId. A repeat with the same text still moves updatedAt.\nPath: PUT /v1/public/spaces/{spaceId}/boards/{boardId}/items/{itemId}/comments/{itemCommentId}\nMCP tool: plaky_update_item_comment\nScopes: write",
     "operationId": "updateItemComment",
     "scopes": [
       "write"
@@ -203,7 +203,7 @@ export const docsIndex: PlakyDocsEntry[] = [
     "id": "op:replaceCommentReactions",
     "kind": "operation",
     "title": "Replace comment reactions",
-    "text": "Replace comment reactions\nReplace the current user's reactions on one Plaky item comment.\nPath: PUT /v1/public/spaces/{spaceId}/boards/{boardId}/items/{itemId}/comments/{itemCommentId}/reactions\nMCP tool: plaky_replace_comment_reactions\nScopes: write",
+    "text": "Replace comment reactions\nReplace the current user's reactions on one Plaky item comment. Body: reactions, an array of {\"value\": \"1f44d\"} with the code point of an emoji. An empty array removes them.\nPath: PUT /v1/public/spaces/{spaceId}/boards/{boardId}/items/{itemId}/comments/{itemCommentId}/reactions\nMCP tool: plaky_replace_comment_reactions\nScopes: write",
     "operationId": "replaceCommentReactions",
     "scopes": [
       "write"
@@ -274,7 +274,7 @@ export const docsIndex: PlakyDocsEntry[] = [
     "id": "op:updateItemFile",
     "kind": "operation",
     "title": "Update item file",
-    "text": "Update an item file\nReplace the editable metadata of one Plaky item file.\nPath: PUT /v1/public/spaces/{spaceId}/boards/{boardId}/items/{itemId}/files/{itemFileId}\nMCP tool: plaky_update_item_file\nScopes: write",
+    "text": "Update an item file\nRename one Plaky item file. Body: name, and optionally description.\nPath: PUT /v1/public/spaces/{spaceId}/boards/{boardId}/items/{itemId}/files/{itemFileId}\nMCP tool: plaky_update_item_file\nScopes: write",
     "operationId": "updateItemFile",
     "scopes": [
       "write"
@@ -294,7 +294,7 @@ export const docsIndex: PlakyDocsEntry[] = [
     "id": "op:moveItemToGroup",
     "kind": "operation",
     "title": "Move item to group",
-    "text": "Move item to group\nMove an item to the specified destination group. Each call repositions the item: its ranking changes even when it is already in the destination group.\nPath: PATCH /v1/public/spaces/{spaceId}/boards/{boardId}/items/{itemId}/group\nMCP tool: plaky_move_item_to_group\nScopes: write",
+    "text": "Move item to group\nMove an item to the group named by itemGroupId. Each call repositions the item: its ranking changes even when it is already in the destination group.\nPath: PATCH /v1/public/spaces/{spaceId}/boards/{boardId}/items/{itemId}/group\nMCP tool: plaky_move_item_to_group\nScopes: write",
     "operationId": "moveItemToGroup",
     "scopes": [
       "write"
@@ -324,7 +324,7 @@ export const docsIndex: PlakyDocsEntry[] = [
     "id": "op:overrideSubscriptions",
     "kind": "operation",
     "title": "Override item subscriptions",
-    "text": "Override item subscriptions\nReplace all subscribers of one Plaky item with the given users and teams. Empty arrays remove everyone.\nPath: PUT /v1/public/spaces/{spaceId}/boards/{boardId}/items/{itemId}/subscriptions\nMCP tool: plaky_override_subscriptions\nScopes: write, destructive",
+    "text": "Override item subscriptions\nReplace all subscribers of one Plaky item with the users in userIds and the teams in teamIds. Empty arrays remove everyone.\nPath: PUT /v1/public/spaces/{spaceId}/boards/{boardId}/items/{itemId}/subscriptions\nMCP tool: plaky_override_subscriptions\nScopes: write, destructive",
     "operationId": "overrideSubscriptions",
     "scopes": [
       "write",

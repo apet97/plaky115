@@ -142,7 +142,7 @@ actions:
       x-plaky115-compact-kind: item
       x-plaky115-sensitive-output: false
       summary: Create an item
-      description: "Create a Plaky item using a title, group, parent, and optional field values. DEPENDENCY field values are read-only (HTTP 400 ILLEGAL_ATTRIBUTE_VALUE)."
+      description: "Create a Plaky item. Body, all optional: title, groupId or groupTitle, parentId (for a subitem), fields (values by field key or title), subscribedUserIds and subscribedTeamIds. DEPENDENCY field values are read-only (HTTP 400 ILLEGAL_ATTRIBUTE_VALUE)."
       x-plaky115-usage-example:
         title: Create an item
         description: Create one item after resolving the target space, board, and group.
@@ -438,7 +438,7 @@ actions:
       x-plaky115-compact-kind: comment
       x-plaky115-sensitive-output: false
       summary: Create item comment
-      description: Add a comment or reply to one Plaky item.
+      description: "Add a comment to one Plaky item. Body: text, and repliesToId to reply to a comment."
       x-plaky115-usage-example:
         title: Create item comment
         description: Add a comment to a known item or reply to an existing comment.
@@ -471,7 +471,7 @@ actions:
       x-plaky115-compact-kind: comment
       x-plaky115-sensitive-output: false
       summary: Update item comment
-      description: Replace the text of one Plaky item comment. A repeat with the same text still moves updatedAt.
+      description: "Replace the text of one Plaky item comment. Body: text, and optionally repliesToId. A repeat with the same text still moves updatedAt."
       x-plaky115-usage-example:
         title: Update item comment
         description: Replace a known comment's text.
@@ -525,7 +525,7 @@ actions:
       x-plaky115-compact-kind: raw
       x-plaky115-sensitive-output: false
       summary: Replace comment reactions
-      description: Replace the current user's reactions on one Plaky item comment.
+      description: "Replace the current user's reactions on one Plaky item comment. Body: reactions, an array of {\"value\": \"1f44d\"} with the code point of an emoji. An empty array removes them."
       x-plaky115-usage-example:
         title: Replace comment reactions
         description: Set or clear the current user's reactions on one comment.
@@ -614,7 +614,7 @@ actions:
       x-plaky115-compact-kind: itemGroup
       x-plaky115-sensitive-output: false
       summary: Create an item group
-      description: "Create an item group on one Plaky board. color is required because the API answers HTTP 500 without it."
+      description: "Create an item group on one Plaky board. Body: title, color (#RRGGBB), and optionally ranking. color is required because the API answers HTTP 500 without it."
       x-plaky115-usage-example:
         title: Create an item group
         description: Add a named group to a board.
@@ -644,7 +644,7 @@ actions:
       x-plaky115-compact-kind: itemGroup
       x-plaky115-sensitive-output: false
       summary: Update an item group
-      description: "Replace the editable fields of one Plaky item group. color is required because the API answers HTTP 500 without it."
+      description: "Replace the title, color and ranking of one Plaky item group. color is required because the API answers HTTP 500 without it."
       x-plaky115-usage-example:
         title: Update an item group
         description: Change a known item group's title, color, or ranking.
@@ -832,7 +832,7 @@ actions:
       x-plaky115-compact-kind: itemFile
       x-plaky115-sensitive-output: false
       summary: Update an item file
-      description: Replace the editable metadata of one Plaky item file.
+      description: "Rename one Plaky item file. Body: name, and optionally description."
       x-plaky115-usage-example:
         title: Update an item file
         description: Rename a known file and replace its description.
@@ -886,7 +886,7 @@ actions:
       x-plaky115-compact-kind: item
       x-plaky115-sensitive-output: false
       summary: Move item to group
-      description: "Move an item to the specified destination group. Each call repositions the item: its ranking changes even when it is already in the destination group."
+      description: "Move an item to the group named by itemGroupId. Each call repositions the item: its ranking changes even when it is already in the destination group."
       x-plaky115-usage-example:
         title: Move item to group
         description: Move an item to the specified destination group.
@@ -928,7 +928,7 @@ actions:
       x-plaky115-compact-kind: raw
       x-plaky115-sensitive-output: false
       summary: Override item subscriptions
-      description: "Replace all subscribers of one Plaky item with the given users and teams. Empty arrays remove everyone."
+      description: "Replace all subscribers of one Plaky item with the users in userIds and the teams in teamIds. Empty arrays remove everyone."
       x-plaky115-usage-example:
         title: Override item subscriptions
         description: Replace all subscribers with the specified users and teams.

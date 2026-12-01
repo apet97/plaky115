@@ -10,7 +10,7 @@ func newUpdateItemCommentCmd(getClient ClientFactory) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:         "update-item-comment",
 		Short:       "Update item comment",
-		Long:        "Replace the text of one Plaky item comment. A repeat with the same text still moves updatedAt.",
+		Long:        "Replace the text of one Plaky item comment. Body: text, and optionally repliesToId. A repeat with the same text still moves updatedAt.",
 		Annotations: map[string]string{"plaky115.stdin-consumer": "body"},
 		Args:        cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {

@@ -10,7 +10,7 @@ func newUpdateItemGroupCmd(getClient ClientFactory) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:         "update-item-group",
 		Short:       "Update an item group",
-		Long:        "Replace the editable fields of one Plaky item group. color is required because the API answers HTTP 500 without it.",
+		Long:        "Replace the title, color and ranking of one Plaky item group. color is required because the API answers HTTP 500 without it.",
 		Annotations: map[string]string{"plaky115.stdin-consumer": "body"},
 		Args:        cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {

@@ -16,7 +16,7 @@ const output = z.object({ ok: z.boolean(), receipts: z.array(z.unknown()) });
 export const overrideSubscriptionsTool: McpToolDefinition = {
   name: "plaky_override_subscriptions",
   title: "Override item subscriptions",
-  description: "Replace all subscribers of one Plaky item with the given users and teams. Empty arrays remove everyone.",
+  description: "Replace all subscribers of one Plaky item with the users in userIds and the teams in teamIds. Empty arrays remove everyone.",
   scopes: ["write","destructive"],
   sensitiveOutput: false,
   annotations: {

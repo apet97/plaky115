@@ -17,7 +17,7 @@ const output = rawOutput.extend({ receipts: z.array(z.unknown()) });
 export const createItemTool: McpToolDefinition = {
   name: "plaky_create_item",
   title: "Create item",
-  description: "Create a Plaky item using a title, group, parent, and optional field values. DEPENDENCY field values are read-only (HTTP 400 ILLEGAL_ATTRIBUTE_VALUE). Compact by default; includeRaw: true adds the full API payload, including field values.",
+  description: "Create a Plaky item. Body, all optional: title, groupId or groupTitle, parentId (for a subitem), fields (values by field key or title), subscribedUserIds and subscribedTeamIds. DEPENDENCY field values are read-only (HTTP 400 ILLEGAL_ATTRIBUTE_VALUE). Compact by default; includeRaw: true adds the full API payload, including field values.",
   scopes: ["write"],
   sensitiveOutput: false,
   annotations: {
