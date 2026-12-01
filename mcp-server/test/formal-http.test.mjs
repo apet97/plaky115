@@ -27,9 +27,10 @@ async function upstreamFixture(t, reply = created) {
     const entry = { method: req.method, path: new URL(req.url, "http://upstream.test").pathname, aborted: aborted.promise };
     res.on("close", () => { if (!res.writableFinished) aborted.resolve(); });
     requests.push(entry);
+    const answering = reply(entry);
     for (const check of waiters.splice(0)) check();
     req.resume().on("end", async () => {
-      const answer = await reply(entry);
+      const answer = await answering;
       if (answer !== HOLD && !res.destroyed) res.writeHead(answer.status, { "content-type": "application/json" }).end(JSON.stringify(answer.body));
     });
   });
