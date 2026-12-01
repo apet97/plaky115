@@ -192,6 +192,7 @@ function pipelined(t, server, text) {
 const refusal = { error: "Pipelined requests are not supported" };
 const receiptsOf = response => decode(response).message.result.structuredContent.receipts;
 const settled = () => new Promise(resolve => setTimeout(resolve, 150));
+const until = async predicate => { while (!predicate()) await new Promise(resolve => setTimeout(resolve, 5)); };
 
 test("HTTP rejections before tool dispatch send no upstream request", { timeout: 15_000 }, async t => {
   const upstream = await upstreamFixture(t);
@@ -627,13 +628,17 @@ test("HTTP bytes already written to a caller are still flushed when its side end
       const before = upstream.requests.length;
       connection.write(call);
       await upstream.arrived(before + 1);
-      await settled();
-      owed = exchange.socket.writableLength > 0;
+      let left;
+      do {
+        left = exchange.socket.writableLength;
+        await settled();
+      } while (!exchange.response.writableEnded && (left === 0 || exchange.socket.writableLength !== left));
+      owed = !exchange.response.writableEnded;
     }
     const written = exchange.socket.bytesWritten;
     if (behind) connection.write(behind);
     connection.socket.end();
-    await settled();
+    await until(() => exchange.socket.readableEnded);
     connection.socket.resume();
     await connection.closed;
     assert.equal(connection.bytes(), written, behind);
