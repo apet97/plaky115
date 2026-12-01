@@ -50,11 +50,13 @@ An export prints the key of a STATUS option, such as `"1"`.
 
 ## Send again what was not applied
 
-A report row has the position of its line in `updates.jsonl`:
+A report row has the position of its entry in `updates.jsonl`, where blank lines
+do not count:
 
 ```bash
+grep '[^[:space:]]' updates.jsonl > entries.jsonl
 jq -r 'to_entries[] | select(.value.status != "completed" and (.value.mayHaveCommitted | not)) | .key + 1' report.json |
-  while read -r line; do sed -n "${line}p" updates.jsonl; done > again.jsonl
+  while read -r entry; do sed -n "${entry}p" entries.jsonl; done > again.jsonl
 ```
 
 A row whose `mayHaveCommitted` is true is left out. Read that item first: the

@@ -25,10 +25,11 @@ SDK (`plaky115`):
   `{url, text}`. Without a text it shows the URL, because the API refuses an
   object without one. `dateField` and `timelineField` refuse, with a
   `TypeError`, what the API refuses: a date without a time, a date-time without
-  a zone, the offset form `+0200`, and an end before its start. `personField`
-  refuses a selector without a valid ID or a non-empty email or title, and
-  `linkField` a blank `url`. `timelineField`, `personField` and `linkField`
-  build their value from the members their types name and no others.
+  a zone, the offset form `+0200`, an offset of 16 hours or more, a fraction of
+  more than nine digits, and an end before its start. `personField` refuses a
+  selector without a valid ID or a non-empty email or title, and `linkField` a
+  blank `url`. `timelineField`, `personField` and `linkField` build their value
+  from the members their types name and no others.
 - `readItemExportChunk` and `iterateItemExportChunks` with `format: "csv"`
   always write the 17 documented item columns other than `fields`, empty where
   an item states none, before one column per board field. They used to write
@@ -138,7 +139,9 @@ CLI (`plaky115`):
   the first write, and a curated `--dry-run` fails exactly as execution would.
 - Integer flags accept only canonical decimal digits (`0x10`, `+5`, `1e3` and
   `05` are refused). Raw commands refuse an undocumented `expand` value and a
-  `page` or `pageSize` outside the documented `int32` range before sending.
+  `page` or `pageSize` outside the documented `int32` range before sending. A
+  `--max-retries` outside 0 to 10 is refused by every command, where a dry run
+  and a command that sends nothing used to accept it.
 - A JSON body, a bulk-update entry or a flag value that is not well-formed
   Unicode (an unpaired surrogate escape or invalid UTF-8) is refused before
   any request with exit status 1. It used to be sent with U+FFFD or as
@@ -251,8 +254,8 @@ MCP (`plaky115-mcp`):
   that body.
 - `docs/recipes.md` has tasks that take more than one command.
 - MCP: the workflow tools share one definition of an entity reference. The tool
-  list of the default mode is 28 KB where it was 70 KB, and a test holds each
-  mode to a size budget.
+  list of the default mode is 28 KB where it was 63 KB without that, and a test
+  holds each mode to a size budget.
 - MCP: two bundled SEP-2640 skills, and read-only `plaky://docs/*` resources.
 - MCP: `includeRaw: true` on the 22 raw tools that compact their result adds
   the full API payload, bounded at 128 KiB.
@@ -366,8 +369,8 @@ MCP (`plaky115-mcp`):
   stdin; `--json` errors keep the JSON envelope when argument parsing fails
   first; `find --type item` matches integer field values of one million or
   more; `items-export` counts pages read toward its 10,000-page valve, so
-  `--page` can resume beyond page 10,000; a failed per-field response check
-  exits `3`.
+  `--page` can resume beyond page 10,000; a response that a curated command
+  cannot use, such as a list entry that is no object, exits `3`.
 - CLI: a command whose result or report cannot be written states by its exit
   status and error whether a write was sent and may have been applied. A reader
   that closed stdout used to end the process by SIGPIPE before it could. A write
