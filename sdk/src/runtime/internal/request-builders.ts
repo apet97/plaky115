@@ -83,8 +83,7 @@ export function assertDispatchableHeaders(init: RequestInit): void {
   if (source === undefined || source === null) return;
   const headers = readHeaders(source, (value) => { if (value !== "") assertIdempotencyKey(value); });
   headers.forEach((value, name) => {
-    // eslint-disable-next-line no-control-regex
-    if (/[\x00-\x08\x0a-\x1f\x7f]/.test(value)) {
+    if (/[^\t\x20-\x7e\x80-\u{10ffff}]/u.test(value)) {
       throw new TypeError(`Request header ${name} contains a control character, which HTTP cannot carry`);
     }
   });

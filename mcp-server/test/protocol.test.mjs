@@ -925,7 +925,6 @@ test("sensitive download errors omit signed capabilities from every field", asyn
   assert.ok(!JSON.stringify(response).includes("opaque-test"));
 });
 
-
 test("output validation, compaction and SDK size errors retain the completed mutation receipt", async t => {
   const tool = selectTools("generated").find(tool => tool.name === "plaky_create_item");
   const original = tool.handler;

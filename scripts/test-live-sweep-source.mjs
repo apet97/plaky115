@@ -128,7 +128,10 @@ test("all surfaces move and replace subscribers on run-owned items before group 
   }
   assert.match(liveSweep, /entry\.id === String\(id\).*isOwnedArtifact\(entry, runMarker\)/);
   assert.match(liveSweep, /"plaky_execute_mutation_workflow", \{ workflowId, input, dryRun: false \}/);
-  assert.match(liveSweep, /"plaky_execute_read_workflow", \{ workflowId: "items.getSubscriptions"/);
+  for (const workflow of ["items.getSubscriptions", "boards.describe", "items.get"]) {
+    assert.ok(liveSweep.includes(`"plaky_execute_read_workflow", { workflowId: "${workflow}"`), workflow);
+  }
+  assert.match(liveSweep, /"doctor", "--check", "--format", "json"/);
 });
 
 test("every surface probes field, comment and reaction writes on its run-owned item before deleting it", () => {
@@ -179,7 +182,7 @@ test("SDK, CLI and MCP follow a curated dry run with exactly one explicit execut
   assert.match(liveSweep, /preview: \(body\) => bulkUpdate\(body, true, "planned", 0\)/);
   assert.match(liveSweep, /execute: \(body\) => bulkUpdate\(body, false, "completed", 1\)/);
   assert.match(liveSweep, /return bulkUpdate\(\["--dry-run"\], "dry-run", false\)/);
-  assert.match(liveSweep, /execute: \(\) => bulkUpdate\(\[\], "completed", true\)/);
+  assert.match(liveSweep, /return bulkUpdate\(\["--requests-per-minute", "600"\], "completed", true\)/);
   assert.match(liveSweep, /\["comments-add", "--space-id", spaceId, "--board-id", boardId, "--item-id", String\(itemId\), "--text", content\]/);
   assert.match(liveSweep, /\["reactions-replace", \.\.\.item, "--comment-id", String\(commentId\), "--body", body\]/);
   assert.match(liveSweep, /"plaky_plan_mutation", \{\s*workflowId, input: \{ spaceId, boardId, updates: \[\{ itemId, body \}\] \},/);

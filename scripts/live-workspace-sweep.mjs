@@ -129,7 +129,6 @@ async function main() {
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) await main();
 
-
 function smokeTitle(prefix) {
   return `${runMarker}${prefix}:${new Date().toISOString().replace(/[:.]/g, "-")}`;
 }
@@ -370,7 +369,6 @@ async function itemGroupIsAbsent(itemGroupId) {
   return false;
 }
 
-
 async function directAPISweep() {
   record("api", "listSpaces", { count: (await api("GET", "/v1/public/spaces?page=1&pageSize=20"))?.data?.length ?? 0 });
   record("api", "getSpace");
@@ -502,7 +500,6 @@ async function directAPIItemFileSweep(itemId) {
   forgetArtifact("files", itemFileId);
   record("api", "itemFiles.delete", { itemFileId });
 }
-
 
 async function sdkSweep() {
   const built = liveBuilds.sdkBuilt;
@@ -676,14 +673,15 @@ async function sdkItemFileSweep(client, ids, itemId) {
   record("sdk", "itemFiles.delete", { itemFileId });
 }
 
-
 async function cliSweep() {
   const bin = liveBuilds.cliBin;
   if (!bin) {
     throw new Error("CLI build failed. Run `cd cli && go build ./cmd/plaky115` before live sweep.");
   }
   const env = { ...process.env, PLAKY115_API_KEY: apiKey };
-  record("cli", "doctor", await runCLI(bin, ["doctor"], env));
+  const doctor = await runCLIParsed(bin, ["doctor", "--check", "--format", "json"], env);
+  if (doctor?.apiKeyAccepted !== true) throw new Error("cli doctor --check did not report an accepted key");
+  record("cli", "doctor --check", { accepted: true });
   record("cli", "raw list-spaces", await runCLI(bin, ["raw", "list-spaces", "--page-size", "5"], env, { jsonHead: true }));
   record("cli", "raw list-boards", await runCLI(bin, ["raw", "list-boards", "--space-id", spaceId, "--page-size", "5"], env, { jsonHead: true }));
   record("cli", "fields-list", await runCLI(bin, ["fields-list", "--space-id", spaceId, "--board-id", boardId], env, { jsonHead: true }));
@@ -806,7 +804,10 @@ async function cliItemWriteSweep(bin, env, itemId, commentId) {
           writeFileSync(file, JSON.stringify([{ spaceId, boardId, itemId: String(itemId), body }]));
           return bulkUpdate(["--dry-run"], "dry-run", false);
         },
-        execute: () => bulkUpdate([], "completed", true),
+        execute: (body) => {
+          writeFileSync(file, `${JSON.stringify({ spaceId, boardId, itemId: String(itemId), body })}\r\n`);
+          return bulkUpdate(["--requests-per-minute", "600"], "completed", true);
+        },
       },
     });
   } finally {
@@ -857,7 +858,6 @@ function archivedGroupDeletionError(artifactId, cause) {
   error.artifactId = artifactId;
   return error;
 }
-
 
 async function mcpSweep() {
   const bin = liveBuilds.mcpBin;
@@ -917,6 +917,9 @@ async function probeMcp(client) {
   record("mcp", "tool plaky_list_boards", { count: boards?.data?.length ?? 0 });
   await invokeMcpTool(client, "plaky_get_board", { spaceId, boardId });
   record("mcp", "tool plaky_get_board");
+  const described = await invokeMcpTool(client, "plaky_execute_read_workflow", { workflowId: "boards.describe", input: { spaceId, boardId } });
+  if (!Array.isArray(described?.fields) || !Array.isArray(described?.groups)) throw new Error("mcp boards.describe must return the fields and groups");
+  record("mcp", "tool plaky_execute_read_workflow boards.describe", { fields: described.fields.length, groups: described.groups.length });
   const items = await invokeMcpTool(client, "plaky_list_items", { spaceId, boardId, pageSize: 5 });
   record("mcp", "tool plaky_list_items", { count: items?.data?.length ?? 0 });
 
@@ -933,6 +936,9 @@ async function probeMcp(client) {
 
   await invokeMcpTool(client, "plaky_get_item", { spaceId, boardId, itemId });
   record("mcp", "tool plaky_get_item");
+  const read = await invokeMcpTool(client, "plaky_execute_read_workflow", { workflowId: "items.get", input: { spaceId, boardId, itemId } });
+  if (String(read?.id) !== String(itemId)) throw new Error("mcp items.get must return the requested item");
+  record("mcp", "tool plaky_execute_read_workflow items.get");
 
   const content = smokeText("mcp-comment");
   const comment = await invokeMcpTool(client, "plaky_create_item_comment", {
@@ -1191,7 +1197,6 @@ function parseMcpResponse(response) {
   }
 }
 
-
 async function cleanup() {
   const result = await cleanupOwnedArtifacts({ ledger, adapters: createCleanupAdapters(), attempted: attemptedMutations });
   record("cleanup", "run-owned artifact cleanup", {
@@ -1318,7 +1323,6 @@ async function runCLIParsed(bin, args, env, options = {}) {
     throw new Error(`CLI ${args.join(" ")} did not return JSON`, { cause: error });
   }
 }
-
 
 function printSummary() {
   const tracked = Object.values(ledger).filter(Array.isArray).reduce((count, entries) => count + entries.length, 0);

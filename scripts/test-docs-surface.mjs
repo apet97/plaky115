@@ -82,7 +82,6 @@ test("public repository docs include contributor entry points", () => {
     assert.equal(existsSync(join(root, rel)), true, `${rel} must exist`);
     assert.match(read(rel), pattern);
   }
-
 });
 
 test("public repository docs exclude internal ledgers", () => {
