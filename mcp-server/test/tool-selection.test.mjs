@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
+import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
+import { serveStdio } from "@modelcontextprotocol/server/stdio";
 import { buildServer, createPlakyHttpHandler, startPlakyHttpServer } from "../esm/server/index.js";
 
 const bin = fileURLToPath(new URL("../bin/mcp-server.js", import.meta.url));
@@ -77,5 +79,37 @@ test("the programmatic constructors refuse the same selections with a usage erro
       assert.throws(() => createPlakyHttpHandler({ ...http, mode, scopes }), usage, label);
       await assert.rejects(startPlakyHttpServer({ ...http, mode, scopes, host: "127.0.0.1", port: 0 }), usage, label);
     }
+  }
+});
+
+test("the tool list of each mode stays within its context budget", async t => {
+  for (const [mode, scopes, kibibytes] of [
+    ["curated", ["read"], 32], ["curated", scopeNames, 48], ["generated", ["read"], 28], ["generated", scopeNames, 60], ["all", scopeNames, 104],
+  ]) {
+    const label = `${mode} ${scopes.join(",")}`;
+    const client = new Client({ name: "budget-test", version: "1" }, { versionNegotiation: { mode: { pin: "2026-07-28" } } });
+    const [local, remote] = InMemoryTransport.createLinkedPair();
+    const server = serveStdio(() => buildServer({ mode, scopes, apiKey: "fixture" }).server, { legacy: "reject", transport: remote });
+    t.after(async () => { await client.close(); await server.close(); });
+    await client.connect(local);
+    const { tools } = await client.listTools();
+    assert.equal(tools.length, mounted[mode][scopes.join(",")], label);
+    const bytes = Buffer.byteLength(JSON.stringify(tools));
+    assert.ok(bytes <= kibibytes * 1024, `${label}: ${bytes} bytes`);
+    for (const { name, description } of tools) assert.ok(description.length <= 1024, `${name}: ${description.length} characters`);
+    const instructions = client.getInstructions();
+    assert.ok(instructions.length <= 2048, `${instructions.length} characters`);
+    assert.match(instructions, /^Find, read, plan and write Plaky spaces, boards, items, fields, groups, comments, files, subscribers, users and teams\./);
+    const unresolved = [];
+    const visit = (schema, root) => {
+      if (schema === null || typeof schema !== "object") return;
+      if (typeof schema.$ref === "string") {
+        const target = schema.$ref.slice(2).split("/").reduce((node, part) => node?.[part], root);
+        if (!schema.$ref.startsWith("#/") || target === undefined) unresolved.push(schema.$ref);
+      }
+      for (const child of Object.values(schema)) visit(child, root);
+    };
+    for (const { inputSchema, outputSchema } of tools) for (const schema of [inputSchema, outputSchema]) visit(schema, schema);
+    assert.deepEqual(unresolved, [], label);
   }
 });

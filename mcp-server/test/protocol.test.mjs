@@ -1138,7 +1138,7 @@ test("find advertises and enforces search scopes and scans groups in pages of 10
   const find = (await client.listTools()).tools.find(tool => tool.name === "plaky_find");
   const validate = new AjvJsonSchemaValidator().getValidator(find.inputSchema);
   for (const [type, ids, valid] of [
-    ["space", {}, true], ["board", {}, false], ["board", { spaceId: 1 }, true],
+    ["space", {}, true], ["user", {}, true], ["team", {}, true], ["board", {}, false], ["board", { spaceId: 1 }, true],
     ["item", { spaceId: 1 }, false], ["group", { boardId: 2 }, false], ["group", { spaceId: 1 }, false],
     ["group", { spaceId: 1, boardId: 2 }, true],
   ]) {
@@ -1149,6 +1149,81 @@ test("find advertises and enforces search scopes and scans groups in pages of 10
   const result = await client.callTool({ name: find.name, arguments: { type: "group", query: "done", spaceId: 1, boardId: 2 } });
   assert.deepEqual(result.structuredContent.data, [{ id: 4, title: "Done", color: "#112233" }]);
   assert.deepEqual(paths, [["/v1/public/spaces/1/boards/2/item-groups", "100"]]);
+});
+
+test("boards.describe states the groups of a board and what each field accepts", async t => {
+  const paths = [];
+  const client = await session(t, url => {
+    const { pathname } = new URL(url);
+    paths.push(pathname);
+    if (pathname === "/v1/public/spaces") return Response.json({ data: [{ id: 1, title: "Ops" }], hasMore: false });
+    if (pathname === "/v1/public/spaces/1/boards") return Response.json({ data: [{ id: 2, title: "Roadmap" }], hasMore: false });
+    assert.equal(pathname, "/v1/public/spaces/1/boards/2");
+    return Response.json({
+      id: 2, title: "Roadmap", description: "omit",
+      groups: [{ id: "9223372036854775807", title: "Done", color: "#112233", ranking: "0|a" }],
+      fields: [
+        { id: 4, key: "status-1", name: "Status", type: "STATUS", configuration: { values: [{ key: "0", title: "Open", color: "red" }] } },
+        { id: 5, key: "dependency-1", name: "Blocked by", type: "DEPENDENCY", configuration: {} },
+      ],
+    });
+  });
+  const expected = {
+    id: 2, title: "Roadmap",
+    groups: [{ id: "9223372036854775807", title: "Done" }],
+    fields: [
+      { key: "status-1", name: "Status", type: "STATUS", writable: true, nullable: false, input: "One option, by key or title.", example: "Open", options: [{ key: "0", title: "Open" }] },
+      { key: "dependency-1", name: "Blocked by", type: "DEPENDENCY", writable: false, nullable: false, input: "The API accepts no value for this type." },
+    ],
+  };
+  for (const input of [{ spaceId: 1, boardId: 2 }, { space: "Ops", board: "Roadmap" }]) {
+    assert.deepEqual((await workflow(client, read, "boards.describe", input)).structuredContent, expected);
+  }
+  assert.deepEqual(paths.filter(path => path.endsWith("/boards/2")).length, 2);
+  for (const input of [{ spaceId: 1 }, { boardId: 2 }, { spaceId: 1, boardId: 2, itemId: 3 }]) {
+    assert.equal((await workflow(client, read, "boards.describe", input)).isError, true);
+  }
+});
+
+test("items.get returns one item with its field values and option labels", async t => {
+  const queries = [];
+  const stored = {
+    id: "9223372036854775807", title: "Invoice", group: { id: 4, title: "Open" }, commentCount: 1,
+    fields: [{ key: "status-1", title: "Status", type: "STATUS", value: { key: "3", label: "Done", color: "#2E7D32" } }, { key: "number-1", type: "NUMBER", value: null }],
+  };
+  const client = await session(t, url => {
+    const { pathname, searchParams } = new URL(url);
+    if (pathname === "/v1/public/spaces/1/boards/2/items") return Response.json({ data: [{ id: 3, title: "Invoice" }], hasMore: false });
+    assert.equal(pathname, "/v1/public/spaces/1/boards/2/items/3");
+    queries.push(searchParams.get("expand"));
+    return Response.json(stored);
+  });
+  assert.deepEqual((await workflow(client, read, "items.get", item)).structuredContent, stored);
+  assert.deepEqual((await workflow(client, read, "items.get", { spaceId: 1, boardId: 2, itemId: "Invoice" })).structuredContent, stored);
+  assert.deepEqual(queries, ["fields,group", "fields,group"]);
+  assert.equal((await workflow(client, read, "items.get", { spaceId: 1, boardId: 2 })).isError, true);
+});
+
+test("find searches users and teams without a space", async t => {
+  const pages = [];
+  const client = await session(t, url => {
+    const { pathname, searchParams } = new URL(url);
+    pages.push([pathname, searchParams.get("page"), searchParams.get("pageSize")]);
+    return pathname === "/v1/public/users"
+      ? Response.json({ data: [
+        { id: 7, name: "Ada", email: "ada@example.com", type: "MEMBER", status: "ACTIVE", photoUrl: "omit", timezone: "omit" },
+        { id: 8, name: "Grace", email: "grace@example.com", type: "ADMIN", status: "PENDING" },
+      ], hasMore: false })
+      : Response.json({ data: [{ id: 9, title: "Everyone", allUsersTeam: true, members: [7, 8], iconUrl: "omit" }], hasMore: false });
+  });
+  const search = async (type, query, rest) => (await client.callTool({ name: "plaky_find", arguments: { type, query, ...rest } })).structuredContent;
+  const ada = { id: 7, name: "Ada", email: "ada@example.com", type: "MEMBER", status: "ACTIVE" };
+  assert.deepEqual(await search("user", "ADA@"), { data: [ada], scanned: 2, matched: 1, complete: true, truncated: false });
+  assert.deepEqual((await search("user", "ada")).data, [ada]);
+  assert.deepEqual((await search("user", "member")).data, []);
+  assert.deepEqual((await search("team", "every")).data, [{ id: 9, title: "Everyone", allUsersTeam: true }]);
+  assert.equal((await search("user", "ada", { includeRaw: true })).raw.data[0].timezone, "omit");
+  assert.deepEqual(pages, [...Array(3).fill(["/v1/public/users", "1", "100"]), ["/v1/public/teams", "1", "100"], ["/v1/public/users", "1", "100"]]);
 });
 
 test("find stops title resolution at its record bound even when it has seen one match", async t => {

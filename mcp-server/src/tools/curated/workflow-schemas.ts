@@ -33,7 +33,8 @@ const selectorObject = z.strictObject({
   const present = labels.filter((label): label is string => label !== undefined);
   if (present.length > 1) ctx.addIssue({ code: "custom", message: `selector fields conflict: ${present.join(", ")}` });
 });
-const entityRefSchema = z.union([int64Id, titleRef, selectorObject]).describe("Exact numeric ID, text reference, or field-specific selector.");
+const entityRefSchema = z.union([int64Id, titleRef, selectorObject])
+  .meta({ id: "ref", description: "Exact numeric ID, text reference, or field-specific selector." });
 
 export type EntityName = "space" | "board" | "item" | "itemGroup" | "itemFile";
 
@@ -66,7 +67,7 @@ const workspaceMapInputSchema = z.strictObject({});
 const cursorSchema = z.strictObject({
   page: z.number().int().positive(),
   index: z.number().int().nonnegative(),
-}).describe("Exact page and zero-based item index at which to continue.");
+}).meta({ id: "cursor", description: "Exact page and zero-based item index at which to continue." });
 const itemSearchInputSchema = entityInput(["space", "board"], {
   query: z.string().describe("Item search query; empty matches every scanned item."),
   limit: z.number().int().positive().max(1000).describe("Maximum items to scan.").optional(),
@@ -128,7 +129,9 @@ const itemFileUpdateInputSchema = entityInput(["space", "board", "item", "itemFi
 
 const schemas = {
   "workspace.map": workspaceMapInputSchema,
+  "boards.describe": entityInput(["space", "board"], {}),
   "items.search": itemSearchInputSchema,
+  "items.get": entityInput(["space", "board", "item"], {}),
   "items.getSubscriptions": entityInput(["space", "board", "item"], {}),
   "comments.thread": commentThreadInputSchema,
   "export.items": exportItemsInputSchema,
@@ -154,12 +157,13 @@ export type WorkflowArguments<T extends WorkflowId = WorkflowId> = {
 };
 
 function workflowSchema<T extends WorkflowId>(ids: [T, ...T[]], execution = false) {
+  const alternatives = ids.map((id) => {
+    const { $schema, $defs, ...schema } = z.toJSONSchema(schemas[id], { io: "input" });
+    return { $defs, schema: { ...schema, title: id } };
+  });
   const input = z.unknown().meta({
     description: "Fields for the selected workflow. Each alternative is titled with its workflowId.",
-    anyOf: ids.map((id) => {
-      const { $schema, ...schema } = z.toJSONSchema(schemas[id], { io: "input" });
-      return { ...schema, title: id };
-    }),
+    anyOf: alternatives.map(({ schema }) => schema),
   });
   return z.strictObject({
     workflowId: z.enum(ids).describe("Select the workflow to run or plan."),
@@ -177,6 +181,7 @@ function workflowSchema<T extends WorkflowId>(ids: [T, ...T[]], execution = fals
     }
     return { workflowId: args.workflowId, input: parsed.data, ...(typeof args.dryRun === "boolean" ? { dryRun: args.dryRun } : {}) };
   }).meta({
+    $defs: Object.assign({}, ...alternatives.map(({ $defs }) => $defs)),
     allOf: ids.map((id, index) => ({
       if: { properties: { workflowId: { const: id } } },
       then: {

@@ -386,6 +386,20 @@ export const docsIndex: PlakyDocsEntry[] = [
     ]
   },
   {
+    "id": "wf:boards.describe",
+    "kind": "workflow",
+    "title": "Describe a Plaky board",
+    "text": "Read the groups of one board, and for each field its key, type, options and what a write accepts.\nRead it before items.create or items.updateFields. Each field states writable, nullable, input, example and, for a status or tag, its options.",
+    "workflowId": "boards.describe",
+    "mutation": false,
+    "destructive": false,
+    "openWorld": true,
+    "schemaKey": "boardsDescribe",
+    "scopes": [
+      "read"
+    ]
+  },
+  {
     "id": "wf:items.search",
     "kind": "workflow",
     "title": "Search Plaky items",
@@ -395,6 +409,20 @@ export const docsIndex: PlakyDocsEntry[] = [
     "destructive": false,
     "openWorld": true,
     "schemaKey": "itemsSearch",
+    "scopes": [
+      "read"
+    ]
+  },
+  {
+    "id": "wf:items.get",
+    "kind": "workflow",
+    "title": "Read a Plaky item",
+    "text": "Read one item with its group, its field values and the labels of its options.\nRead an item back with it after a write, because write results do not show stored field values.",
+    "workflowId": "items.get",
+    "mutation": false,
+    "destructive": false,
+    "openWorld": true,
+    "schemaKey": "itemsGet",
     "scopes": [
       "read"
     ]

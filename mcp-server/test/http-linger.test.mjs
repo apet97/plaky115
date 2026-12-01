@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { subscribe, unsubscribe } from "node:diagnostics_channel";
 import { createServer } from "node:http";
 import { connect } from "node:net";
@@ -642,6 +643,15 @@ test("a caller of a listen stream that still sends reads the end of its stream w
   assert.match(caller.text, /"resultType":"complete"/);
   caller.socket.end();
   await shutdown.done;
+});
+
+test("a closed listener leaves no timer that keeps its process alive", () => {
+  const script = `const { startPlakyHttpServer } = await import(${JSON.stringify(new URL("../esm/server/index.js", import.meta.url).href)});
+    const server = await startPlakyHttpServer({ apiKey: "fixture-plaky-key-value", authToken: "fixture-bearer-value", mode: "curated", scopes: ["read"] });
+    await server.close();
+    process.stdout.write(JSON.stringify(process.getActiveResourcesInfo().filter(kind => kind === "Timeout")), () => process.exit());`;
+  const child = spawnSync(process.execPath, ["--input-type=module", "-e", script], { encoding: "utf8", env: {}, timeout: 60_000 });
+  assert.deepEqual([child.status, child.stdout, child.stderr], [0, "[]", ""]);
 });
 
 test("a connection that has closed is not kept for a shutdown", { timeout: 30_000 }, async t => {

@@ -1,11 +1,12 @@
 import { z } from "zod";
 import { int64Id } from "../../runtime/ids.js";
-import { compactComment, compactItem } from "../../runtime/compaction.js";
+import { compactRecord } from "../../runtime/compaction.js";
 import { UsageError } from "../../server/modes.js";
 import { findItems } from "./find.js";
 import { workflowDefinition } from "./workflow-registry.js";
 import {
   workspaceMap,
+  describeFields,
   PlakyPartialMutationError,
   readItemExportChunk,
   asSpaceId,
@@ -77,6 +78,15 @@ export async function executeWorkflow(
         args["query"] as string, limit, args["cursor"] as { page: number; index: number } | undefined, progress);
       return ctx.respond(result, { compactKind: "item" });
     }
+    case "boards.describe": {
+      const { spaceId, boardId } = await resolveEntityPath(args, false, ctx) as { spaceId: string; boardId: string };
+      const board = await ctx.client.boards.get({ spaceId, boardId }, { signal: ctx.signal });
+      const groups = (board.groups ?? []).map(({ id, title }) => ({ id, title }));
+      return ctx.respond({ id: board.id, title: board.title, groups, fields: describeFields(board) });
+    }
+    case "items.get":
+      return ctx.respond(await ctx.client.items.get(
+        { ...itemIds(await resolveEntityPath(args, true, ctx)), expand: ["fields", "group"] }, { signal: ctx.signal }));
     case "items.getSubscriptions":
       return ctx.respond(await readSubscriptions(await resolveEntityPath(args, true, ctx), ctx));
     case "items.moveToGroup": {
@@ -88,7 +98,7 @@ export async function executeWorkflow(
           body: { itemGroupId: readRef(resolvedArgs, "itemGroup") },
         }, options),
       });
-      return ctx.respond(mutationReceipt(workflowId, compactItem(result), ctx));
+      return ctx.respond(mutationReceipt(workflowId, compactRecord(result, "item"), ctx));
     }
     case "items.overrideSubscriptions": {
       const body = { userIds: resolvedArgs["userIds"] as string[], teamIds: resolvedArgs["teamIds"] as string[] };
@@ -220,7 +230,7 @@ export async function executeWorkflow(
       }, { signal: ctx.signal });
       const data = result.data.slice(0, args["limit"] as number | undefined);
       const truncated = data.length < result.data.length;
-      return ctx.respond({ data: data.map((comment) => compactComment(comment)), hasMore: truncated, truncated });
+      return ctx.respond({ data: data.map((comment) => compactRecord(comment, "comment")), hasMore: truncated, truncated });
     }
     case "export.items": {
       const format = (args["format"] as "jsonl" | "csv" | undefined) ?? "jsonl";

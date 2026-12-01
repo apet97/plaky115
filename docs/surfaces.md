@@ -97,7 +97,8 @@ tool (`mcp-server/test/tool-selection.test.mjs`).
 `plaky_workspace_context` and the 22 raw tools whose result is compacted. A
 payload over 128 KiB is replaced by `rawOmitted: true`. This is how a
 generated-mode client reads item field values, board field definitions and
-comment reactions.
+comment reactions. A curated client reads the first two with `items.get` and
+`boards.describe`.
 
 ## Why These Layers
 

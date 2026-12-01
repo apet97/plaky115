@@ -15,12 +15,12 @@ const manifests = {
   "plaky-safe-mutations": {
     description: "Plan Plaky writes against exact targets and reconcile mutation receipts.",
     reference: "references/receipts.md",
-    digests: ["7b15d18cf6587787c7e344052692f19afc5f65be04d5ab107b265d655f1bed3a","d70d0f45226c0b3e9e4d21427f5f1ec41f42baa81154854589f8c86c51f6ed29"],
+    digests: ["8b9c24c558a53dbe1d8eda966f760c8fc8e7fbd2c21bc581090c20f6bf381643","d70d0f45226c0b3e9e4d21427f5f1ec41f42baa81154854589f8c86c51f6ed29"],
   },
   "plaky-workspace-discovery": {
     description: "Locate Plaky records and resume bounded read-only searches and exports.",
     reference: "references/workflows.md",
-    digests: ["285eef604e18846c4100baa76c4077120242c837c9e004e327e9abc73914e839", "934463e1f19aa02606d77946d3955619583fa01afd3652df789295756318a794"],
+    digests: ["afe62ab9b825e348162ab712b29be2262da65824e3c06f63b932c492f5a32d6b", "cd554d368421dc4a6c105e2aab00956297c3b47e3c4a8fdcaba441fdae49c5f5"],
   },
 };
 
@@ -86,7 +86,7 @@ test("skills are served only with the curated tools they name and agree with sco
   const text = served.curated;
   assert.equal(served.all, text);
 
-  const workflows = text.match(/\b(?:workspace|items|comments|export|itemGroups|itemFiles)\.[A-Za-z]+\b/g);
+  const workflows = text.match(/\b(?:workspace|boards|items|comments|export|itemGroups|itemFiles)\.[A-Za-z]+\b/g);
   assert.ok(workflows.length >= 6);
   for (const id of workflows) assert.ok(WORKFLOW_IDS.includes(id), id);
   assert.match(text, /Ordinary curated mutations require read and write\. Replacing subscribers with items\.overrideSubscriptions also requires destructive\./);

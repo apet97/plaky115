@@ -233,9 +233,15 @@ MCP (`plaky115-mcp`):
   dispatched write can return its receipt; `mcp-server/README.md` ("The end of a
   connection") lists when one is lost. `--max-body-bytes <num>` sets the request body limit (1 to
   36700160 bytes, default 4194304).
-- SDK `describeFields` and CLI `fields-list` state, for each field of a board,
-  whether it can be written, what it accepts, an example and its options.
-  `dateField` and `timelineField` take a `Date`.
+- SDK `describeFields`, CLI `fields-list` and the MCP read workflow
+  `boards.describe` state, for each field of a board, whether it can be written,
+  what it accepts, an example and its options. `dateField` and `timelineField`
+  take a `Date`.
+- MCP: the read workflow `items.get` returns one item with its field values, and
+  `plaky_find` searches users and teams.
+- MCP: the workflow tools share one definition of an entity reference. The tool
+  list of the default mode is 28 KB where it was 70 KB, and a test holds each
+  mode to a size budget.
 - MCP: two bundled SEP-2640 skills, and read-only `plaky://docs/*` resources.
 - MCP: `includeRaw: true` on the 22 raw tools that compact their result adds
   the full API payload, bounded at 128 KiB.

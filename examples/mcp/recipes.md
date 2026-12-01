@@ -41,12 +41,35 @@ npx --yes plaky115-mcp --mode all --scope read --scope write --scope destructive
 
 - `plaky_workspace_context` - summarize spaces, boards, and key entities.
 - `plaky_search_docs` - search the bundled API/usage docs.
-- `plaky_find` - find spaces, boards, or items by text.
+- `plaky_find` - find spaces, boards, items, groups, users, or teams by text.
 - `plaky_plan_mutation` - preview a mutation payload before running it.
-- `plaky_execute_read_workflow` - read workspace data, including subscribers.
+- `plaky_execute_read_workflow` - read a board's fields and options, an item and
+  its field values, subscribers, comments, or an export.
 - `plaky_execute_mutation_workflow` - preview a mutation, or pass `dryRun: false` to execute.
 
 Start at the read-only resource `plaky://docs/index` to browse operations, workflows and guides.
+
+## Change a field safely
+
+Pass each object to MCP `tools/call`. Read what the fields of the board accept,
+preview the change, run it with the `input` the preview returned, and read the
+item back.
+
+```json
+{"name":"plaky_execute_read_workflow","arguments":{"workflowId":"boards.describe","input":{"spaceId":123,"boardId":456}}}
+```
+
+```json
+{"name":"plaky_execute_mutation_workflow","arguments":{"workflowId":"items.updateFields","input":{"spaceId":123,"boardId":456,"updates":[{"itemId":789,"body":{"status-1":"Done"}}]},"dryRun":true}}
+```
+
+```json
+{"name":"plaky_execute_mutation_workflow","arguments":{"workflowId":"items.updateFields","input":{"spaceId":"123","boardId":"456","updates":[{"itemId":"789","body":{"status-1":"Done"}}]},"dryRun":false}}
+```
+
+```json
+{"name":"plaky_execute_read_workflow","arguments":{"workflowId":"items.get","input":{"spaceId":123,"boardId":456,"itemId":789}}}
+```
 
 ## Move and subscription workflows
 

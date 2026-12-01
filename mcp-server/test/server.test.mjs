@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { serveStdio } from "@modelcontextprotocol/server/stdio";
 import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
-import { PlakyClient, PlakyTimeoutError } from "plaky115";
+import { PlakyClient, PlakyTimeoutError, PlakyUnexpectedStatusError } from "plaky115";
 import { createMutationAttempt } from "../esm/runtime/attempts.js";
 import { buildServer, toToolErrorResponse } from "../esm/server/index.js";
 import { parseMode, selectTools } from "../esm/server/modes.js";
@@ -409,7 +409,7 @@ test("unexpected success status and abort after dispatch remain ambiguous and no
         return Response.json({}, { status: 202, headers: { "x-request-id": "req-202" } });
       },
       interceptors: { response: () => {
-        throw Object.assign(new Error("Unexpected write status"), { name: "PlakyUnexpectedStatusError", status: 202, requestId: "req-202" });
+        throw new PlakyUnexpectedStatusError(202, "POST", "req-202");
       } },
     });
     const attempt = createMutationAttempt(client, controller.signal);

@@ -61,8 +61,16 @@ documentation at `plaky://docs/index` and follow the listed entry URIs.
 
 With all scopes, `--mode all` exposes 41 tools (6 curated and 35 raw).
 
-The read workflows are `workspace.map`, `items.search`, `items.getSubscriptions`,
-`comments.thread`, and `export.items`. They run under the default read scope.
+`plaky_find` searches spaces, boards, items, groups, users and teams. The read
+workflows are `workspace.map`, `boards.describe`, `items.search`, `items.get`,
+`items.getSubscriptions`, `comments.thread`, and `export.items`. They run under
+the default read scope. `boards.describe` returns the groups of a board and, for
+each field, its key, type, options, an example and what a write accepts, and
+`items.get` returns one item with its field values.
+
+The tool list is kept small for clients that load every definition: at most
+32 KiB in curated mode with the read scope, 48 KiB with every scope, 60 KiB in
+generated mode and 104 KiB in all (`test/tool-selection.test.mjs`).
 
 The mutation workflows are `items.create`, `items.updateFields`, `items.bulkUpdate`,
 `items.moveToGroup`, `items.overrideSubscriptions`, `comments.add`,
