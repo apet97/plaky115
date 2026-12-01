@@ -33,7 +33,8 @@ Init == \E kind \in Scenarios : calls = <<Fresh(kind), Fresh("peer")>>
 \* handler settles, unless its abort signal fired. mcp-server/src/server/http.ts dispatchNodeRequest returns that
 \* response unless the bounded body overflowed, and createMcpHandler reads the body to its end before dispatch.
 \* startPlakyHttpServer close() and drain() leave a request in flight untouched until it settles or the grace
-\* period ends. A response whose connection the server ended before writing it never reaches the caller.
+\* period ends, and end its connection behind its response. A response whose connection the server ended before
+\* writing it never reaches the caller.
 \* SDK kinds return to their caller without a protocol layer.
 ProtocolSend(c) ==
     IF c.pc = "done" /\ c.kind \notin {"transport","sdkPreview"} /\ ~c.severed
@@ -78,17 +79,17 @@ ConnectionClaim(i,c) ==
     /\ LET owed == calls[3-i].pc # "done" IN
        SetCall(i, [c EXCEPT !.pipelined = owed, !.pc = IF owed THEN "refused" ELSE "httpAdmission"])
 
-\* The refusal is an ordinary ServerResponse, which node:http queues behind the response that owns the socket.
-\* The "clientError" listener marks a connection with an owed response as faulted and ends it from that
-\* response's "close" event instead of ending it at once. Both end the connection only after the owed response
-\* closed. Ending it earlier severs that response. endConnection ends a connection after a last response, on a
-\* timeout and behind bytes that are no request. When its served request was admitted, this side ends behind the responses and what
-\* still arrives is dropped, because a socket closed while it receives is reset and the reset discards what its
-\* caller has not read. The model ends at the write, so that loss lies behind `wire` and the traces cover it. An
-\* error in a served request that is still arriving ends the connection, with a 400 unless that request has its
-\* answer already, the state of a discarded body. A request is read to its end before it dispatches, so no
-\* response in that state carries a receipt. When the caller's side ended inside a message the listener ends the
-\* socket, which is ClientDisconnect.
+\* The refusal is an ordinary ServerResponse, which node:http queues behind the response that owns the socket. The
+\* "clientError" listener, and drain() in a shutdown, mark a connection with an owed response as faulted and end it
+\* from that response's "close" event instead of ending it at once. Each ends the connection only after the owed
+\* response closed. Ending it earlier severs that response. endConnection ends a connection after a last response,
+\* on a timeout, behind bytes that are no request and in a shutdown. When its served request was admitted, this side
+\* ends behind the responses and what still arrives is dropped, because a socket closed while it receives is reset
+\* and the reset discards what its caller has not read. The model ends at the write, so that loss lies behind `wire`
+\* and the traces cover it. An error in a served request that is still arriving ends the connection, with a 400
+\* unless that request has its answer already, the state of a discarded body. A request is read to its end before it
+\* dispatches, so no response in that state carries a receipt. When the caller's side ended inside a message the
+\* listener ends the socket, which is ClientDisconnect.
 CloseAfterOwedResponse(i,c) ==
     /\ c.pc = "refused" /\ calls[3-i].pc = "done"
     /\ LET earlier == calls[3-i] IN
