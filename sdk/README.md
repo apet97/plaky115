@@ -370,12 +370,14 @@ const client = new PlakyClient({
 
 A request waits for its turn before every attempt, retries included, and its
 timeout starts after the wait. Its path, its query and its JSON body are sent as
-they were when the call was made. An abort during the wait sends nothing, and the
-turn is not given back. A turn comes before the key and header providers and the
-request interceptor, so when one of these is slow two requests can leave closer
-together. A client made with `withOptions` shares the turns unless it is given a
-rate of its own. Nothing is shared between clients made apart or between
-processes. Without the option no request waits.
+they were when the call was made. A raw body (`URLSearchParams`, `FormData`, an
+`ArrayBuffer`) is not copied. An abort during the wait sends nothing, and the
+turn is not given back. A request that is refused for a header takes a turn, one
+refused for its path, query or body does not. A turn comes before the key and
+header providers and the request interceptor, so when one of these is slow two
+requests can leave closer together. A client made with `withOptions` shares the
+turns unless it is given a rate of its own. Nothing is shared between clients
+made apart or between processes. Without the option no request waits.
 
 ## Response limits
 
@@ -397,6 +399,9 @@ Pass an `AbortSignal` per request.
 const controller = new AbortController();
 await client.spaces.list(undefined, { signal: controller.signal });
 ```
+
+A call whose signal is aborted already and whose path, query or body is refused
+rejects with the refusal, not with `PlakyAbortError`. Nothing is sent either way.
 
 ## Errors
 

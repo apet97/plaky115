@@ -50,8 +50,8 @@ An export prints the key of a STATUS option, such as `"1"`.
 
 ## Send again what was not applied
 
-A report row has the position of its entry in `updates.jsonl`, where blank lines
-do not count:
+A report row has the position of its entry in `updates.jsonl`, where lines that
+are empty or hold only ASCII white space do not count:
 
 ```bash
 grep '[^[:space:]]' updates.jsonl > entries.jsonl
@@ -61,6 +61,11 @@ jq -r 'to_entries[] | select(.value.status != "completed" and (.value.mayHaveCom
 
 A row whose `mayHaveCommitted` is true is left out. Read that item first: the
 write may have been applied, and nothing in the API undoes a repeat.
+
+Do not use this on a file with a line that holds only U+0085 or U+00A0. The
+command skips such a line, `grep` can count it, and `again.jsonl` then holds the
+entry before the one that failed, which may have been applied. The first recipe
+writes no such line.
 
 ## Act on the exit status
 

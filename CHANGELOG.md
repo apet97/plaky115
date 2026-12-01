@@ -370,7 +370,8 @@ MCP (`plaky115-mcp`):
   first; `find --type item` matches integer field values of one million or
   more; `items-export` counts pages read toward its 10,000-page valve, so
   `--page` can resume beyond page 10,000; a response that a curated command
-  cannot use, such as a list entry that is no object, exits `3`.
+  cannot use, such as a list entry that is no object, exits `3`. A space whose
+  ID `workspace-map` cannot use exits `1`.
 - CLI: a command whose result or report cannot be written states by its exit
   status and error whether a write was sent and may have been applied. A reader
   that closed stdout used to end the process by SIGPIPE before it could. A write

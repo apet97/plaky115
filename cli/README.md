@@ -71,10 +71,13 @@ agent skill of this version, as a `SKILL.md`. `fields-list` states for each
 field of a board its key, its type, whether it can be written and a value it
 accepts.
 
-`doctor` prints the configuration and where the key comes from, never the key.
-`--check` sends one read with it: `apiKeyAccepted` is `yes`, or `no` when the
-API answered 401 or 403, and is left out when the request failed for another
-reason. The exit status is that of the read.
+`doctor` prints the configuration and where the key comes from, never the key
+as it was given. In the server URL the key is replaced as in error text, so a
+form of it that the URL has instead, such as `%20` for a space, is printed. An
+argument spelled like `--api-key` counts as a key there. `--check` sends one
+read with the key: `apiKeyAccepted` is `yes`, or `no` when the API answered 401
+or 403, and is left out when the request failed for another reason. The exit
+status is that of the read.
 
 `completion` writes a script for bash, zsh, fish or PowerShell. It also
 completes the values of a flag that accepts a fixed set, such as `--format`,
@@ -295,6 +298,9 @@ Data goes to stdout and diagnostics to stderr.
 | `1` | Any failure not listed below: usage, validation, configuration, or local I/O error; cancellation before a write was started; or an export stopped by `--max-items`/`--max-bytes`. |
 | `3` | The API request failed: an HTTP error status, an unreachable host or timeout, or a response that could not be read or decoded or that breaks the response contract (for example a `boards` value that is not an array). No write is left in doubt. |
 | `4` | A write was started and its outcome is unconfirmed (timeout, connection failure, cancellation, HTTP 408/429/5xx, an undocumented 2xx, or an unreadable or contract-breaking result). Check the item or the bulk report before retrying. |
+
+A space whose ID `workspace-map` cannot use and a list that does not end within
+10,000 pages have status `1`.
 
 Status `4` is conservative: a write counts as started once it is handed to the
 HTTP client, so a refused connection also reports `4`. Only a 4xx other than
