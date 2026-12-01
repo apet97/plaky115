@@ -247,8 +247,9 @@ Controls:
   contain the token or the API key, and every response is `no-store`.
 - Shutdown waits up to 10 seconds for in-flight requests, and for admitted
   callers to close their connections, so a dispatched write can return its
-  receipt and its caller can read it. A connection that was not admitted does
-  not extend the wait.
+  receipt and its caller can read it. A connection that was not admitted extends
+  the wait only for a request that was being served when the shutdown began,
+  until the answer to it has left.
 
 Operator responsibilities:
 

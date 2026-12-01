@@ -310,6 +310,7 @@ export async function startPlakyHttpServer(opts: HttpServerOptions): Promise<Pla
   const limit = bodyLimit(opts.maxRequestBodySize);
   const handler = createPlakyHttpHandler(opts);
   const connections = new Set<Socket>();
+  const running = new Set<Promise<void>>();
   const draining = new Set<Promise<void>>();
   const listening = new Set<Promise<void>>();
   // node:http emits a pipelined request while the response ahead of it can still close the connection.
@@ -362,7 +363,7 @@ export async function startPlakyHttpServer(opts: HttpServerOptions): Promise<Pla
       if (!claim(req, res)) return refuse(req, res, 400, "Pipelined requests are not supported");
       const closed = new Promise<void>(resolve => { res.once("close", resolve); });
       const exchange = serveRequest(req, res, handler, path, limit).catch(() => { res.destroy(); }).then(() => closed);
-      const exchanges = req.headers["mcp-method"] === "subscriptions/listen" ? listening : draining;
+      const exchanges = req.headers["mcp-method"] === "subscriptions/listen" ? listening : running;
       exchanges.add(exchange);
       void exchange.finally(() => exchanges.delete(exchange));
     });
@@ -416,9 +417,9 @@ export async function startPlakyHttpServer(opts: HttpServerOptions): Promise<Pla
       else if (last.owed.writableEnded && !admittedSockets.has(socket)) socket.destroy();
       else faulted.add(socket);
     }
-    await Promise.race([settled(draining), deadline]);
+    await Promise.race([settled(running), deadline]);
     await handler.close();
-    await Promise.race([settled(draining, listening), deadline]);
+    await Promise.race([settled(listening, draining), deadline]);
     clearTimeout(timer);
     server.closeAllConnections();
   }

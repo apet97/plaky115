@@ -424,10 +424,12 @@ npx --yes plaky115-mcp --transport http --host 0.0.0.0 \
   whose headers have not arrived by then is not served. The server waits up to
   10 seconds for requests in flight and for admitted callers to close, so a
   dispatched write still returns its receipt. It ends an open
-  `subscriptions/listen` stream as soon as nothing else is in flight, and it
-  does not wait for a connection that was not admitted. Requests still running
-  at the deadline are aborted, with the same unknown outcome as a cancelled
-  write. Repeating the same signal terminates the process immediately.
+  `subscriptions/listen` stream as soon as no other request is in flight. It
+  waits for a connection that was not admitted only while a request that was
+  being served on it when the shutdown began has no answer that has left.
+  Requests still running at the deadline are aborted, with the same unknown
+  outcome as a cancelled write. Repeating the same signal terminates the process
+  immediately.
 
 ### Programmatic use
 

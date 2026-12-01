@@ -689,8 +689,7 @@ test("a shutdown waits for an admitted caller whose refused body still arrives, 
   await shutdown.done;
 });
 
-test("a caller of a listen stream that still sends reads the end of its stream when the listener shuts down", { timeout: 30_000 }, async t => {
-  const { server, head } = await fixture(t);
+async function listener(t, { server, head }) {
   const caller = client(t, server);
   const listen = JSON.stringify({
     jsonrpc: "2.0", id: 1, method: "subscriptions/listen",
@@ -698,6 +697,36 @@ test("a caller of a listen stream that still sends reads the end of its stream w
   });
   caller.socket.write(head(listen.length).replace("mcp-method: tools/call\r\nmcp-name: plaky_create_item", "mcp-method: subscriptions/listen") + listen);
   await until(() => /acknowledged/.test(caller.text));
+  return caller;
+}
+
+test("a shutdown ends a listen stream when the last request is answered, while answered callers still keep their connections", { timeout: 30_000 }, async t => {
+  const held = await fixture(t);
+  const caller = await listener(t, held);
+  const idle = await answered(t, held);
+  const last = client(t, held.server);
+  last.socket.write(held.call);
+  await held.dispatched();
+  const shutdown = stopping(held.server);
+  await until(() => idle.ended);
+  await pause(100);
+  assert.equal(caller.ended, false);
+  const answeredAt = performance.now();
+  held.answer();
+  await until(() => caller.ended);
+  assert.ok(performance.now() - answeredAt < MCP_HTTP_SHUTDOWN_GRACE_MS / 4);
+  assert.match(caller.text, /"resultType":"complete"/);
+  await until(() => last.ended);
+  assert.match(last.text, /"completed"/);
+  assert.equal(shutdown.stopped, false);
+  for (const { socket } of [caller, idle, last]) socket.end();
+  await shutdown.done;
+});
+
+test("a caller of a listen stream that still sends reads the end of its stream when the listener shuts down", { timeout: 30_000 }, async t => {
+  const held = await fixture(t);
+  const { server } = held;
+  const caller = await listener(t, held);
   sendSteadily(t, caller.socket, "\r\n");
   caller.socket.pause();
   const shutdown = stopping(server);
