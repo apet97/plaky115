@@ -389,7 +389,7 @@ test("mutation serialization and cancellation before fetch retain preflight rece
       run: options => client.request({ method: "POST", path: "/items", body, operationId: "createItem" }, options),
     }), { name: failure === "serialization" ? "TypeError" : "PlakyAbortError" });
     assert.equal(calls, 0);
-    assert.equal(preparations, failure === "already aborted" ? 0 : 1);
+    assert.equal(preparations, failure === "aborted during preparation" ? 1 : 0);
     const { receipts, ...summary } = attempt.snapshot();
     assert.deepEqual(summary, { attempted: false, mayHaveCommitted: false, phase: "preflight" });
     assert.equal(receipts.length, 1);

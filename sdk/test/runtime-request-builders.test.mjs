@@ -36,11 +36,8 @@ test("mergeHeadersInto deletes a default header when override value is empty", (
 });
 
 test("serializeBody leaves BodyInit values untouched", () => {
-  const headers = new Headers();
   const params = new URLSearchParams([["a", "1"]]);
-  const body = serializeBody(params, headers);
-  assert.equal(body, params);
-  assert.equal(headers.get("content-type"), null);
+  assert.equal(serializeBody(params), params);
 });
 
 test("buildHeaders resolves auth and custom header providers", async () => {

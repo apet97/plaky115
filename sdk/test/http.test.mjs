@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { getEventListeners } from "node:events";
 import { inspect } from "node:util";
 import { test } from "node:test";
 import { request, requestWithResponse } from "../esm/runtime/http.js";
@@ -587,6 +588,21 @@ test("external abort throws PlakyAbortError", async () => {
     ),
     (err) => err instanceof PlakyAbortError,
   );
+});
+
+test("a settled request leaves no timer and no abort listener behind", async () => {
+  const timers = () => process.getActiveResourcesInfo().filter((kind) => kind === "Timeout").length;
+  const { signal } = new AbortController();
+  const before = timers();
+  for (const fetch of [
+    async () => new Response("{}", { headers: { "content-type": "application/json" } }),
+    async () => new Response("{}", { status: 404 }),
+    async () => { throw new TypeError("no connection"); },
+  ]) {
+    await request({ method: "POST", path: "/x" }, { apiKey: "test-api-key", serverURL: "https://example.test", fetch, signal }).catch(() => undefined);
+  }
+  assert.equal(timers(), before);
+  assert.deepEqual(getEventListeners(signal, "abort"), []);
 });
 
 test("rejected fetch throws PlakyConnectionError", async () => {

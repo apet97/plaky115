@@ -1,4 +1,5 @@
 import { PlakyAbortError } from "../errors.js";
+import { MAX_TIMEOUT_MS } from "./validation.js";
 
 export type Pace = (signal?: AbortSignal) => Promise<void> | undefined;
 
@@ -11,11 +12,18 @@ export function createPace(requestsPerMinute: number): Pace {
   const interval = 60_000 / requestsPerMinute;
   let next = 0;
   return signal => {
+    if (signal?.aborted) return delay(0, signal);
     const now = performance.now();
     const turn = Math.max(now, next);
     next = turn + interval;
-    return turn > now ? delay(Math.ceil(turn - now), signal) : undefined;
+    return turn > now ? until(turn, signal) : undefined;
   };
+}
+
+async function until(turn: number, signal?: AbortSignal): Promise<void> {
+  for (let left = turn - performance.now(); left > 0; left -= MAX_TIMEOUT_MS) {
+    await delay(Math.min(Math.ceil(left), MAX_TIMEOUT_MS), signal);
+  }
 }
 
 export function delay(ms: number, signal?: AbortSignal): Promise<void> {

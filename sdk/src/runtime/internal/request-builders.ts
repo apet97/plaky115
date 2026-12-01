@@ -124,7 +124,7 @@ function invalidHeaders(): TypeError {
   return new TypeError("Request headers contain a name or a value that HTTP cannot carry");
 }
 
-export function serializeBody(body: unknown, headers: Headers, operationId?: string): BodyInput | undefined {
+export function serializeBody(body: unknown, operationId?: string): BodyInput | undefined {
   if (body === undefined || body === null) return undefined;
   if (isBodyInit(body)) {
     if (typeof body === "string" && !body.isWellFormed()) throw unpairedSurrogate("body is a string with");
@@ -132,10 +132,6 @@ export function serializeBody(body: unknown, headers: Headers, operationId?: str
   }
 
   if (ArrayBuffer.isView(body)) throw binaryBody();
-  if (!headers.has("Content-Type")) {
-    headers.set("Content-Type", "application/json");
-  }
-
   const idFields = operationId === undefined ? undefined : bodyIdFields.get(operationId);
   if (!idFields || typeof body !== "object" || Array.isArray(body) || isRawJson(body)) return stringifyJsonBody(body);
   if (hasNoJsonForm(body)) throw noJsonForm();

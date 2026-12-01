@@ -369,10 +369,13 @@ const client = new PlakyClient({
 ```
 
 A request waits for its turn before every attempt, retries included, and its
-timeout starts after the wait. An abort during the wait sends nothing. A client
-made with `withOptions` shares the turns unless it is given a rate of its own.
-Nothing is shared between clients made apart or between processes. Without the
-option no request waits.
+timeout starts after the wait. Its path, its query and its JSON body are sent as
+they were when the call was made. An abort during the wait sends nothing, and the
+turn is not given back. A turn comes before the key and header providers and the
+request interceptor, so when one of these is slow two requests can leave closer
+together. A client made with `withOptions` shares the turns unless it is given a
+rate of its own. Nothing is shared between clients made apart or between
+processes. Without the option no request waits.
 
 ## Response limits
 

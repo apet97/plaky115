@@ -60,23 +60,29 @@ export async function requestWithResponse<T>(req: RawRequest, opts: PlakyRequest
   }
 }
 
-async function send<T>(req: RawRequest, opts: PlakyRequestOptions, keys: ApiKeyHold): Promise<PlakyApiResponse<T>> {
+async function send<T>(given: RawRequest, opts: PlakyRequestOptions, keys: ApiKeyHold): Promise<PlakyApiResponse<T>> {
   opts[onDispatchPhase]?.("preflight");
   const validated = validateRequestOptions(opts);
   const fetchFn = getFetch(opts.fetch);
+  const req = readRequest(given);
   const operationId = req.operationId ?? `${req.method} ${req.path}`;
   const originalMethod = req.method;
   const readOnly = opts.readOnly;
+  let message: { url: string; body: ReturnType<typeof serializeBody> } | undefined;
 
   for (let attempt = 0; ; attempt++) {
-    await opts.pace?.(opts.signal);
-    const deadline = createAttemptDeadline(opts.signal, validated.timeoutMs);
+    let deadline: AttemptDeadline | undefined;
     let effectiveMethod: string = originalMethod;
     let status: number | undefined;
     try {
-      const url = buildUrl(validated.serverURL, req.path, req.query, req.queryArrayFormat);
+      const { url, body } = message ??= {
+        url: buildUrl(validated.serverURL, req.path, req.query, req.queryArrayFormat),
+        body: serializeBody(req.body, req.operationId),
+      };
+      const turn = opts.pace?.(opts.signal);
+      if (turn) await turn;
+      deadline = createAttemptDeadline(opts.signal, validated.timeoutMs);
       const headers = await withAttemptDeadline(deadline, Promise.resolve().then(() => buildHeaders(req, opts, keys)));
-      const body = serializeBody(req.body, headers, req.operationId);
       const init: RequestInit = { method: originalMethod, headers, signal: deadline.signal };
 
       if (body !== undefined) init.body = body;
@@ -240,9 +246,15 @@ async function send<T>(req: RawRequest, opts: PlakyRequestOptions, keys: ApiKeyH
       requestFailures.set(error, { method, ...(status === undefined ? {} : { status }) });
       throw error;
     } finally {
-      deadline.dispose();
+      deadline?.dispose();
     }
   }
+}
+
+function readRequest(
+  { method, path, query, queryArrayFormat, body, operationId, responseType, expectedStatuses, requireCreatedId, sensitiveOutput }: RawRequest,
+): RawRequest {
+  return { method, path, query, queryArrayFormat, body, operationId, responseType, expectedStatuses, requireCreatedId, sensitiveOutput };
 }
 
 async function cancelRetryBody(response: Response, deadline: AttemptDeadline): Promise<void> {
