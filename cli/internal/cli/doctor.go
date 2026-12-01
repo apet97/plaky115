@@ -19,7 +19,7 @@ type doctorReport struct {
 	APIKeyAccepted   *bool  `json:"apiKeyAccepted,omitempty"`
 }
 
-func newDoctorCommand(keys *keySource) *cobra.Command {
+func newDoctorCommand(keys *keySource, printer func() errorPrinter) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "doctor",
 		Short: "Print the CLI configuration, and with --check try the API key",
@@ -37,7 +37,7 @@ func newDoctorCommand(keys *keySource) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			report := doctorReport{Version: Version, ServerURL: serverURL.String(), APIKeyConfigured: strings.TrimSpace(opts.APIKey) != ""}
+			report := doctorReport{Version: Version, ServerURL: printer().redactor.Redact(serverURL.String()), APIKeyConfigured: strings.TrimSpace(opts.APIKey) != ""}
 			if report.APIKeyConfigured {
 				report.APIKeySource = keys.source()
 			}

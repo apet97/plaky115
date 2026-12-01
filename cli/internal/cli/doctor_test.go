@@ -104,3 +104,25 @@ func TestDoctorCheckSeparatesARefusedKeyFromAFailedRequest(t *testing.T) {
 		t.Fatalf("without --check: exit %d, requests %q, stdout %q", code, requests, stdout)
 	}
 }
+
+func TestDoctorReportsABlankKeyAsNone(t *testing.T) {
+	for _, blank := range []string{"", " ", "\t \n"} {
+		code, stdout, _, _ := runDoctor(t, 200, map[string]string{"PLAKY115_API_KEY": blank}, "")
+		if code != 0 || !strings.HasSuffix(stdout, "\n  apiKeyConfigured : no\n") {
+			t.Fatalf("exit %d, report %q", code, stdout)
+		}
+	}
+}
+
+func TestDoctorRedactsAKeyInTheServerURL(t *testing.T) {
+	const key, shaped = "doctor-fixture-key", "plk_" + "fixture0123456789"
+	for _, format := range []string{"text", "json"} {
+		t.Setenv("PLAKY115_API_KEY", key)
+		var stdout, stderr bytes.Buffer
+		code := Run([]string{"--server-url", "https://" + key + ".example.test/" + shaped, "doctor", "--format", format}, &stdout, &stderr)
+		if code != 0 || strings.Contains(stdout.String(), key) || strings.Contains(stdout.String(), shaped) ||
+			!strings.Contains(stdout.String(), "https://[REDACTED_PLAKY_API_KEY].example.test/[REDACTED_PLAKY_API_KEY]") {
+			t.Fatalf("exit %d, report %q, stderr %q", code, &stdout, &stderr)
+		}
+	}
+}

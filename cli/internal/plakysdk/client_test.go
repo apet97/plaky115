@@ -849,8 +849,9 @@ func TestRetryAfterDateClampAndCancellation(t *testing.T) {
 		r.Header.Set("Retry-After", "60")
 		return r, nil
 	}))
-	if err := client.Do(ctx, Request{Method: "GET", Path: "/slow"}, nil); !errors.Is(err, context.DeadlineExceeded) || calls != 1 {
-		t.Fatalf("err %v, calls %d", err, calls)
+	started := time.Now()
+	if err := client.Do(ctx, Request{Method: "GET", Path: "/slow"}, nil); !errors.Is(err, context.DeadlineExceeded) || calls != 1 || time.Since(started) > 30*time.Second {
+		t.Fatalf("err %v, calls %d, after %v", err, calls, time.Since(started))
 	}
 }
 

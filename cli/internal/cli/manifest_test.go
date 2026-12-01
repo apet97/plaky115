@@ -226,6 +226,44 @@ func TestACommandHasTheStrongestEffectOfItsOperations(t *testing.T) {
 	}
 }
 
+func TestTheManifestStatesWhatCanBeRepeatedWhatIsTheDefaultAndWhichArgumentsAreTaken(t *testing.T) {
+	list, details := manifest(t)
+	repeatable, defaults, arguments := []string{}, map[string]string{}, map[string][]string{}
+	for _, detail := range append(details, commandDetail{Command: "(every command)", Flags: list.GlobalFlags}) {
+		for _, flag := range detail.Flags {
+			name := detail.Command + " --" + flag.Name
+			if flag.Repeatable {
+				repeatable = append(repeatable, name)
+			}
+			if flag.Default != "" {
+				defaults[name] = flag.Default
+			}
+		}
+		if len(detail.Arguments) > 0 {
+			arguments[detail.Command] = detail.Arguments
+		}
+	}
+	slices.Sort(repeatable)
+	if want := []string{
+		"items-create-simple --subscribed-team-id", "items-create-simple --subscribed-user-id",
+		"items-override-subscriptions --team-id", "items-override-subscriptions --user-id",
+		"raw get-item --expand", "raw get-space --expand", "raw list-items --expand", "raw list-spaces --expand",
+		"raw list-subitems --expand", "raw list-users --emails",
+	}; !slices.Equal(repeatable, want) {
+		t.Errorf("repeatable %q", repeatable)
+	}
+	if want := map[string]string{
+		"(every command) --max-retries": "2", "doctor --format": "text", "find --limit": "200", "find --page": "1",
+		"items-export --csv-safety": "spreadsheet", "items-export --format": "jsonl", "items-export --max-bytes": "16777216",
+		"items-export --max-items": "10000", "items-export --page": "1", "items-export --page-size": "200",
+	}; !maps.Equal(defaults, want) {
+		t.Errorf("defaults %q", defaults)
+	}
+	if len(arguments) != 1 || !slices.Equal(arguments["completion"], []string{"bash", "zsh", "fish", "powershell"}) {
+		t.Errorf("arguments %q", arguments)
+	}
+}
+
 func TestAFlagTheManifestRequiresIsRequired(t *testing.T) {
 	_, details := manifest(t)
 	for _, detail := range details {

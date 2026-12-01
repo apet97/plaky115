@@ -67,6 +67,9 @@ func newRootCommand(args []string, onWriteDispatch func()) (*cobra.Command, func
 		if err := validateFlagValues(cmd); err != nil {
 			return err
 		}
+		if err := validateFlagRanges(cmd); err != nil {
+			return err
+		}
 		return validateHeaderFlags(cmd)
 	}
 
@@ -90,7 +93,7 @@ func newRootCommand(args []string, onWriteDispatch func()) (*cobra.Command, func
 	}
 
 	root.AddCommand(raw.NewRawRoot(getClient))
-	root.AddCommand(newDoctorCommand(keys))
+	root.AddCommand(newDoctorCommand(keys, printer))
 	root.AddCommand(newWorkspaceMapCommand(getClient))
 	root.AddCommand(newFindCommand(getClient))
 	root.AddCommand(newFieldsListCommand(getClient))
@@ -290,13 +293,7 @@ func clientOptions(keys *keySource) (plakysdk.ClientOptions, error) {
 	}
 
 	maxRetries, _ := root.PersistentFlags().GetInt("max-retries")
-	if maxRetries < 0 || maxRetries > plakysdk.MaxGETRetries {
-		return plakysdk.ClientOptions{}, fmt.Errorf("--max-retries must be between 0 and %d", plakysdk.MaxGETRetries)
-	}
 	requestsPerMinute, _ := root.PersistentFlags().GetInt("requests-per-minute")
-	if root.PersistentFlags().Changed("requests-per-minute") && (requestsPerMinute < 1 || requestsPerMinute > plakysdk.MaxRequestsPerMinute) {
-		return plakysdk.ClientOptions{}, fmt.Errorf("--requests-per-minute must be between 1 and %d", plakysdk.MaxRequestsPerMinute)
-	}
 	return plakysdk.ClientOptions{APIKey: apiKey, ServerURL: serverURL, Timeout: timeout, UserAgent: userAgent, MaxRetries: &maxRetries, RequestsPerMinute: requestsPerMinute}, nil
 }
 
@@ -352,6 +349,17 @@ func validateHeaderFlags(cmd *cobra.Command) error {
 		default:
 			return fmt.Errorf("--%s: spaces around the value are not allowed, because HTTP drops them", name)
 		}
+	}
+	return nil
+}
+
+func validateFlagRanges(cmd *cobra.Command) error {
+	if retries, _ := cmd.Flags().GetInt("max-retries"); retries < 0 || retries > plakysdk.MaxGETRetries {
+		return fmt.Errorf("--max-retries must be between 0 and %d", plakysdk.MaxGETRetries)
+	}
+	rate, _ := cmd.Flags().GetInt("requests-per-minute")
+	if cmd.Flags().Changed("requests-per-minute") && (rate < 1 || rate > plakysdk.MaxRequestsPerMinute) {
+		return fmt.Errorf("--requests-per-minute must be between 1 and %d", plakysdk.MaxRequestsPerMinute)
 	}
 	return nil
 }

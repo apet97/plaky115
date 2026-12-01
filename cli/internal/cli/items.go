@@ -2,6 +2,7 @@ package cli
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -149,6 +150,8 @@ func newItemsBulkUpdateCommand(getClient clientFactory, printer func() errorPrin
 						outcome.Unconfirmed++
 					case attempted:
 						outcome.Rejected++
+					case errors.Is(err, ctx.Err()):
+						row["status"] = "unattempted"
 					}
 				}
 				outcome.Incomplete++
@@ -443,7 +446,7 @@ func streamItemsExport(cmd *cobra.Command, c *plakysdk.Client, spaceID, boardID,
 			return nil
 		}
 		if len(batch) == 0 {
-			return fmt.Errorf("items export page %d was empty while hasMore was true", page)
+			return plakysdk.ResponseFailure("items export page %d was empty while hasMore was true", page)
 		}
 		if emitted >= maxItems {
 			return exportTruncated(maxItems, maxBytes, page+1, 0)

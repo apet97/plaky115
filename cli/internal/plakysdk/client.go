@@ -214,7 +214,7 @@ func ValidateOptionalArrays(operationID string, value any, properties ...string)
 	for _, property := range properties {
 		if entry := record[property]; entry != nil {
 			if _, ok := entry.([]any); !ok {
-				return &responseFailure{fmt.Errorf("%s: %s must be an array", operationID, property)}
+				return ResponseFailure("%s: %s must be an array", operationID, property)
 			}
 		}
 	}

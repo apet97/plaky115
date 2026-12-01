@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 )
 
 type cancelOnClose struct {
@@ -133,6 +134,37 @@ func TestBulkUpdateOutcomeDecidesTheExitStatusAndTheEnvelope(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+func TestAnEntryThatIsCancelledWhileItWaitsForItsTurnIsUnattempted(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	calls := 0
+	useWorkflowTransport(t, func(*http.Request) (*http.Response, error) {
+		calls++
+		time.AfterFunc(20*time.Millisecond, cancel)
+		return workflowResponse(200, "{}"), nil
+	})
+	path := filepath.Join(t.TempDir(), "batch.json")
+	entry := `{"spaceId":1,"boardId":2,"itemId":3,"body":{}}`
+	if err := os.WriteFile(path, []byte("["+entry+","+entry+","+entry+"]"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	var stdout, stderr bytes.Buffer
+	started := time.Now()
+	code := RunContext(ctx, []string{"--requests-per-minute", "1", "items-bulk-update", "--file", path}, &stdout, &stderr)
+	var rows []map[string]any
+	if err := json.Unmarshal(stdout.Bytes(), &rows); err != nil {
+		t.Fatalf("report %q: %v", &stdout, err)
+	}
+	for index, want := range []string{"completed", "unattempted", "unattempted"} {
+		if rows[index]["status"] != want || rows[index]["attempted"] != (index == 0) || rows[index]["mayHaveCommitted"] != false {
+			t.Fatalf("row %d of %s", index, &stdout)
+		}
+	}
+	if code != ExitError || calls != 1 || time.Since(started) > 30*time.Second {
+		t.Fatalf("exit %d, %d request(s), after %v", code, calls, time.Since(started))
 	}
 }
 

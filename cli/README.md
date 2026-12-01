@@ -306,7 +306,7 @@ rule, read from the report rows:
 | Batch outcome | Status |
 | --- | --- |
 | Every entry `completed`, or a `--dry-run`. | `0` |
-| No entry was rejected by the API and none is `ambiguous`: an entry failed validation or the client could not be set up (nothing is sent), or the run was cancelled between entries (the rest are `unattempted`). | `1` |
+| No entry was rejected by the API and none is `ambiguous`: an entry failed validation or the client could not be set up (nothing is sent), or the run was cancelled before it sent the next entry (that one and the rest are `unattempted`). | `1` |
 | The API rejected at least one entry (`failed` with `attempted: true`) and no entry is `ambiguous`, whether the other entries completed or were rejected too. | `3` |
 | At least one entry is `ambiguous`: its write was sent and has no confirmed outcome. | `4` |
 | The report could not be written, because the reader of stdout had closed it for example, and at least one entry was sent and not rejected: what became of it is known only to the API. | `4` |

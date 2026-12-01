@@ -172,6 +172,10 @@ type responseFailure struct{ error }
 
 func (e *responseFailure) Unwrap() error { return e.error }
 
+func ResponseFailure(format string, args ...any) error {
+	return &responseFailure{fmt.Errorf(format, args...)}
+}
+
 func IsRequestFailure(err error) bool {
 	var (
 		api        *APIError

@@ -90,12 +90,30 @@ func TestAWriteThatIsCancelledWhileItWaitsIsNotSent(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
 	defer cancel()
-	if err := client.Do(ctx, write, nil); !errors.Is(err, context.DeadlineExceeded) {
-		t.Fatalf("error %v", err)
+	started := time.Now()
+	if err := client.Do(ctx, write, nil); !errors.Is(err, context.DeadlineExceeded) || time.Since(started) > 30*time.Second {
+		t.Fatalf("error %v, after %v", err, time.Since(started))
 	}
 	if sent != 1 || len(log.times) != 1 {
 		t.Fatalf("%d dispatch(es), %d request(s)", sent, len(log.times))
 	}
+}
+
+func TestTurnsThatNoRequestTookAreNotSavedUp(t *testing.T) {
+	client, log := pacedClient(t, 1500)
+	get := Request{Method: http.MethodGet, Path: "/x", ExpectedStatuses: []int{200}}
+	if err := client.Do(context.Background(), get, nil); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(200 * time.Millisecond)
+	log.times = nil
+	started := time.Now()
+	for range 4 {
+		if err := client.Do(context.Background(), get, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	log.assertTurns(t, started, 4, 40*time.Millisecond)
 }
 
 func TestRequestsPerMinuteOutsideItsRangeIsRefused(t *testing.T) {

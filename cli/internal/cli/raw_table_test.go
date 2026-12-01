@@ -898,6 +898,7 @@ func TestEveryIntegerFlagAcceptsOnlyCanonicalDecimals(t *testing.T) {
 	}
 	export := []string{"items-export", "--space-id", "1", "--board-id", "2"}
 	find := []string{"find", "--type", "item", "--query", "x", "--space-id", "1", "--board-id", "2"}
+	preview := []string{"comments-add", "--space-id", "1", "--board-id", "2", "--item-id", "3", "--text", "x", "--dry-run"}
 	for _, test := range []struct {
 		command     []string
 		flag, value string
@@ -920,6 +921,9 @@ func TestEveryIntegerFlagAcceptsOnlyCanonicalDecimals(t *testing.T) {
 		{[]string{"raw", "list-spaces"}, "--requests-per-minute", "0", "--requests-per-minute must be between 1 and 60000"},
 		{[]string{"raw", "list-spaces"}, "--requests-per-minute", "60001", "--requests-per-minute must be between 1 and 60000"},
 		{[]string{"raw", "list-spaces"}, "--requests-per-minute", "-1", "--requests-per-minute must be between 1 and 60000"},
+		{preview, "--requests-per-minute", "0", "--requests-per-minute must be between 1 and 60000"},
+		{preview, "--max-retries", "11", "--max-retries must be between 0 and 10"},
+		{[]string{"commands"}, "--requests-per-minute", "60001", "--requests-per-minute must be between 1 and 60000"},
 	} {
 		t.Run(test.command[0]+" "+test.flag+"="+test.value, func(t *testing.T) {
 			server, rec := rawRecorder(t)
