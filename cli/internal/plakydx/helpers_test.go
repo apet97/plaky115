@@ -367,13 +367,21 @@ func (r *observedFileReader) Read(p []byte) (int, error) {
 	return r.File.Read(p)
 }
 
-func TestReadBoundedStdinClearsFileDeadlineAfterCancel(t *testing.T) {
+func pipeWithDeadline(t *testing.T) (reader, writer *os.File) {
+	t.Helper()
 	reader, writer, err := os.Pipe()
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer reader.Close()
-	defer writer.Close()
+	t.Cleanup(func() { _ = reader.Close(); _ = writer.Close() })
+	if err := reader.SetReadDeadline(time.Time{}); errors.Is(err, os.ErrNoDeadline) {
+		t.Skip("a pipe has no deadline on this system")
+	}
+	return reader, writer
+}
+
+func TestReadBoundedStdinClearsFileDeadlineAfterCancel(t *testing.T) {
+	reader, writer := pipeWithDeadline(t)
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	cmd := helperCommand()
@@ -436,12 +444,7 @@ func (r *failingDeadlineReader) SetReadDeadline(t time.Time) error {
 }
 
 func TestReadBoundedStdinPreservesExistingFileDeadline(t *testing.T) {
-	reader, writer, err := os.Pipe()
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer reader.Close()
-	defer writer.Close()
+	reader, _ := pipeWithDeadline(t)
 	if err := reader.SetReadDeadline(time.Now().Add(30 * time.Millisecond)); err != nil {
 		t.Fatal(err)
 	}
