@@ -85,7 +85,7 @@ func newItemsCreateSimpleCommand(getClient clientFactory) *cobra.Command {
 func newItemsBulkUpdateCommand(getClient clientFactory, printer func() errorPrinter) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "items-bulk-update",
-		Short: "Update many items in one pass from a JSON file (dry-run aware).",
+		Short: "Update many items in one pass from a JSON array or JSON Lines (dry-run aware).",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			file, err := requiredFlagString(cmd, "file")
@@ -163,7 +163,7 @@ func newItemsBulkUpdateCommand(getClient clientFactory, printer func() errorPrin
 			return ctx.Err()
 		},
 	}
-	cmd.Flags().String("file", "", "Path to JSON file (required)")
+	cmd.Flags().String("file", "", "Path to a JSON array or to one JSON object per line; use - for stdin (required)")
 	cmd.Flags().Bool("dry-run", false, "Print per-item plan instead of writing")
 	markStdinConsumer(cmd, "file")
 	markRequired(cmd, "file")
@@ -216,17 +216,13 @@ func (u bulkUpdate) reportedItemID(redactor plakysdk.Redactor) any {
 }
 
 func parseBulkUpdates(cmd *cobra.Command, file string) ([]bulkUpdate, []string, error) {
-	raw := "@" + file
-	if file == "-" {
-		raw = "@-"
-	}
-	value, err := plakydx.ParseBody(cmd, raw)
+	value, err := plakydx.ParseBatchFile(cmd, file)
 	if err != nil {
 		return nil, nil, err
 	}
 	entries, ok := value.([]any)
 	if !ok {
-		return nil, nil, fmt.Errorf("bulk input must be a JSON array")
+		return nil, nil, fmt.Errorf("bulk input must be a JSON array or one JSON object per line")
 	}
 	updates := make([]bulkUpdate, len(entries))
 	validationErrors := make([]string, len(entries))
@@ -334,6 +330,8 @@ func newItemsExportCommand(getClient clientFactory) *cobra.Command {
 	cmd.Flags().String("board-id", "", "Board ID (required)")
 	cmd.Flags().String("format", "jsonl", "Output format: jsonl | csv")
 	cmd.Flags().String("csv-safety", "spreadsheet", "CSV string safety: spreadsheet (safe) | raw")
+	plakydx.FlagValues(cmd, "format", "jsonl", "csv")
+	plakydx.FlagValues(cmd, "csv-safety", "spreadsheet", "raw")
 	cmd.Flags().Var(plakydx.DecimalIntDefault(1), "page", "First API page or continuation page")
 	cmd.Flags().Var(plakydx.DecimalInt(), "page-index", "Zero-based item index within the first continuation page")
 	cmd.Flags().Var(plakydx.DecimalIntDefault(200), "page-size", "API page size")

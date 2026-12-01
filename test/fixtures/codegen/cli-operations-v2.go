@@ -8,6 +8,14 @@ import (
 	"strings"
 )
 
+var Operations = map[string]Operation{
+	"getWidget":        {Method: "GET", Path: "/v1/widgets/{widgetId}", Effect: "read"},
+	"createWidget":     {Method: "POST", Path: "/v1/widgets", Effect: "write"},
+	"archiveWidget":    {Method: "PUT", Path: "/v1/widgets/{widgetId}/archive", Effect: "destructive"},
+	"uploadWidgetFile": {Method: "POST", Path: "/v1/widgets/{widgetId}/files", Effect: "write"},
+	"deleteWidget":     {Method: "DELETE", Path: "/v1/widgets/{widgetId}", Effect: "destructive"},
+}
+
 func (c *Client) GetWidget(ctx context.Context, opts GetWidgetOptions) (any, error) {
 	switch opts.WidgetId {
 	case "", ".", "..":

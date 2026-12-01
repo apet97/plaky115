@@ -52,6 +52,34 @@ binary after staging it in the install directory, with a recoverable backup. Set
 release. The reviewed installer limits are recorded in
 `../scripts/installer-limits.json` and checked against both implementations.
 
+## Discover
+
+```bash
+plaky115 commands
+plaky115 commands items-export
+plaky115 skill
+plaky115 doctor --check --format json
+plaky115 fields-list --space-id 123 --board-id 456
+```
+
+`commands` prints JSON, needs no key and sends nothing. Without a name it lists
+every command with its effect (`local`, `read`, `write` or `destructive`), the
+API operations it calls, the global flags and the exit statuses. With a name it
+describes that command: its flags with their type, default, accepted values and
+whether they are required, and what it reads from stdin. `skill` prints the
+agent skill of this version, as a `SKILL.md`. `fields-list` states for each
+field of a board its key, its type, whether it can be written and a value it
+accepts.
+
+`doctor` prints the configuration and where the key comes from, never the key.
+`--check` sends one read with it: `apiKeyAccepted` is `yes`, or `no` when the
+API answered 401 or 403, and is left out when the request failed for another
+reason. The exit status is that of the read.
+
+`completion` writes a script for bash, zsh, fish or PowerShell. It also
+completes the values of a flag that accepts a fixed set, such as `--format`,
+`--type` and `--expand`.
+
 ## Curated Commands
 
 ```bash
@@ -70,6 +98,7 @@ plaky115 comments-add --space-id 123 --board-id 456 --item-id 789 --text "Note" 
 plaky115 comments-thread --space-id 123 --board-id 456 --item-id 789
 plaky115 reactions-replace --space-id 123 --board-id 456 --item-id 789 --comment-id 321 --body '{"reactions":[{"value":"1f44d"}]}' --dry-run
 plaky115 items-bulk-update --file updates.json --dry-run
+plaky115 items-bulk-update --file updates.jsonl --requests-per-minute 180
 
 plaky115 item-groups-list --space-id 123 --board-id 456
 plaky115 item-groups-create --space-id 123 --board-id 456 --title "Backlog" --color '#5b8def' --ranking m --dry-run
@@ -97,6 +126,10 @@ URL as a bearer capability without persisting it in logs.
 
 Both subscriber flags are repeatable. Omit them to use the board’s creation defaults. Replacing subscriptions sends both lists.
 Use `--clear` to empty both lists and `--confirm` to apply a replacement.
+`items-bulk-update` reads a JSON array, or one JSON object per line, from a file
+or with `--file -` from stdin. Blank lines and CRLF are accepted, and an error in
+a line names it. An input that starts with `{` is read line by line, so an object
+must be on one line.
 Bulk update checks every entry before it writes anything, then sends the
 entries in order and continues past a failed one: an entry answered with an
 error does not stop the entries after it. It writes an ordered JSON report with
@@ -136,6 +169,10 @@ Run `plaky115 raw --help` for all 35 operations. `plaky115 raw <operation> --hel
 opens with the operation's description, the same text the raw MCP tool
 carries, including the API behavior observed for it. The Go transport retries transient
 GET failures up to twice by default. Set `--max-retries 0` to disable retries.
+`--requests-per-minute N` (1 to 60000) spaces the requests of a command evenly,
+retries included. The API documents a limit of 200 per user and minute. Two
+commands that run at once do not share the rate, and without the flag nothing
+waits.
 Writes use one attempt on fresh connections and return an unexpected-status error
 for undocumented 2xx statuses (such as HTTP 202). `--idempotency-key` forwards the
 `Idempotency-Key` header and nothing more: Plaky was observed not to deduplicate
@@ -201,7 +238,8 @@ it builds before it prints a
 `--dry-run` plan, so a preview fails with the same message and exit status as
 execution would, and a printed plan shows the body that is sent. Every
 integer flag, on raw commands and on curated ones (`--page`, `--page-index`,
-`--page-size`, `--limit`, `--max-items`, `--max-bytes`, `--max-retries`),
+`--page-size`, `--limit`, `--max-items`, `--max-bytes`, `--max-retries`,
+`--requests-per-minute`),
 accepts only a canonical decimal integer: `0x10`, `0b1`, `1_0`, `010`, and `+1`
 are rejected.
 
@@ -220,7 +258,7 @@ of spaces alone, or with spaces around it, is refused for `--idempotency-key`
 and `--user-agent`, because HTTP drops those spaces. A zero given to an integer flag is sent where it is a value of the
 parameter (`--parent-id 0`, `--board-view-id 0`), refused where the range of
 the flag excludes it (`--page 0`, `--page-size 0`, `--limit 0`,
-`--max-items 0`, `--max-bytes 0`), and means what the flag says for
+`--max-items 0`, `--max-bytes 0`, `--requests-per-minute 0`), and means what the flag says for
 `--page-index 0` (the first item, the default) and `--max-retries 0` (no
 retry). `find` checks `--page`, `--page-index` and `--limit` for every
 `--type`, although only an item search reads them.

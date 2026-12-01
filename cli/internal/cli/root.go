@@ -51,6 +51,7 @@ func newRootCommand(args []string, onWriteDispatch func()) (*cobra.Command, func
 	root.PersistentFlags().Bool("api-key-stdin", false, "Read the Plaky API key as one line from stdin")
 	root.PersistentFlags().String("timeout", "", "HTTP timeout as a duration, for example 10s or 2m (0s uses the 30s default)")
 	root.PersistentFlags().Var(plakydx.DecimalIntDefault(plakysdk.DefaultMaxRetries), "max-retries", "Maximum retries for transient GET failures (0 disables retries)")
+	root.PersistentFlags().Var(plakydx.DecimalInt(), "requests-per-minute", "Space requests evenly at this rate (the API allows 200 per user and minute)")
 	root.PersistentFlags().String("user-agent", "", "Override the User-Agent sent to Plaky")
 	root.PersistentFlags().Bool("json", false, "Emit errors as a JSON envelope on stderr")
 	root.PersistentPreRunE = func(cmd *cobra.Command, args []string) error {
@@ -106,7 +107,7 @@ func newRootCommand(args []string, onWriteDispatch func()) (*cobra.Command, func
 	root.AddCommand(newCommentsAddCommand(getClient))
 	root.AddCommand(newCommentsThreadCommand(getClient))
 	root.AddCommand(newReactionsReplaceCommand(getClient))
-	root.AddCommand(newCompletionCommand(root))
+	root.AddCommand(newCompletionCommand(root), newCommandsCommand(root), newSkillCommand())
 
 	return root, printer, nil
 }
@@ -243,10 +244,14 @@ func buildClient(keys *keySource) (*plakysdk.Client, error) {
 	if err != nil {
 		return nil, err
 	}
+	return keys.client(opts)
+}
+
+func (k *keySource) client(opts plakysdk.ClientOptions) (*plakysdk.Client, error) {
 	if strings.TrimSpace(opts.APIKey) == "" {
 		return nil, fmt.Errorf("API key required: set PLAKY115_API_KEY or pass --api-key-stdin")
 	}
-	keys.settled = true
+	k.settled = true
 	return plakysdk.New(opts)
 }
 
@@ -288,7 +293,11 @@ func clientOptions(keys *keySource) (plakysdk.ClientOptions, error) {
 	if maxRetries < 0 || maxRetries > plakysdk.MaxGETRetries {
 		return plakysdk.ClientOptions{}, fmt.Errorf("--max-retries must be between 0 and %d", plakysdk.MaxGETRetries)
 	}
-	return plakysdk.ClientOptions{APIKey: apiKey, ServerURL: serverURL, Timeout: timeout, UserAgent: userAgent, MaxRetries: &maxRetries}, nil
+	requestsPerMinute, _ := root.PersistentFlags().GetInt("requests-per-minute")
+	if root.PersistentFlags().Changed("requests-per-minute") && (requestsPerMinute < 1 || requestsPerMinute > plakysdk.MaxRequestsPerMinute) {
+		return plakysdk.ClientOptions{}, fmt.Errorf("--requests-per-minute must be between 1 and %d", plakysdk.MaxRequestsPerMinute)
+	}
+	return plakysdk.ClientOptions{APIKey: apiKey, ServerURL: serverURL, Timeout: timeout, UserAgent: userAgent, MaxRetries: &maxRetries, RequestsPerMinute: requestsPerMinute}, nil
 }
 
 func warnDeprecatedFlag(root *cobra.Command, flag, message string) {
@@ -426,28 +435,4 @@ func commandStdinConsumers(cmd *cobra.Command) map[string]bool {
 		consumers["file"] = true
 	}
 	return consumers
-}
-
-func newDoctorCommand(keys *keySource) *cobra.Command {
-	return &cobra.Command{
-		Use:   "doctor",
-		Short: "Print CLI configuration and basic status",
-		Args:  cobra.NoArgs,
-		RunE: func(cmd *cobra.Command, args []string) error {
-			opts, err := clientOptions(keys)
-			if err != nil {
-				return err
-			}
-			serverURL, err := plakysdk.ParseServerURL(opts.ServerURL)
-			if err != nil {
-				return err
-			}
-			configured := "no"
-			if strings.TrimSpace(opts.APIKey) != "" {
-				configured = "yes"
-			}
-			_, err = fmt.Fprintf(cmd.OutOrStdout(), "plaky115 doctor\n  serverURL        : %s\n  apiKeyConfigured : %s\n", serverURL.String(), configured)
-			return err
-		},
-	}
 }

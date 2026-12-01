@@ -11,7 +11,7 @@ func newCreateWidgetCmd(getClient ClientFactory) *cobra.Command {
 		Use:         "create-widget",
 		Short:       "createWidget fixture",
 		Long:        "createWidget fixture description.",
-		Annotations: map[string]string{"plaky115.stdin-consumer": "body"},
+		Annotations: map[string]string{"plaky115.operations": "createWidget", "plaky115.stdin-consumer": "body"},
 		Args:        cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ctx := cmd.Context()
@@ -20,5 +20,6 @@ func newCreateWidgetCmd(getClient ClientFactory) *cobra.Command {
 	}
 	cmd.Flags().String("body", "", "Request body JSON, @file.json, or @- for stdin (required)")
 	cmd.Flags().String("idempotency-key", "", "Forwarded as the Idempotency-Key header. Printable ASCII only (U+0020 to U+007E). Plaky was observed not to deduplicate on it (2026-11-29). The CLI never retries a write.")
+	plakydx.RequireFlags(cmd, "body")
 	return cmd
 }

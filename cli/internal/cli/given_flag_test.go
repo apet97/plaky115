@@ -135,31 +135,32 @@ func TestAZeroGivenToAnIntegerFlagIsRefusedSentOrTheDefault(t *testing.T) {
 	const refused, isDefault = "refused", "the default"
 	sent := func(parameter string) string { return "sent as " + parameter }
 	want := map[string]string{
-		"(every command) --max-retries":    "no retry",
-		"find --limit":                     refused,
-		"find --page":                      refused,
-		"find --page-index":                isDefault,
-		"items-export --max-bytes":         refused,
-		"items-export --max-items":         refused,
-		"items-export --page":              refused,
-		"items-export --page-index":        isDefault,
-		"items-export --page-size":         refused,
-		"raw list-boards --page":           refused,
-		"raw list-boards --page-size":      refused,
-		"raw list-item-groups --page":      refused,
-		"raw list-item-groups --page-size": refused,
-		"raw list-items --board-view-id":   sent("boardViewId"),
-		"raw list-items --page":            refused,
-		"raw list-items --page-size":       refused,
-		"raw list-items --parent-id":       sent("parentId"),
-		"raw list-spaces --page":           refused,
-		"raw list-spaces --page-size":      refused,
-		"raw list-subitems --page":         refused,
-		"raw list-subitems --page-size":    refused,
-		"raw list-teams --page":            refused,
-		"raw list-teams --page-size":       refused,
-		"raw list-users --page":            refused,
-		"raw list-users --page-size":       refused,
+		"(every command) --max-retries":         "no retry",
+		"(every command) --requests-per-minute": refused,
+		"find --limit":                          refused,
+		"find --page":                           refused,
+		"find --page-index":                     isDefault,
+		"items-export --max-bytes":              refused,
+		"items-export --max-items":              refused,
+		"items-export --page":                   refused,
+		"items-export --page-index":             isDefault,
+		"items-export --page-size":              refused,
+		"raw list-boards --page":                refused,
+		"raw list-boards --page-size":           refused,
+		"raw list-item-groups --page":           refused,
+		"raw list-item-groups --page-size":      refused,
+		"raw list-items --board-view-id":        sent("boardViewId"),
+		"raw list-items --page":                 refused,
+		"raw list-items --page-size":            refused,
+		"raw list-items --parent-id":            sent("parentId"),
+		"raw list-spaces --page":                refused,
+		"raw list-spaces --page-size":           refused,
+		"raw list-subitems --page":              refused,
+		"raw list-subitems --page-size":         refused,
+		"raw list-teams --page":                 refused,
+		"raw list-teams --page-size":            refused,
+		"raw list-users --page":                 refused,
+		"raw list-users --page-size":            refused,
 	}
 	valid := map[string][]string{
 		"find":                 strings.Fields("--type item --query x --space-id 1 --board-id 2"),
@@ -183,7 +184,11 @@ func TestAZeroGivenToAnIntegerFlagIsRefusedSentOrTheDefault(t *testing.T) {
 			continue
 		}
 		t.Run(entry.label, func(t *testing.T) {
-			args := append(slices.Clone(entry.command), valid[strings.Join(entry.command, " ")]...)
+			command := entry.command
+			if entry.label == "(every command) --requests-per-minute" {
+				command = []string{"raw", "get-current-user"}
+			}
+			args := append(slices.Clone(command), valid[strings.Join(command, " ")]...)
 			code, out, without := runMalformed(t, "", args...)
 			if code != 0 || without.calls.Load() == 0 || without.query[strings.TrimPrefix(outcome, "sent as ")] != nil {
 				t.Fatalf("without --%s: exit %d, %d request(s), query %v, output %q", entry.name, code, without.calls.Load(), without.query, out)

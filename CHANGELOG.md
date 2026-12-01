@@ -239,8 +239,17 @@ MCP (`plaky115-mcp`):
   take a `Date`.
 - MCP: the read workflow `items.get` returns one item with its field values, and
   `plaky_find` searches users and teams.
+- SDK `requestsPerMinute` and CLI `--requests-per-minute` space requests evenly,
+  retries included. Neither is on by default.
+- CLI: `commands` describes every command as JSON, with its effect, the API
+  operations it calls, its flags and the exit statuses, without a key or a
+  request. `skill` prints an agent skill. `doctor` names the source of the key,
+  `doctor --check` tries it with one read, and `--format json` prints the report
+  as JSON. Shell completion completes the values of a flag with a fixed set.
+- CLI: `items-bulk-update` also reads one JSON object per line.
 - The description of every operation with a JSON body names the properties of
   that body.
+- `docs/recipes.md` has tasks that take more than one command.
 - MCP: the workflow tools share one definition of an entity reference. The tool
   list of the default mode is 28 KB where it was 70 KB, and a test holds each
   mode to a size budget.

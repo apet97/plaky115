@@ -8,10 +8,11 @@ import (
 
 func newGetCurrentUserCmd(getClient ClientFactory) *cobra.Command {
 	cmd := &cobra.Command{
-		Use:   "get-current-user",
-		Short: "Retrieve current user",
-		Long:  "Retrieve the user associated with the provided API key.",
-		Args:  cobra.NoArgs,
+		Use:         "get-current-user",
+		Short:       "Retrieve current user",
+		Long:        "Retrieve the user associated with the provided API key.",
+		Annotations: map[string]string{"plaky115.operations": "getCurrentUser"},
+		Args:        cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ctx := cmd.Context()
 			return plakydx.RunGetCurrentUser(ctx, cmd, getClient)

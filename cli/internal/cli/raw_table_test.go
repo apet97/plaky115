@@ -518,7 +518,7 @@ func rawCommandCases() []rawCase {
 		{
 			name:       "create-item rejects invalid JSON body",
 			args:       []string{"create-item", "--space-id", "1", "--board-id", "2", "--body", `{not json}`},
-			wantErr:    "invalid --body JSON",
+			wantErr:    "invalid JSON in --body",
 			wantNoCall: true,
 		},
 	}
@@ -917,6 +917,9 @@ func TestEveryIntegerFlagAcceptsOnlyCanonicalDecimals(t *testing.T) {
 		{find, "--page-index", "-1", "--page-index must be non-negative"},
 		{[]string{"raw", "list-spaces"}, "--max-retries", "11", "--max-retries must be between 0 and 10"},
 		{[]string{"raw", "list-spaces"}, "--max-retries", "-1", "--max-retries must be between 0 and 10"},
+		{[]string{"raw", "list-spaces"}, "--requests-per-minute", "0", "--requests-per-minute must be between 1 and 60000"},
+		{[]string{"raw", "list-spaces"}, "--requests-per-minute", "60001", "--requests-per-minute must be between 1 and 60000"},
+		{[]string{"raw", "list-spaces"}, "--requests-per-minute", "-1", "--requests-per-minute must be between 1 and 60000"},
 	} {
 		t.Run(test.command[0]+" "+test.flag+"="+test.value, func(t *testing.T) {
 			server, rec := rawRecorder(t)
@@ -1125,7 +1128,7 @@ func TestRawJSONCommandsRejectMissingAndInvalidBody(t *testing.T) {
 			wantErr string
 		}{
 			{name: "missing", args: base, wantErr: "--body is required"},
-			{name: "invalid", args: append(append([]string{}, base...), "--body", "{not-json}"), wantErr: "invalid --body JSON"},
+			{name: "invalid", args: append(append([]string{}, base...), "--body", "{not-json}"), wantErr: "invalid JSON in --body"},
 		} {
 			t.Run(tc.operationID+"/"+probe.name, func(t *testing.T) {
 				server, rec := rawRecorder(t)
@@ -1415,7 +1418,7 @@ func TestRawCreateItemBodySources(t *testing.T) {
 		if err == nil {
 			t.Fatal("expected error for missing body file")
 		}
-		if !strings.Contains(err.Error(), "read --body file") {
+		if !strings.Contains(err.Error(), "read --body @") {
 			t.Fatalf("error = %v", err)
 		}
 		if rec.calls.Load() != 0 {

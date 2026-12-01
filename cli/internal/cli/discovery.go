@@ -104,6 +104,7 @@ func newFindCommand(getClient clientFactory) *cobra.Command {
 		},
 	}
 	cmd.Flags().String("type", "", "One of: space | board | item (required)")
+	plakydx.FlagValues(cmd, "type", "space", "board", "item")
 	cmd.Flags().String("query", "", "Case-insensitive needle (required)")
 	cmd.Flags().String("space-id", "", "Required when type=board or type=item")
 	cmd.Flags().String("board-id", "", "Required when type=item")

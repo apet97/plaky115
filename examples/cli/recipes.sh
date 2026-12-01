@@ -8,8 +8,11 @@ if [ -n "${PLAKY115_BASE_URL:-}" ]; then
   SERVER_ARGS=(--server-url "$PLAKY115_BASE_URL")
 fi
 
-echo "## doctor (config)"
-plaky115 "${SERVER_ARGS[@]}" doctor
+echo "## commands (what one command takes and changes; sends nothing)"
+plaky115 commands items-export
+
+echo "## doctor (configuration, and one read that tries the key)"
+plaky115 "${SERVER_ARGS[@]}" doctor --check
 
 echo "## workspace-map (spaces with boards)"
 plaky115 "${SERVER_ARGS[@]}" workspace-map
@@ -41,6 +44,11 @@ if [ -n "${PLAKY115_SPACE_ID:-}" ] && [ -n "${PLAKY115_BOARD_ID:-}" ]; then
   plaky115 "${SERVER_ARGS[@]}" items-create-simple \
     --space-id "$PLAKY115_SPACE_ID" --board-id "$PLAKY115_BOARD_ID" --title "Recipe item" \
     --subscribed-user-id 9007199254740993 --subscribed-team-id 7 --dry-run
+
+  echo "## items-bulk-update from JSON Lines (dry-run; writes nothing)"
+  printf '{"spaceId":"%s","boardId":"%s","itemId":"1","body":{"string-1":"Recipe"}}\n' \
+    "$PLAKY115_SPACE_ID" "$PLAKY115_BOARD_ID" |
+    plaky115 "${SERVER_ARGS[@]}" items-bulk-update --file - --dry-run
 
   if [ -n "${PLAKY115_ITEM_ID:-}" ]; then
     item=(--space-id "$PLAKY115_SPACE_ID" --board-id "$PLAKY115_BOARD_ID" --item-id "$PLAKY115_ITEM_ID")

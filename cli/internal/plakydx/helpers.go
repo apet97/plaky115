@@ -181,35 +181,54 @@ func jsonBodyFlag(cmd *cobra.Command, schema plakysdk.BodySchema) (any, error) {
 }
 
 func ParseBody(cmd *cobra.Command, raw string) (any, error) {
-	var (
-		body   []byte
-		source = "--body"
-	)
-	if raw == "@-" {
-		var err error
-		body, err = ReadBoundedStdin(cmd, MaxJSONBytes, "read --body @-")
-		if err != nil {
-			return nil, err
-		}
-		source = "--body @-"
-	} else if file, ok := strings.CutPrefix(raw, "@"); ok {
-		handle, err := os.Open(file)
-		if err != nil {
-			return nil, fmt.Errorf("read --body file: %w", err)
-		}
-		defer handle.Close()
-		body, err = readBounded(handle, MaxJSONBytes, "read --body file")
-		if err != nil {
-			return nil, err
-		}
-		source = "--body @" + file
-	} else {
-		if len([]byte(raw)) > MaxJSONBytes {
+	path, isFile := strings.CutPrefix(raw, "@")
+	if !isFile {
+		if len(raw) > MaxJSONBytes {
 			return nil, fmt.Errorf("--body exceeds the %d-byte limit", MaxJSONBytes)
 		}
-		body = []byte(raw)
+		return decodeStrictJSON([]byte(raw), "--body")
+	}
+	source := "--body " + raw
+	body, err := readInput(cmd, path, source)
+	if err != nil {
+		return nil, err
 	}
 	return decodeStrictJSON(body, source)
+}
+
+func ParseBatchFile(cmd *cobra.Command, path string) (any, error) {
+	source := "--file " + path
+	body, err := readInput(cmd, path, source)
+	if err != nil {
+		return nil, err
+	}
+	if !bytes.HasPrefix(bytes.TrimLeft(body, " \t\r\n"), []byte("{")) {
+		return decodeStrictJSON(body, source)
+	}
+	var entries []any
+	for index, line := range bytes.Split(body, []byte("\n")) {
+		if len(bytes.TrimSpace(line)) == 0 {
+			continue
+		}
+		entry, err := decodeStrictJSON(line, fmt.Sprintf("%s line %d", source, index+1))
+		if err != nil {
+			return nil, err
+		}
+		entries = append(entries, entry)
+	}
+	return entries, nil
+}
+
+func readInput(cmd *cobra.Command, path, source string) ([]byte, error) {
+	if path == "-" {
+		return ReadBoundedStdin(cmd, MaxJSONBytes, "read "+source)
+	}
+	handle, err := os.Open(path)
+	if err != nil {
+		return nil, fmt.Errorf("read %s: %w", source, err)
+	}
+	defer handle.Close()
+	return readBounded(handle, MaxJSONBytes, "read "+source)
 }
 
 func ParseJSONBody(cmd *cobra.Command, raw string, schema plakysdk.BodySchema) (any, error) {
@@ -464,7 +483,7 @@ func (s strictJSON) delimiter(want json.Delim, pointer string) error {
 }
 
 func strictJSONError(source, pointer string, detail any) error {
-	return fmt.Errorf("invalid --body JSON in %s at %s: %v", source, pointer, detail)
+	return fmt.Errorf("invalid JSON in %s at %s: %v", source, pointer, detail)
 }
 
 func openUploadFlag(cmd *cobra.Command) (*openedUpload, error) {

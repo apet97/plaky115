@@ -63,6 +63,21 @@ const response = await client.requestWithResponse({
 | `getSubscriptions` | `items.getSubscriptions` | `items-get-subscriptions` | `items.getSubscriptions` |
 | `overrideSubscriptions` | `items.overrideSubscriptions` | `items-override-subscriptions` | `items.overrideSubscriptions` |
 
+## How Each Surface Describes Itself
+
+| Question | SDK | CLI | MCP |
+| --- | --- | --- | --- |
+| What can it do? | resource types | `commands` | `tools/list`, `plaky_search_docs` |
+| What does one operation take and change? | method types | `commands <command>` | input schema, annotations |
+| What does a field of this board accept? | `describeFields` | `fields-list` | `boards.describe` |
+| How is it used well? | [SDK guide](../sdk/README.md) | `skill` | two bundled skills |
+| Does the key work? | `users.me` | `doctor --check` | `plaky_get_current_user` |
+
+The command list is derived from the command tree and from the operations the
+generated Go client can send. A test runs every command against a recorder and
+compares what it sends with what it states
+(`cli/internal/cli/manifest_test.go`).
+
 ## Surface Status
 
 Run `npm run status:surfaces` to print the current state of each surface. Pass

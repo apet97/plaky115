@@ -174,7 +174,7 @@ func TestRawBodyValidationPrecedesClientConstruction(t *testing.T) {
 	cmd.SetIn(reader)
 	cmd.SetArgs([]string{"--api-key-stdin", "raw", "create-item", "--space-id", "1", "--board-id", "2", "--body", "{not-json}"})
 	err = cmd.Execute()
-	if err == nil || !strings.Contains(err.Error(), "invalid --body JSON") {
+	if err == nil || !strings.Contains(err.Error(), "invalid JSON in --body") {
 		t.Fatalf("body validation error = %v", err)
 	}
 	if reader.touched {

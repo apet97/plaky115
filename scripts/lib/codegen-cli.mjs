@@ -80,11 +80,9 @@ export function buildCobraCommand(op) {
   lines.push(`\t\tUse:   ${JSON.stringify(useSlug)},`);
   lines.push(`\t\tShort: ${JSON.stringify(op.summary ?? op.operationId)},`);
   lines.push(`\t\tLong:  ${JSON.stringify(op.description)},`);
-  if (descriptor.requestKind === "json") {
-    lines.push(`\t\tAnnotations: map[string]string{"plaky115.stdin-consumer": "body"},`);
-  } else if (descriptor.requestKind === "multipart") {
-    lines.push(`\t\tAnnotations: map[string]string{"plaky115.stdin-consumer": "file"},`);
-  }
+  const stdinConsumer = { json: "body", multipart: "file" }[descriptor.requestKind];
+  const stdinAnnotation = stdinConsumer ? `, "plaky115.stdin-consumer": ${JSON.stringify(stdinConsumer)}` : "";
+  lines.push(`\t\tAnnotations: map[string]string{"plaky115.operations": ${JSON.stringify(op.operationId)}${stdinAnnotation}},`);
   lines.push(`\t\tArgs:  cobra.NoArgs,`);
   lines.push(`\t\tRunE: func(cmd *cobra.Command, args []string) error {`);
 	lines.push(`\t\t\tctx := cmd.Context()`);
@@ -114,10 +112,22 @@ export function buildCobraCommand(op) {
   if (op.confirmation === "destructive") {
     lines.push(`\tcmd.Flags().Bool("confirm", false, "Confirm execution of this destructive raw operation")`);
   }
+  const requiredFlags = [...pathParameters, ...queryParameters].filter(({ required }) => required).map(({ name }) => flagFor(name));
+  if (stdinConsumer && op.request.required) requiredFlags.push(stdinConsumer);
+  if (op.confirmation === "destructive") requiredFlags.push("confirm");
+  if (requiredFlags.length) lines.push(`\tplakydx.RequireFlags(cmd, ${requiredFlags.map((name) => JSON.stringify(name)).join(", ")})`);
+  for (const { name, schema } of queryParameters) {
+    const values = schema.enum ?? schema.items?.enum;
+    if (values) lines.push(`\tplakydx.FlagValues(cmd, ${[flagFor(name), ...values].map((value) => JSON.stringify(value)).join(", ")})`);
+  }
   lines.push(`\treturn cmd`);
   lines.push(`}`);
   lines.push(``);
   return formatGo(lines.join("\n"));
+}
+
+function operationEffect({ scopes }) {
+  return scopes.includes("destructive") ? "destructive" : scopes.includes("write") ? "write" : "read";
 }
 
 export function buildRawRoot(ops) {
@@ -163,6 +173,12 @@ export function buildGoOperations(ops) {
   if (hasPath || queries.some((p) => p.schema.type === "array" && p.explode === false)) lines.push(`\t"strings"`);
   lines.push(`)`);
   lines.push(``);
+  lines.push(`var Operations = map[string]Operation{`);
+  for (const op of ops) {
+    const facts = [op.operationId, op.method, op.path, operationEffect(op)].map((value) => JSON.stringify(value));
+    lines.push(`\t${facts[0]}: {Method: ${facts[1]}, Path: ${facts[2]}, Effect: ${facts[3]}},`);
+  }
+  lines.push(`}`, ``);
   for (const op of ops) {
     const descriptor = describeForCli(op);
     const { pathParameters, queryParameters } = descriptor;

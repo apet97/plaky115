@@ -91,13 +91,15 @@ Remove-Item install-plaky115.ps1
 
 ```bash
 export PLAKY115_API_KEY=...
-plaky115 doctor
+plaky115 doctor --check
 plaky115 workspace-map
 plaky115 find --type item --space-id 123 --board-id 456 --query "invoice"
+plaky115 commands
 ```
 
 See the [CLI guide](cli/README.md) for curated workflows, file uploads, CSV
-exports, dry runs, and all 35 raw commands.
+exports, dry runs, the command list as JSON, the agent skill, and all 35 raw
+commands.
 
 ### MCP server
 
@@ -146,6 +148,8 @@ scopes, or TLS. Curated and all modes also serve two bundled skills. See
 - Request/response metadata, rate-limit snapshots, custom fetch and headers,
   cancellation, and interceptors.
 - Six curated MCP tools plus 35 raw tools (41 total with all scopes).
+- Opt-in request pacing in the SDK and the CLI, a command list as JSON, and an
+  agent skill for the CLI and the MCP server.
 - Deterministic local code generation, package-content snapshots, consumer
   smoke tests, bounded inspected release tarballs, secret scanning, and
   immutable npm provenance checks.
@@ -193,7 +197,7 @@ and [code generation](docs/codegen.md).
 | Audience | Guide |
 | --- | --- |
 | SDK users | [TypeScript SDK](sdk/README.md) |
-| CLI users | [Go CLI](cli/README.md) |
+| CLI users | [Go CLI](cli/README.md), [recipes](docs/recipes.md) |
 | MCP users | [MCP server](mcp-server/README.md), [host snippets](docs/install-snippets.md), [recipes](examples/mcp/recipes.md) |
 | API behavior | [Verified wire behavior](docs/api-behavior.md) |
 | Compatibility | [Public compatibility inventory](docs/compatibility-inventory.md) |

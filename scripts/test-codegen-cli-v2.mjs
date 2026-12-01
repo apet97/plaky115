@@ -87,7 +87,7 @@ for (const [fixture, metadata] of cases) {
 test("CLI generator uses the operation description as the long help and the summary as the short", () => {
   const description = 'Replace the value. {"value": null} clears it, except where the API rejects null (HTTP 400).';
   const source = buildCobraCommand(operation({ description }));
-  assert.ok(source.includes(`\t\tShort: "getWidget fixture",\n\t\tLong:  ${JSON.stringify(description)},\n`), source);
+  assert.ok(source.replace(/ +/g, " ").includes(`\t\tShort: "getWidget fixture",\n\t\tLong: ${JSON.stringify(description)},\n`), source);
   for (const missing of [undefined, "", "  ", 7]) {
     assert.throws(() => buildCobraCommand({ ...operation(), description: missing }), /getWidget: description must be a non-empty string/);
   }

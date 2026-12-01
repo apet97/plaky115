@@ -8,6 +8,44 @@ import (
 	"strings"
 )
 
+var Operations = map[string]Operation{
+	"listSpaces":              {Method: "GET", Path: "/v1/public/spaces", Effect: "read"},
+	"getSpace":                {Method: "GET", Path: "/v1/public/spaces/{spaceId}", Effect: "read"},
+	"listBoards":              {Method: "GET", Path: "/v1/public/spaces/{spaceId}/boards", Effect: "read"},
+	"getBoard":                {Method: "GET", Path: "/v1/public/spaces/{spaceId}/boards/{boardId}", Effect: "read"},
+	"listItemGroups":          {Method: "GET", Path: "/v1/public/spaces/{spaceId}/boards/{boardId}/item-groups", Effect: "read"},
+	"createItemGroup":         {Method: "POST", Path: "/v1/public/spaces/{spaceId}/boards/{boardId}/item-groups", Effect: "write"},
+	"deleteItemGroup":         {Method: "DELETE", Path: "/v1/public/spaces/{spaceId}/boards/{boardId}/item-groups/{itemGroupId}", Effect: "destructive"},
+	"getItemGroup":            {Method: "GET", Path: "/v1/public/spaces/{spaceId}/boards/{boardId}/item-groups/{itemGroupId}", Effect: "read"},
+	"updateItemGroup":         {Method: "PUT", Path: "/v1/public/spaces/{spaceId}/boards/{boardId}/item-groups/{itemGroupId}", Effect: "write"},
+	"archiveItemGroup":        {Method: "PUT", Path: "/v1/public/spaces/{spaceId}/boards/{boardId}/item-groups/{itemGroupId}/archive", Effect: "destructive"},
+	"listItems":               {Method: "GET", Path: "/v1/public/spaces/{spaceId}/boards/{boardId}/items", Effect: "read"},
+	"createItem":              {Method: "POST", Path: "/v1/public/spaces/{spaceId}/boards/{boardId}/items", Effect: "write"},
+	"deleteItem":              {Method: "DELETE", Path: "/v1/public/spaces/{spaceId}/boards/{boardId}/items/{itemId}", Effect: "destructive"},
+	"getItem":                 {Method: "GET", Path: "/v1/public/spaces/{spaceId}/boards/{boardId}/items/{itemId}", Effect: "read"},
+	"listItemComments":        {Method: "GET", Path: "/v1/public/spaces/{spaceId}/boards/{boardId}/items/{itemId}/comments", Effect: "read"},
+	"createItemComment":       {Method: "POST", Path: "/v1/public/spaces/{spaceId}/boards/{boardId}/items/{itemId}/comments", Effect: "write"},
+	"deleteItemComment":       {Method: "DELETE", Path: "/v1/public/spaces/{spaceId}/boards/{boardId}/items/{itemId}/comments/{itemCommentId}", Effect: "destructive"},
+	"updateItemComment":       {Method: "PUT", Path: "/v1/public/spaces/{spaceId}/boards/{boardId}/items/{itemId}/comments/{itemCommentId}", Effect: "write"},
+	"replaceCommentReactions": {Method: "PUT", Path: "/v1/public/spaces/{spaceId}/boards/{boardId}/items/{itemId}/comments/{itemCommentId}/reactions", Effect: "write"},
+	"updateItemFields":        {Method: "PATCH", Path: "/v1/public/spaces/{spaceId}/boards/{boardId}/items/{itemId}/fields", Effect: "write"},
+	"updateItemField":         {Method: "PATCH", Path: "/v1/public/spaces/{spaceId}/boards/{boardId}/items/{itemId}/fields/{itemFieldKey}", Effect: "write"},
+	"listItemFiles":           {Method: "GET", Path: "/v1/public/spaces/{spaceId}/boards/{boardId}/items/{itemId}/files", Effect: "read"},
+	"uploadItemFile":          {Method: "POST", Path: "/v1/public/spaces/{spaceId}/boards/{boardId}/items/{itemId}/files", Effect: "write"},
+	"deleteItemFile":          {Method: "DELETE", Path: "/v1/public/spaces/{spaceId}/boards/{boardId}/items/{itemId}/files/{itemFileId}", Effect: "destructive"},
+	"getItemFile":             {Method: "GET", Path: "/v1/public/spaces/{spaceId}/boards/{boardId}/items/{itemId}/files/{itemFileId}", Effect: "read"},
+	"updateItemFile":          {Method: "PUT", Path: "/v1/public/spaces/{spaceId}/boards/{boardId}/items/{itemId}/files/{itemFileId}", Effect: "write"},
+	"getItemFileDownload":     {Method: "GET", Path: "/v1/public/spaces/{spaceId}/boards/{boardId}/items/{itemId}/files/{itemFileId}/download", Effect: "read"},
+	"moveItemToGroup":         {Method: "PATCH", Path: "/v1/public/spaces/{spaceId}/boards/{boardId}/items/{itemId}/group", Effect: "write"},
+	"listSubitems":            {Method: "GET", Path: "/v1/public/spaces/{spaceId}/boards/{boardId}/items/{itemId}/sub-items", Effect: "read"},
+	"getSubscriptions":        {Method: "GET", Path: "/v1/public/spaces/{spaceId}/boards/{boardId}/items/{itemId}/subscriptions", Effect: "read"},
+	"overrideSubscriptions":   {Method: "PUT", Path: "/v1/public/spaces/{spaceId}/boards/{boardId}/items/{itemId}/subscriptions", Effect: "destructive"},
+	"listTeams":               {Method: "GET", Path: "/v1/public/teams", Effect: "read"},
+	"getTeam":                 {Method: "GET", Path: "/v1/public/teams/{teamId}", Effect: "read"},
+	"listUsers":               {Method: "GET", Path: "/v1/public/users", Effect: "read"},
+	"getCurrentUser":          {Method: "GET", Path: "/v1/public/users/me", Effect: "read"},
+}
+
 func (c *Client) ListSpaces(ctx context.Context, opts ListSpacesOptions) (any, error) {
 	for _, value := range opts.Expand {
 		for _, entry := range strings.Split(value, ",") {
