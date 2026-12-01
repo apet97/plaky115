@@ -54,7 +54,18 @@ npm --prefix mcp-server ci
 - Each operation has one `description` in the overlay. It reaches the
   operation metadata, the raw MCP tool description, raw CLI long help and the
   docs index; do not add a second copy (`x-plaky115-mcp.description` is
-  rejected). State there what a caller must know before a write.
+  rejected). State there what a caller must know before a write, and name every
+  property of a JSON body.
+- `plaky115 commands` describes the CLI from the command tree and the generated
+  operations. A curated command states its operations in `curatedOperations`
+  (`cli/internal/cli/manifest.go`). `manifest_test.go` compares what each command
+  sends, requires and accepts with what it states, and `docs_test.go` holds every
+  command and flag in the documentation and in `skill.md` to the tree.
+- `describeFields` (SDK), `fields-list` (CLI) and `boards.describe` (MCP) describe
+  a field alike: `scripts/lib/cross-surface-field-parity.mjs`. A value they give
+  as an example must be one the live API was seen to accept.
+- Write no explanatory comments in code. Say it with a name, a type or a test. A
+  fact about the API belongs in `docs/api-behavior.md`.
 - The metadata carries `destructive` (scope and confirmation, exactly six
   operations) apart from `destructiveHint` (the MCP annotation: true for every
   write that is not purely additive). `idempotentHint` is `true` only where a
@@ -274,6 +285,8 @@ an arbitrary `gitCommit` entry.
   in-flight requests on shutdown, and takes its body limit from
   `--max-body-bytes` (default 4 MiB, at most 35 MiB). Skills are served with
   curated tools only. `plaky115-mcp --help` wins over any other flag.
+- Request pacing (`requestsPerMinute`, `--requests-per-minute`) is opt-in. The
+  wait comes before each attempt, before its timeout and before dispatch.
 - Unsafe JSON integer literals decode to exact decimal strings; safe integers
   retain number compatibility.
 - `listUsers` filters and `listItems` filters must stay in parity across SDK,

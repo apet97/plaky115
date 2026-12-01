@@ -81,6 +81,10 @@ item or comment ID and a read-back after every write:
   and MCP steps also count dispatched non-GET requests: zero for the dry run
   and exactly one for the execution. The CLI creates its comment with
   `comments-add` and sets the reaction with `reactions-replace`, both executed.
+  It previews the bulk update from a JSON array and executes it from one JSON
+  object on a line.
+- The CLI tries the key with `doctor --check`, and the MCP section reads
+  `boards.describe` and `items.get`.
 
 A board without a `NUMBER`, `STRING`, or `RICH_TEXT` field reports the field
 steps, including the curated update, as `SKIP_PREREQUISITE`; the sweep never

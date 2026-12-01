@@ -145,6 +145,10 @@ change it, regenerate, and review the complete drift.
   arrive as rejections. Each write body is serialized once; that copy is
   judged and sent.
 - A mode and scope selection that mounts no MCP tool is a usage error.
+- `plaky115 commands` prints the command list as JSON without a key or a request;
+  exit status `4` means a write in doubt, not a missing key.
+- Request pacing is off unless the caller gives a rate, and waits before dispatch.
+- The size of `tools/list` has a budget per mode (`tool-selection.test.mjs`).
 - The MCP HTTP listener lets an admitted caller read a `413`, `415` or `405`
   sent mid-upload by discarding at most 64 MiB for at most 30 seconds; a
   request refused before admission gets no discard and no body read.
