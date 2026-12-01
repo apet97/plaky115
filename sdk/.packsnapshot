@@ -52,6 +52,10 @@ esm/fields/builders.d.ts
 esm/fields/builders.d.ts.map
 esm/fields/builders.js
 esm/fields/builders.js.map
+esm/fields/describe.d.ts
+esm/fields/describe.d.ts.map
+esm/fields/describe.js
+esm/fields/describe.js.map
 esm/fields/values.d.ts
 esm/fields/values.d.ts.map
 esm/fields/values.js

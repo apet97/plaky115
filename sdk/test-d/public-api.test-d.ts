@@ -1,7 +1,7 @@
 import { expectAssignable, expectNotAssignable, expectError, expectType } from "tsd";
 import {
   FolderId,
-  dateField, richTextField, linkField, personField, timelineField,
+  dateField, richTextField, linkField, personField, timelineField, describeFields, type FieldDescription, type FieldOption,
   type DryRunPlan, type ExactId, type FieldShape, type DependencyConfiguration, type ItemSubscriptionShape,
   type PersonFieldOutput, type ReactionUser,
   ItemFileId,
@@ -295,12 +295,16 @@ expectAssignable<AsyncIterable<BoardShape>>(client.boards.iterate({ spaceId: 1 }
 expectType<ExactId | undefined>(({} as ReactionUser).createdById);
 expectType<Promise<ItemFileDownloadShape>>(client.itemFiles.getDownloadLink(fileGetParams));
 
-expectType<string>(dateField("2024-02-29"));
+expectType<string>(dateField("2024-02-29T00:00:00Z"));
+expectType<string>(dateField(new Date()));
+expectType<FieldDescription[]>(describeFields({} as BoardShape));
+expectType<readonly FieldOption[] | undefined>(({} as FieldDescription).options);
 expectType<string>(richTextField("<p>abc</p>"));
-expectType<{ url: string; displayText?: string }>(linkField({ url: "https://example.test", text: "label" }));
-expectType<{ url: string; displayText?: string }>(linkField({ url: "https://example.test", displayText: "label" }));
+expectType<{ url: string; displayText: string }>(linkField({ url: "https://example.test", text: "label" }));
+expectType<{ url: string; displayText: string }>(linkField({ url: "https://example.test", displayText: "label" }));
 expectType<PersonFieldOutput>(personField({ users: [exact, { email: "a@b" }], teams: [1, { id: exact }] }));
-expectAssignable<{ start: string; end: string }>(timelineField({ start: "2024-02-29", end: "2024-03-01" }));
+expectType<{ start: string; end: string }>(timelineField({ start: "2024-02-29T00:00:00Z", end: new Date() }));
+expectError(timelineField({ start: "2024-02-29T00:00:00Z" }));
 expectError(personField({ teams: [{ id: false }] }));
 expectAssignable<FieldShape>({ type: "DEPENDENCY", configuration: { mode: "NONE", linkedAttributeKey: "date-1" } });
 expectAssignable<DependencyConfiguration>({ mode: "FUTURE_MODE" });

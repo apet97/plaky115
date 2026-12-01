@@ -525,19 +525,28 @@ A subitem of a subitem is rejected with 400 `INVALID_CONSTRAINT`.
 
 `[live 2026-11-29]` for this whole section, on a board with `DATE_TIME`,
 `PERSON`, `STATUS`, `TAG`, `LINK`, `NUMBER`, `TIMELINE`, `STRING`, `RICH_TEXT`
-and `DEPENDENCY` fields.
+and `DEPENDENCY` fields. What the rows of `DATE_TIME`, `STATUS`, `TAG`, `LINK`
+and `TIMELINE` say about spellings was observed again, in more forms, on
+another workspace. `[live 2026-12-01]`
 
 | Type | Accepted input | Stored value | `null` |
 | --- | --- | --- | --- |
 | `STRING` | A string, stored exactly, including the empty string and a 70,000-character value; an unpaired surrogate escape is the one exception seen, and is stored as `?` (see [Text that is not well-formed Unicode](#text-that-is-not-well-formed-unicode)). A number or boolean is stored as its string form. An object or array returns 400 `ILLEGAL_ATTRIBUTE_VALUE`. | String | Clears to `null` |
 | `RICH_TEXT` | A string. Plain text, Markdown-looking text, newlines and simple HTML (`<p>`, `<b>`, `<a href>`) are stored and returned verbatim. A value containing `<script>` and an `onerror` attribute returns 400 `INVALID_CONSTRAINT`. A number is stored as its string form. An object returns 400. | String, in both the short and expanded forms | Clears to `null` |
 | `NUMBER` | A number or a numeric string. A non-numeric value returns 400 `ILLEGAL_ATTRIBUTE_VALUE`. `9007199254740993` is stored and returned exactly, `9223372036854775807` returns 400 `INVALID_PROPERTY_VALUE`, and `1e400` returns 200, after which a read of the item with its fields and later field writes returned 500; the sections after this table say what each surface does with such numbers. | Number | Clears to `null` |
-| `DATE_TIME` | A full ISO date-time. A date without a time returns 400. | Date-time | Clears to `null` |
-| `STATUS` | An option key or title. An unknown option returns 400. | The key string, or `{key, label, color}` when fields are expanded | 400 |
-| `TAG` | Keys or titles, as an array or a single scalar. | An array of key strings, or `[{key, label, color}]` when expanded | `[]` |
-| `LINK` | A URL string or `{url, displayText}`. | `{url, displayText}`; a bare URL is used as its own display text | 400 |
+| `DATE_TIME` | An ISO date-time with `Z` or an offset such as `+02:00`, with or without seconds and a fraction of up to nine digits. A date without a time, a date-time without a zone, the offset `+0200`, a space in place of the `T` and an epoch value return 400. The offset `+18:01` returns 400 and `-18:00` returned 500. | The date-time, in the offset it was written with | Clears to `null` |
+| `STATUS` | An option key or title, in any letter case. An unknown option returns 400 `ILLEGAL_ATTRIBUTE_VALUE` with a message that names the value and no option. | The key string, or `{key, label, color}` when fields are expanded | 400 |
+| `TAG` | Keys or titles, as an array or a single scalar, in any letter case. | An array of key strings, or `[{key, label, color}]` when expanded | `[]` |
+| `LINK` | A URL string or `{url, displayText}`. `displayText` may be empty; an object without it, or with `null`, returns 400 `INVALID_CONSTRAINT`. | `{url, displayText}`; a bare URL is used as its own display text | 400 |
 | `PERSON` | `{users: [{id} or {email}], teams: [{id}]}`, with `id` as a number or string. An unknown user returns 400. | `{assignedUsers, assignedTeams}` as integer arrays, or user and team objects when expanded | Both arrays empty |
-| `TIMELINE` | `{start, end}`. An end before the start returns 400 `INVALID_CONSTRAINT`. | `{start, end}` | 400 |
+| `TIMELINE` | `{start, end}`, each in the form `DATE_TIME` accepts. A missing end, and an end before the start, return 400 `INVALID_CONSTRAINT`. | `{start, end}` | 400 |
+
+The SDK builders send only what this table accepts: `dateField` and
+`timelineField` take a `Date` or an ISO date-time with a zone, and `linkField`
+shows the URL when no text is given. `describeFields` in the SDK, `fields-list`
+in the CLI and `boards.describe` in the MCP server state the accepted input, an
+example and the options of each field of a board. `[toolkit]`
+(`sdk/test/fields.test.mjs`, `scripts/lib/cross-surface-field-parity.mjs`)
 
 The field key in the `updateItemField` URL must be the key; a title returns 404
 `ITEM_ATTRIBUTE_NOT_FOUND`. The `updateItemFields` body accepts a key or a

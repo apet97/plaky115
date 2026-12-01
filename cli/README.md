@@ -60,7 +60,7 @@ plaky115 workspace-map
 plaky115 find --type space --query "ops"
 plaky115 find --type board --space-id 123 --query "roadmap"
 plaky115 find --type item --space-id 123 --board-id 456 --query "invoice"
-plaky115 fields-list --space-id 123 --board-id 456 --show-config
+plaky115 fields-list --space-id 123 --board-id 456
 plaky115 items-export --space-id 123 --board-id 456 --format csv
 plaky115 items-create-simple --space-id 123 --board-id 456 --title "New item" --subscribed-user-id 42 --subscribed-team-id 7 --dry-run
 plaky115 items-move-to-group --space-id 123 --board-id 456 --item-id 789 --item-group-id 321 --dry-run

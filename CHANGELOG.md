@@ -22,11 +22,13 @@ SDK (`plaky115`):
   returns an ambiguous receipt.
 - Field builders: `linkField` returns `{url, displayText}`, the name the API
   reads, and takes `text` as another name for it, where it used to return
-  `{url, text}`. `timelineField` refuses a `start` or `end` that is not an ISO
-  date or date-time, and `personField` a selector without a valid ID or a
-  non-empty email or title, with a `TypeError`; `linkField` refuses a blank
-  `url`. `timelineField`, `personField` and `linkField` build their value from
-  the members their types name and no others.
+  `{url, text}`. Without a text it shows the URL, because the API refuses an
+  object without one. `dateField` and `timelineField` refuse, with a
+  `TypeError`, what the API refuses: a date without a time, a date-time without
+  a zone, the offset form `+0200`, and an end before its start. `personField`
+  refuses a selector without a valid ID or a non-empty email or title, and
+  `linkField` a blank `url`. `timelineField`, `personField` and `linkField`
+  build their value from the members their types name and no others.
 - `readItemExportChunk` and `iterateItemExportChunks` with `format: "csv"`
   always write the 17 documented item columns other than `fields`, empty where
   an item states none, before one column per board field. They used to write
@@ -231,6 +233,9 @@ MCP (`plaky115-mcp`):
   dispatched write can return its receipt; `mcp-server/README.md` ("The end of a
   connection") lists when one is lost. `--max-body-bytes <num>` sets the request body limit (1 to
   36700160 bytes, default 4194304).
+- SDK `describeFields` and CLI `fields-list` state, for each field of a board,
+  whether it can be written, what it accepts, an example and its options.
+  `dateField` and `timelineField` take a `Date`.
 - MCP: two bundled SEP-2640 skills, and read-only `plaky://docs/*` resources.
 - MCP: `includeRaw: true` on the 22 raw tools that compact their result adds
   the full API payload, bounded at 128 KiB.

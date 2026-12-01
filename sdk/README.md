@@ -110,6 +110,29 @@ const updated = await client.items.updateField({ ...target, itemFieldKey: "statu
 Executing the move appends the item to the destination group on the same board.
 Executing the replacement sets the complete subscriber list and returns void.
 
+`describeFields` says what each field of a board accepts, with its options and
+an example, and the builders produce values the API accepts. A `TypeError`
+before any request names a value it would refuse, such as a date without a
+time.
+
+```ts
+import { dateField, describeFields, linkField, timelineField } from "plaky115";
+
+const board = await client.boards.get({ spaceId: 123, boardId: 456 });
+for (const { key, type, writable, input, example, options } of describeFields(board)) {
+  console.log(key, type, writable, input, example, options?.map(({ title }) => title));
+}
+await client.items.updateFields({
+  spaceId: 123, boardId: 456, itemId: 789,
+  body: {
+    "status-1": "Done",
+    "date_time-1": dateField(new Date()),
+    "timeline-1": timelineField({ start: "2026-12-01T09:00:00Z", end: "2026-12-05T17:00:00Z" }),
+    "link-1": linkField({ url: "https://example.com", displayText: "Brief" }),
+  },
+});
+```
+
 Two write bodies must be complete, because the live API (observed 2026-11-29)
 treats a missing property as a request to clear:
 

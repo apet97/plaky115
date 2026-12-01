@@ -1,5 +1,6 @@
 import { connectMcpServer } from "./lib/mcp-protocol.mjs";
 import { defineCsvParity } from "./lib/cross-surface-csv-parity.mjs";
+import { defineFieldParity } from "./lib/cross-surface-field-parity.mjs";
 import assert from "node:assert/strict";
 import { test, describe, before, after } from "node:test";
 import { execFile, execFileSync } from "node:child_process";
@@ -1234,6 +1235,7 @@ describe("raw CLI and raw MCP reach the same decision", () => {
 });
 
 defineCsvParity({ start: startCliRecorder, sdk: () => sdkModule, fetch: () => savedFetch, bin: () => binPath });
+defineFieldParity({ start: startCliRecorder, sdk: () => sdkModule, bin: () => binPath });
 
 for (const [surface, capture] of [["SDK", captureSdk], ["MCP", captureMcp], ["CLI", captureCli]]) {
   describe(`${surface} wire parity`, () => {
