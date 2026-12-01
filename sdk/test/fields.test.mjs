@@ -77,20 +77,26 @@ test("person selectors keep exact IDs and require an ID or a non-empty label", (
 });
 
 test("date and timeline builders send only a date-time with a zone", () => {
-  for (const date of ["2024-02-29T03:12:34Z", "2024-02-29T03:12:34.001Z", "2024-02-29T03:12:34.123456789Z", "2024-02-29T03:12+02:30", "2024-02-29T03:12-17:59"]) {
+  for (const date of ["2024-02-29T03:12:34Z", "2024-02-29T03:12:34.001Z", "2024-02-29T03:12:34.123456789Z", "2024-02-29T03:12+02:30", "2024-02-29T03:12+15:59", "2024-02-29T03:12-15:59"]) {
     assert.equal(dateField(date), date);
     assert.deepEqual(timelineField({ start: date, end: date }), { start: date, end: date });
   }
   const day = "2024-11-22T00:00:00Z";
   for (const bad of [
     "2024-02-29", "2024-02-29T03:12", "2024-02-29T03:12:34", "2024-02-29T03:12+0230", "2024-02-29 03:12Z", "2024-02-29T03:12:34.1234567890Z",
-    "2024-02-29T03:12+18:00", "2024-02-29T03:12:60Z", "2024-02-29T24:00Z", "2025-02-29T03:12Z", "2024-06-31T03:12Z", "2024-01-30T25:11Z",
+    "2024-02-29T03:12+16:00", "2024-02-29T03:12-16:00", "2024-02-29T03:12:60Z", "2024-02-29T24:00Z", "2025-02-29T03:12Z", "2024-06-31T03:12Z", "2024-01-30T25:11Z",
     "11/22/2024", "1709176354000", 1709176354000, "today", "", null, undefined, new Date(NaN), new Date(8.64e15),
   ]) {
     assert.throws(() => dateField(bad), TypeError);
     assert.throws(() => timelineField({ start: day, end: bad }), TypeError);
     assert.throws(() => timelineField({ start: bad, end: day }), TypeError);
   }
+});
+
+test("timelineField compares instants and not the text of its two ends", () => {
+  const late = "2024-02-29T23:00:00-05:00", early = "2024-03-01T01:00:00+14:00";
+  assert.deepEqual(timelineField({ start: early, end: late }), { start: early, end: late });
+  assert.throws(() => timelineField({ start: late, end: early }), /end is before its start/);
 });
 
 test("date and timeline builders take a Date", () => {

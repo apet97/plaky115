@@ -49,7 +49,7 @@ function normalizeRef<K extends "email" | "title">(ref: ExactId | ({ id?: ExactI
   return omitUndefined({ id, [key]: label });
 }
 
-const ISO_DATE_TIME = /^(\d{4}-\d{2}-\d{2})T(?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d(?:\.\d{1,9})?)?(?:Z|[+-](?:0\d|1[0-7]):[0-5]\d)$/;
+const ISO_DATE_TIME = /^(\d{4}-\d{2}-\d{2})T(?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d(?:\.\d{1,9})?)?(?:Z|[+-](?:0\d|1[0-5]):[0-5]\d)$/;
 
 export function dateField(value: string | Date): string {
   const text = value instanceof Date && Number.isFinite(value.getTime()) ? value.toISOString() : value;
