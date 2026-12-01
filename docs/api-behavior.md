@@ -222,7 +222,10 @@ toolkit repeats a write because of it. `[toolkit]`
 
 The contract documents a limit of 200 requests per user per minute, answered
 with 429. `[documented]` No 429 and no rate-limit or request-ID response header
-was seen. `[live 2026-11-29]`
+was seen. `[live 2026-11-29]` A client with `requestsPerMinute` and a command with
+`--requests-per-minute` space their requests evenly at that rate, retries
+included. Neither has a default, and nothing is shared between processes.
+`[toolkit]` (`sdk/test/pacing.test.mjs`, `cli/internal/plakysdk/pace_test.go`)
 
 ## Transport boundaries
 

@@ -1,4 +1,5 @@
 import { PlakyResponseContractError } from "../runtime/errors.js";
+import { createPace, type Pace } from "../runtime/internal/pacing.js";
 import { RateLimitSink } from "../runtime/rate-limit.js";
 import type { Interceptors } from "../runtime/interceptors.js";
 import { request as runtimeRequest, requestWithResponse as runtimeRequestWithResponse, resolveHeaders, mergeHeadersInto } from "../runtime/http.js";
@@ -34,6 +35,7 @@ export type PlakyClientOptions = {
   timeoutMs?: number | undefined;
   maxRetries?: number | undefined;
   maxResponseBytes?: number | undefined;
+  requestsPerMinute?: number | undefined;
   headers?: HeaderProvider | undefined;
   fetch?: FetchLike | undefined;
   interceptors?: Interceptors | undefined;
@@ -48,6 +50,7 @@ type Resolved = {
   timeoutMs: number;
   maxRetries: number;
   maxResponseBytes: number;
+  requestsPerMinute?: number | undefined;
   headers?: HeaderProvider | undefined;
   fetch?: FetchLike | undefined;
   interceptors?: Interceptors | undefined;
@@ -61,6 +64,7 @@ function keyProvider(apiKey: ApiKeyProvider): Exclude<ApiKeyProvider, string> {
 export class PlakyClient {
   readonly options: Resolved;
   readonly rateLimit = new RateLimitSink();
+  private pace: Pace | undefined;
   readonly spaces: SpacesResource;
   readonly boards: BoardsResource;
   readonly items: ItemsResource;
@@ -86,6 +90,10 @@ export class PlakyClient {
     validateTimeout(resolved.timeoutMs);
     validateRetries(resolved.maxRetries);
     validateResponseLimit(resolved.maxResponseBytes);
+    if (opts.requestsPerMinute !== undefined) {
+      resolved.requestsPerMinute = opts.requestsPerMinute;
+      this.pace = createPace(opts.requestsPerMinute);
+    }
     if (opts.headers !== undefined) resolved.headers = opts.headers;
     if (opts.fetch !== undefined) resolved.fetch = opts.fetch;
     if (opts.interceptors !== undefined) resolved.interceptors = opts.interceptors;
@@ -110,17 +118,21 @@ export class PlakyClient {
 
   withOptions(overrides: Partial<PlakyClientOptions>): PlakyClient {
     const headers = mergeHeaderProviders(this.options.headers, overrides.headers);
-    return new PlakyClient({
+    const requestsPerMinute = overrides.requestsPerMinute ?? this.options.requestsPerMinute;
+    const client = new PlakyClient({
       apiKey: overrides.apiKey ?? this.options.apiKey,
       serverURL: overrides.serverURL ?? this.options.serverURL,
       timeoutMs: overrides.timeoutMs ?? this.options.timeoutMs,
       maxRetries: overrides.maxRetries ?? this.options.maxRetries,
       maxResponseBytes: overrides.maxResponseBytes ?? this.options.maxResponseBytes,
+      ...(requestsPerMinute !== undefined ? { requestsPerMinute } : {}),
       ...(headers !== undefined ? { headers } : {}),
       ...(overrides.fetch !== undefined ? { fetch: overrides.fetch } : this.options.fetch !== undefined ? { fetch: this.options.fetch } : {}),
       ...(overrides.interceptors !== undefined ? { interceptors: overrides.interceptors } : this.options.interceptors !== undefined ? { interceptors: this.options.interceptors } : {}),
       ...(overrides.userAgent !== undefined ? { userAgent: overrides.userAgent } : this.options.userAgent !== undefined ? { userAgent: this.options.userAgent } : {}),
     });
+    if (overrides.requestsPerMinute === undefined) client.pace = this.pace;
+    return client;
   }
 
   async request<T>(req: RawRequest, options?: PlakyRequestOverrides): Promise<T> {
@@ -142,6 +154,7 @@ export class PlakyClient {
     };
     const headers = mergeHeaderProviders(this.options.headers, extra?.headers);
     if (headers !== undefined) base.headers = headers;
+    if (this.pace !== undefined) base.pace = this.pace;
     if (this.options.fetch !== undefined) base.fetch = this.options.fetch;
     if (this.options.interceptors !== undefined) base.interceptors = this.options.interceptors;
     if (this.options.userAgent !== undefined) base.userAgent = this.options.userAgent;

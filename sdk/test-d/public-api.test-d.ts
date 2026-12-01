@@ -72,7 +72,10 @@ const client = new PlakyClient({
   apiKey: async () => "test-api-key",
   fetch: fetchLike,
   headers: async () => ({ "X-Test": "1" }),
+  requestsPerMinute: 180,
 } satisfies PlakyClientOptions);
+expectType<PlakyClient>(client.withOptions({ requestsPerMinute: 90 }));
+expectError(new PlakyClient({ apiKey: "test-api-key", requestsPerMinute: "180" }));
 
 const space = await client.spaces.get(1);
 expectType<SpaceShape>(space);

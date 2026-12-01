@@ -356,6 +356,24 @@ const client = new PlakyClient({
 await client.spaces.get(123, { timeoutMs: 5_000 });
 ```
 
+## Request rate
+
+Plaky documents a limit of 200 requests per user and minute. A client with a
+rate spaces its requests evenly and stays below it.
+
+```ts
+const client = new PlakyClient({
+  apiKey: process.env.PLAKY115_API_KEY!,
+  requestsPerMinute: 180,
+});
+```
+
+A request waits for its turn before every attempt, retries included, and its
+timeout starts after the wait. An abort during the wait sends nothing. A client
+made with `withOptions` shares the turns unless it is given a rate of its own.
+Nothing is shared between clients made apart or between processes. Without the
+option no request waits.
+
 ## Response limits
 
 Buffered success and error bodies default to 16 MiB and may be configured up to

@@ -100,6 +100,10 @@ esm/runtime/internal/fetcher.d.ts
 esm/runtime/internal/fetcher.d.ts.map
 esm/runtime/internal/fetcher.js
 esm/runtime/internal/fetcher.js.map
+esm/runtime/internal/pacing.d.ts
+esm/runtime/internal/pacing.d.ts.map
+esm/runtime/internal/pacing.js
+esm/runtime/internal/pacing.js.map
 esm/runtime/internal/request-builders.d.ts
 esm/runtime/internal/request-builders.d.ts.map
 esm/runtime/internal/request-builders.js

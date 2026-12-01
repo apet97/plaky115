@@ -28,6 +28,7 @@ const (
 	MaxGETRetries           = 10
 	DefaultMaxResponseBytes = int64(16 * 1024 * 1024)
 	MaxResponseBytes        = int64(64 * 1024 * 1024)
+	MaxRequestsPerMinute    = 60_000
 )
 
 type ClientOptions struct {
@@ -38,6 +39,8 @@ type ClientOptions struct {
 	HTTPClient       *http.Client
 	MaxResponseBytes int64
 	MaxRetries       *int
+
+	RequestsPerMinute int
 }
 
 type Client struct {
@@ -49,6 +52,7 @@ type Client struct {
 	preserveNumbers bool
 	onWriteDispatch func()
 	redactor        Redactor
+	pace            *pacer
 }
 
 func New(opts ClientOptions) (*Client, error) {
@@ -69,6 +73,9 @@ func New(opts ClientOptions) (*Client, error) {
 	}
 	if maxRetries < 0 || maxRetries > MaxGETRetries {
 		return nil, fmt.Errorf("max retries must be between 0 and %d", MaxGETRetries)
+	}
+	if opts.RequestsPerMinute < 0 || opts.RequestsPerMinute > MaxRequestsPerMinute {
+		return nil, fmt.Errorf("plakysdk: RequestsPerMinute must be between 0 and %d", MaxRequestsPerMinute)
 	}
 	if opts.Timeout == 0 {
 		opts.Timeout = 30 * time.Second
@@ -104,7 +111,7 @@ func New(opts ClientOptions) (*Client, error) {
 		}
 		writeHTTP.Transport = singleAttempt
 	}
-	return &Client{opts: opts, http: &clone, writeHTTP: &writeHTTP, baseURL: baseURL, maxRetries: maxRetries, redactor: NewRedactor(opts.APIKey)}, nil
+	return &Client{opts: opts, http: &clone, writeHTTP: &writeHTTP, baseURL: baseURL, maxRetries: maxRetries, redactor: NewRedactor(opts.APIKey), pace: newPacer(opts.RequestsPerMinute)}, nil
 }
 
 func ParseServerURL(serverURL string) (*url.URL, error) {
@@ -271,6 +278,9 @@ func (c *Client) doWithRetries(ctx context.Context, req Request, out any) error 
 		if err := ctx.Err(); err != nil {
 			return err
 		}
+		if err := c.pace.wait(ctx); err != nil {
+			return err
+		}
 		err := c.doOnce(ctx, req, out)
 		if err == nil || req.Method != http.MethodGet || attempt >= c.maxRetries {
 			return err
@@ -279,12 +289,8 @@ func (c *Client) doWithRetries(ctx context.Context, req Request, out any) error 
 		if !retry {
 			return err
 		}
-		timer := time.NewTimer(delay)
-		select {
-		case <-ctx.Done():
-			timer.Stop()
-			return ctx.Err()
-		case <-timer.C:
+		if err := sleep(ctx, delay); err != nil {
+			return err
 		}
 	}
 }

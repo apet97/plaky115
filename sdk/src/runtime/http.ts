@@ -4,6 +4,7 @@ import { onDispatchPhase, requestFailures, attemptError, createAttemptDeadline, 
 import { assertCreatedId, getRequestId, parseErrorBody, parseResponse } from "./internal/responses.js";
 import { canRetry, canRetryError, parseRetryAfter, retryDelay, shouldRetryResponse } from "./internal/retry-policy.js";
 import type { Interceptors } from "./interceptors.js";
+import { delay, type Pace } from "./internal/pacing.js";
 import type { RateLimitSink } from "./rate-limit.js";
 import type { ApiKeyProvider, FetchLike, HeaderProvider, PlakyApiResponse, QueryParams, ResponseType } from "./types.js";
 import { assertTrustedRequestURL, validateRequestOptions } from "./internal/validation.js";
@@ -38,6 +39,7 @@ export type PlakyRequestOptions = {
   interceptors?: Interceptors | undefined;
   signal?: AbortSignal | undefined;
   rateLimitSink?: RateLimitSink | undefined;
+  pace?: Pace | undefined;
   /** Sent as the `Idempotency-Key` header. Plaky was observed not to deduplicate on it, and no write is ever retried. */
   idempotencyKey?: string | undefined;
   userAgent?: string | undefined;
@@ -67,6 +69,7 @@ async function send<T>(req: RawRequest, opts: PlakyRequestOptions, keys: ApiKeyH
   const readOnly = opts.readOnly;
 
   for (let attempt = 0; ; attempt++) {
+    await opts.pace?.(opts.signal);
     const deadline = createAttemptDeadline(opts.signal, validated.timeoutMs);
     let effectiveMethod: string = originalMethod;
     let status: number | undefined;
@@ -245,29 +248,4 @@ async function send<T>(req: RawRequest, opts: PlakyRequestOptions, keys: ApiKeyH
 async function cancelRetryBody(response: Response, deadline: AttemptDeadline): Promise<void> {
   if (!response.body) return;
   await withAttemptDeadline(deadline, response.body.cancel());
-}
-
-function delay(ms: number, signal?: AbortSignal): Promise<void> {
-  if (signal?.aborted) return Promise.reject(new PlakyAbortError("Request was aborted."));
-
-  return new Promise((resolve, reject) => {
-    let timeout: ReturnType<typeof setTimeout> | undefined;
-
-    const cleanup = () => {
-      if (timeout) clearTimeout(timeout);
-      signal?.removeEventListener("abort", onAbort);
-    };
-
-    const onAbort = () => {
-      cleanup();
-      reject(new PlakyAbortError("Request was aborted."));
-    };
-
-    timeout = setTimeout(() => {
-      cleanup();
-      resolve();
-    }, ms);
-
-    signal?.addEventListener("abort", onAbort, { once: true });
-  });
 }
