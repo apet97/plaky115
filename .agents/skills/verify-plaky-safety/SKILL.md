@@ -50,7 +50,7 @@ TLC exhausts a bounded graph. A pass shows that no state inside the bounds below
 
 ## Coverage record
 
-**Sync commit for both models and all fourteen invariants** `5c54469d21b8027314b5779c60e5d9924ced8192`. The previous ones were `07ea50f2aff72f565ceb8b43ad880b113efc19e3`, `e11cc9402ae286456ef5b4b558411fef7b7d3639`, `09540ef0775f08c868fc75c2bc7f0ff66763489d`, `15c0ab70ce396917efc51e7f31efd4d5191171d3` and `02716f594c08a8399e7afc41ad3a9bb90b4d5be8`. The models and configurations are paired under `verification/tla/`.
+**Sync commit for both models and all fourteen invariants** `783e7c0882e438c20868f4b47489efdae491600d`. The previous ones were `5c54469d21b8027314b5779c60e5d9924ced8192`, `07ea50f2aff72f565ceb8b43ad880b113efc19e3`, `e11cc9402ae286456ef5b4b558411fef7b7d3639`, `09540ef0775f08c868fc75c2bc7f0ff66763489d`, `15c0ab70ce396917efc51e7f31efd4d5191171d3` and `02716f594c08a8399e7afc41ad3a9bb90b4d5be8`. The models and configurations are paired under `verification/tla/`.
 
 The branch that holds these commits comes to `main` squashed, so no sync commit is an ancestor of `main`. `main` holds their content in the squash commit, and the commits themselves stay on `feat/stable-production-release` and in its pull request.
 
@@ -120,7 +120,9 @@ TLC uses one worker, iterative deepening with a ceiling of 100, fixed fingerprin
 
 ## Changes at the sync commits
 
-At `5c54469`, both models and all fourteen invariants are synced to the 2.0.0 candidate with its shutdown repaired, its comments removed and its new reads, field descriptions and pacing. The ten commits from `07ea50f` that touch a covered path were read and change no modeled transition. `npm run verify:formal` and `npm run verify:formal:test` passed at this commit in a clone with `pwsh` 7.7.0 on macOS, with the same state counts, 29 of 29 control runs killed and every coupled trace, 20 of them over HTTP. Independent review of the changes from `a623917` had not taken place at this commit.
+At `783e7c0`, both models and all fourteen invariants are synced to the 2.0.0 candidate after an independent review of `a623917..a74cc3b` and its one round of repairs. The four commits from `5c54469` that touch a covered path were read and change no modeled transition. `npm run verify:formal` and `npm run verify:formal:test` passed at this commit in a clone with `pwsh` 7.7.0 on macOS, with the same state counts, 29 of 29 control runs killed and every coupled trace, 20 of them over HTTP. The reviewer had not confirmed the repairs at this commit.
+
+At `5c54469`, both models and all fourteen invariants were synced to the 2.0.0 candidate with its shutdown repaired, its comments removed and its new reads, field descriptions and pacing. The ten commits from `07ea50f` that touch a covered path were read and change no modeled transition. `npm run verify:formal` and `npm run verify:formal:test` passed at this commit in a clone with `pwsh` 7.7.0 on macOS, with the same state counts, 29 of 29 control runs killed and every coupled trace, 20 of them over HTTP. Independent review of the changes from `a623917` had not taken place at this commit.
 
 At `07ea50f`, both models and all fourteen invariants were synced to the 2.0.0 candidate after two more independent reviews, of `e5e7c13..bd6c26d` and of `bd6c26d..701653e`, and two bounded confirmations by the second reviewer, of `701653e..f571862` and `f571862..a623917`. The six commits from `e11cc94` that touch a covered path were read and change no modeled transition. `npm run verify:formal` and `npm run verify:formal:test` passed at this commit with `pwsh` 7.7.0 on macOS, with the same state counts, 29 of 29 control runs killed and every coupled trace, 20 of them over HTTP. The commits after `a623917` changed comments and documents only and had not been reviewed at this commit.
 
@@ -133,6 +135,10 @@ At `15c0ab7`, both models and all fourteen invariants were synced to the 2.0.0 c
 At `02716f5`, both models and all twelve invariants were synced to the linear release-candidate commit covering all 35 operations, pre-dispatch interceptor method rejection in both directions, `sensitiveOutput` GET decode-error redaction, bulk PATCH-to-GET preflight failure, raw MCP rounded-ID and oversized-400 classifications, and PowerShell 7.2 version guards, with unchanged bounds.
 
 ## Changes since the sync commit
+
+None.
+
+## Changes synced from `5c54469`
 
 The tree diff from `5c54469` over the covered paths touches six files in four commits, the repairs of the review of `a623917..a74cc3b` by `claude-opus-5-5`. Both installers and the models are unchanged. One bound trace is new, in `729a532`: the target trace of `formal-preflight`.
 
