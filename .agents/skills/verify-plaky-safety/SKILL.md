@@ -52,7 +52,7 @@ TLC exhausts a bounded graph. A pass shows that no state inside the bounds below
 
 **Sync commit for both models and all fourteen invariants** `783e7c0882e438c20868f4b47489efdae491600d`. The previous ones were `5c54469d21b8027314b5779c60e5d9924ced8192`, `07ea50f2aff72f565ceb8b43ad880b113efc19e3`, `e11cc9402ae286456ef5b4b558411fef7b7d3639`, `09540ef0775f08c868fc75c2bc7f0ff66763489d`, `15c0ab70ce396917efc51e7f31efd4d5191171d3` and `02716f594c08a8399e7afc41ad3a9bb90b4d5be8`. The models and configurations are paired under `verification/tla/`.
 
-The branch that holds these commits comes to `main` squashed, so no sync commit is an ancestor of `main`. `main` holds their content in the squash commit, and the commits themselves stay on `feat/stable-production-release` and in its pull request.
+The branch that holds these commits comes to `main` squashed, so no sync commit is an ancestor of `main`. `main` holds their content in the squash commit, and the commits themselves stay in pull request 92 (`git fetch origin refs/pull/92/head`).
 
 Everything below describes the code at that commit. What was added since each earlier one is listed under changes synced from it.
 

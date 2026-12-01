@@ -3,7 +3,7 @@
 All notable user-visible changes are recorded here. The project follows
 semantic versioning from `0.2.0` onward.
 
-## [2.0.0] - unreleased
+## [2.0.0] - 2026-12-01
 
 A major release. Several request bodies that earlier versions sent are now
 refused before any request, some TypeScript types changed, the CLI reports API
