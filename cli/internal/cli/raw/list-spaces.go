@@ -8,16 +8,19 @@ import (
 
 func newListSpacesCmd(getClient ClientFactory) *cobra.Command {
 	cmd := &cobra.Command{
-		Use:   "list-spaces",
-		Short: "List workspace spaces",
-		Args:  cobra.NoArgs,
+		Use:         "list-spaces",
+		Short:       "List workspace spaces",
+		Long:        "List Plaky spaces visible to the API key, optionally embedding boards. The API rejected pageSize above 1000 on 2026-11-29.",
+		Annotations: map[string]string{"plaky115.operations": "listSpaces"},
+		Args:        cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ctx := cmd.Context()
 			return plakydx.RunListSpaces(ctx, cmd, getClient)
 		},
 	}
-	cmd.Flags().StringArray("expand", nil, "Comma-separated list of relationships to be expanded into full objects.")
-	cmd.Flags().Int("page", 0, "Page number.")
-	cmd.Flags().Int("page-size", 0, "Page size.")
+	cmd.Flags().StringArray("expand", nil, "Comma-separated list of relationships to be expanded into full objects. Allowed values: board.")
+	cmd.Flags().Var(plakydx.DecimalInt(), "page", "Page number.")
+	cmd.Flags().Var(plakydx.DecimalInt(), "page-size", "Page size.")
+	plakydx.FlagValues(cmd, "expand", "board")
 	return cmd
 }

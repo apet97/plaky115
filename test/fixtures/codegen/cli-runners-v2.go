@@ -25,7 +25,7 @@ func RunGetWidget(ctx context.Context, cmd *cobra.Command, getClient func(*cobra
 			return fmt.Errorf("invalid status")
 		}
 	}
-	limit, err := optionalIntFlag(cmd, "limit")
+	limit, err := optionalIntPointerFlag(cmd, "limit")
 	if err != nil {
 		return err
 	}
@@ -56,7 +56,7 @@ func RunGetWidget(ctx context.Context, cmd *cobra.Command, getClient func(*cobra
 }
 
 func RunCreateWidget(ctx context.Context, cmd *cobra.Command, getClient func(*cobra.Command) (*plakysdk.Client, error)) error {
-	jsonBody, err := jsonBodyFlag(cmd, true)
+	jsonBody, err := jsonBodyFlag(cmd, plakysdk.CreateWidgetBody)
 	if err != nil {
 		return err
 	}

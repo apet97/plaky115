@@ -63,6 +63,21 @@ const response = await client.requestWithResponse({
 | `getSubscriptions` | `items.getSubscriptions` | `items-get-subscriptions` | `items.getSubscriptions` |
 | `overrideSubscriptions` | `items.overrideSubscriptions` | `items-override-subscriptions` | `items.overrideSubscriptions` |
 
+## How Each Surface Describes Itself
+
+| Question | SDK | CLI | MCP |
+| --- | --- | --- | --- |
+| What can it do? | resource types | `commands` | `tools/list`, `plaky_search_docs` |
+| What does one operation take and change? | method types | `commands <command>` | input schema, annotations |
+| What does a field of this board accept? | `describeFields` | `fields-list` | `boards.describe` |
+| How is it used well? | [SDK guide](../sdk/README.md) | `skill` | two bundled skills |
+| Does the key work? | `users.me` | `doctor --check` | `plaky_get_current_user` |
+
+The command list is derived from the command tree and from the operations the
+generated Go client can send. A test runs every command against a recorder and
+compares what it sends with what it states
+(`cli/internal/cli/manifest_test.go`).
+
 ## Surface Status
 
 Run `npm run status:surfaces` to print the current state of each surface. Pass
@@ -75,8 +90,30 @@ MCP has 6 curated tools, 35 raw tools and read-only `plaky://docs/*` resources.
 Ordinary results return redacted JSON text and a compact object in
 `structuredContent`. Exports return a text summary and the chunk in `structuredContent`.
 Known Plaky API failures are tool errors (`isError: true`) with structured
-details such as status, request ID, code, and retry-after values. Raw delete
+details such as status, request ID, code, and retry-after values. An API error
+also carries the Plaky `errorLabel` as `label` and, for a validation failure,
+up to eight `violations` (`fieldName` and `message`, redacted and
+length-bounded) so the caller can tell which field to fix. A curated bulk
+workflow that a Plaky API error stopped carries the same `status`, `code`,
+`label` and `violations` beside its receipts
+(`mcp-server/test/workflow-api-errors.test.mjs`). Raw delete
 tools return `{ "ok": true }` receipts.
+
+Results are redacted as decoded data before they are serialized. The property
+names and enum values the server itself writes in a result, such as `receipts`
+and `completed`, are left as they are in their own position, so a configured
+key that equals one of them cannot rename or blank them
+(`mcp-server/test/redaction.test.mjs`).
+
+The server refuses to start with a mode and scope selection that mounts no
+tool (`mcp-server/test/tool-selection.test.mjs`).
+
+`includeRaw: true` adds the original API payload as `raw` on `plaky_find`,
+`plaky_workspace_context` and the 22 raw tools whose result is compacted. A
+payload over 128 KiB is replaced by `rawOmitted: true`. This is how a
+generated-mode client reads item field values, board field definitions and
+comment reactions. A curated client reads the first two with `items.get` and
+`boards.describe`.
 
 ## Why These Layers
 

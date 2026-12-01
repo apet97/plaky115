@@ -1,21 +1,22 @@
 // AUTO-GENERATED. Source: openapi/plaky115-operation-metadata.json operationId=overrideSubscriptions
 import { z } from "zod";
 import { request } from "plaky115/runtime/http.js";
-import { int64Id } from "../../runtime/ids.js";
+import { exactJson } from "../../runtime/exact-json.js";
+import { int64Id, int64IdArrays } from "../../runtime/ids.js";
 import type { McpToolDefinition } from "../../runtime/types.js";
 
 const args = z.strictObject({
   spaceId: int64Id.describe("Represents unique space identifier across the system."),
   boardId: int64Id.describe("Represents unique board identifier across the system."),
   itemId: int64Id.describe("Represents unique item identifier across the system."),
-  body: z.record(z.string(), z.unknown()).describe("JSON request body for Override item subscriptions."),
+  body: exactJson(z.looseObject({ userIds: z.unknown().nonoptional(), teamIds: z.unknown().nonoptional() }).superRefine(int64IdArrays(["teamIds", "userIds"]))).describe("JSON request body for Override item subscriptions."),
 });
 const output = z.object({ ok: z.boolean(), receipts: z.array(z.unknown()) });
 
 export const overrideSubscriptionsTool: McpToolDefinition = {
   name: "plaky_override_subscriptions",
   title: "Override item subscriptions",
-  description: "Override item subscriptions",
+  description: "Replace all subscribers of one Plaky item with the users in userIds and the teams in teamIds. Empty arrays remove everyone.",
   scopes: ["write","destructive"],
   sensitiveOutput: false,
   annotations: {

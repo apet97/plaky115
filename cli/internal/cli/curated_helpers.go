@@ -12,6 +12,8 @@ import (
 	"github.com/spf13/cobra"
 )
 
+const idempotencyKeyHelp = "Forwarded as the Idempotency-Key header. Printable ASCII only (U+0020 to U+007E). Plaky was observed not to deduplicate on it (2026-11-29). The CLI never retries a write."
+
 func markRequired(cmd *cobra.Command, names ...string) {
 	for _, name := range names {
 		if err := cmd.MarkFlagRequired(name); err != nil {
@@ -123,7 +125,7 @@ func drainPaged(pageSize int, fetch func(page int, pageSize int) (any, error)) (
 			return all, nil
 		}
 		if len(batch) == 0 {
-			return nil, fmt.Errorf("pagination page %d was empty while hasMore was true", page)
+			return nil, plakysdk.ResponseFailure("pagination page %d was empty while hasMore was true", page)
 		}
 		if page >= maxPaginationPages {
 			return nil, fmt.Errorf("pagination aborted after %d pages", maxPaginationPages)

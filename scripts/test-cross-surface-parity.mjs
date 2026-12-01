@@ -1,4 +1,6 @@
 import { connectMcpServer } from "./lib/mcp-protocol.mjs";
+import { defineCsvParity } from "./lib/cross-surface-csv-parity.mjs";
+import { defineFieldParity } from "./lib/cross-surface-field-parity.mjs";
 import assert from "node:assert/strict";
 import { test, describe, before, after } from "node:test";
 import { execFile, execFileSync } from "node:child_process";
@@ -201,7 +203,7 @@ function queryValue(operationId, parameter) {
 
 function parseWireBody(raw) {
   return JSON.parse(raw, (_key, value, context) =>
-    typeof value === "number" && Number.isInteger(value) && !Number.isSafeInteger(value) ? BigInt(context.source) : value);
+    typeof value === "number" && Number.isInteger(value) && !Number.isSafeInteger(value) && /^-?\d+$/.test(context.source) ? BigInt(context.source) : value);
 }
 
 function dissect(captured) {
@@ -216,7 +218,7 @@ function recordingFetch(store) {
     const method = (init && init.method) || (typeof input === "object" && input.method) || "GET";
     const rawBody = init && init.body;
     const { body, bodyKind } = await normalizeFetchBody(rawBody);
-    store.push({ url, method, body, bodyKind });
+    store.push({ url, method, body, bodyKind, text: typeof rawBody === "string" ? rawBody : undefined });
     return responseStub(method, url);
   };
 }
@@ -239,16 +241,9 @@ async function normalizeFetchBody(rawBody) {
 async function normalizeMultipart(formData) {
   const entries = [...formData.entries()];
   assert.equal(entries.length, 1, `multipart request must contain exactly one part, received ${entries.length}`);
-  const [[partName, file]] = entries;
-  assert.notEqual(typeof file, "string", "multipart file part must be binary");
-  const bytes = Buffer.from(await file.arrayBuffer());
-  return {
-    partName,
-    fileName: file.name,
-    contentType: file.type,
-    size: bytes.length,
-    sha256: createHash("sha256").update(bytes).digest("hex"),
-  };
+  assert.notEqual(typeof entries[0][1], "string", "multipart file part must be binary");
+  const serialized = new Response(formData);
+  return normalizeMultipartBytes(Buffer.from(await serialized.arrayBuffer()), serialized.headers.get("content-type"));
 }
 
 function normalizeMultipartBytes(rawBytes, contentType) {
@@ -278,6 +273,7 @@ function normalizeMultipartBytes(rawBytes, contentType) {
   return {
     partName,
     fileName,
+    disposition: `form-data;${disposition[1]}`,
     contentType: partContentType,
     size: bytes.length,
     sha256: createHash("sha256").update(bytes).digest("hex"),
@@ -310,6 +306,7 @@ function ensureBuild(prefix) {
 const metadata = JSON.parse(readFileSync(join(root, "openapi/plaky115-operation-metadata.json"), "utf8"));
 const operations = metadata.operations.map(describeOperation);
 
+let sdkModule;
 let sdkClient;
 let mcpServer;
 let mcpClient;
@@ -327,7 +324,7 @@ before(async () => {
   ensureBuild("sdk");
   ensureBuild("mcp-server");
 
-  const sdkMod = await import(pathToFileURL(join(root, "sdk/esm/index.js")).href);
+  const sdkMod = sdkModule = await import(pathToFileURL(join(root, "sdk/esm/index.js")).href);
   sdkClient = new sdkMod.PlakyClient({
     apiKey: "test-api-key",
     serverURL: "http://127.0.0.1",
@@ -347,7 +344,14 @@ before(async () => {
   ({ client: mcpClient, handle: mcpServer } = await connectMcpServer(server, "plaky115-parity"));
 });
 
-async function startCliRecorder() {
+let cliRecorderReady;
+
+function startCliRecorder() {
+  cliRecorderReady ??= buildCliAndRecorder();
+  return cliRecorderReady;
+}
+
+async function buildCliAndRecorder() {
   tmpDir = mkdtempSync(join(tmpdir(), "plaky115-parity-"));
   uploadPath = join(tmpDir, "parity.txt");
   writeFileSync(uploadPath, "parity");
@@ -376,7 +380,7 @@ async function startCliRecorder() {
             bodyKind = "other";
           }
         }
-        cliStore.push({ method: req.method, url: req.url, body, bodyKind });
+        cliStore.push({ method: req.method, url: req.url, body, bodyKind, text: bodyKind === "json" ? raw : undefined });
         const operation = operations.find((candidate) => candidate.method === req.method && candidate.concretePath === new URL(req.url, "http://parity.local").pathname);
         if (!operation) throw new Error(`no parity metadata for ${req.method} ${req.url}`);
         res.statusCode = operation.successStatus;
@@ -483,9 +487,766 @@ test("metadata operation set is unique and drives the parity matrix", () => {
   assert.deepEqual(Object.keys(sdkInvokers).sort(), operations.map(({ operationId }) => operationId).sort());
 });
 
+const UNDOCUMENTED_QUERY_VALUES = [
+  ["listItems", "expand", ["subitems"]],
+  ["getItem", "expand", ["group", "subitems"]],
+  ["getItem", "expand", ["group,subitems"]],
+  ["getSpace", "expand", ["items"]],
+  ["listItems", "pageSize", 2147483648],
+  ["listUsers", "pageSize", 2147483648],
+];
+
+async function rejectsBeforeDispatch(surface, op, name, value) {
+  const store = surface === "MCP" ? mcpStore : cliStore;
+  const before = store.length;
+  const pathParameters = (metadata.operations.find(({ operationId }) => operationId === op.operationId).parameters ?? [])
+    .filter((parameter) => parameter.in === "path").map((parameter) => parameter.name);
+  if (surface === "MCP") {
+    const input = Object.fromEntries(pathParameters.map((parameter) => [parameter, ID[parameter]]));
+    const response = await mcpClient.callTool({ name: op.mcpName, arguments: { ...input, [name]: value } });
+    assert.equal(response.isError, true, `MCP ${op.mcpName} accepted ${name}=${value}`);
+  } else {
+    const flags = pathParameters.flatMap((parameter) => [`--${camelToKebab(parameter)}`, String(ID[parameter])]);
+    for (const entry of [value].flat()) flags.push(`--${camelToKebab(name)}`, String(entry));
+    await assert.rejects(
+      execFileAsync(binPath, ["--api-key", "ci-stub", "--server-url", cliBase, "raw", op.cliCmd, ...flags],
+        { env: { ...process.env, PLAKY115_API_KEY: "", PLAKY115_API_KEY_AUTH: "" } }),
+      `CLI ${op.cliCmd} accepted ${name}=${value}`,
+    );
+  }
+  assert.equal(store.length, before, `${surface} ${op.operationId} dispatched ${name}=${value}`);
+}
+
+const UPLOAD = "__PARITY_UPLOAD__";
+const uploadBytes = Buffer.from("parity").toString("base64");
+
+function uploadName(fileName, expect) {
+  return {
+    name: `uploadItemFile file name ${JSON.stringify(fileName)}`, operationId: "uploadItemFile", expect,
+    mcp: { fileBase64: uploadBytes, fileName }, cli: ["--file", UPLOAD, "--filename", fileName],
+  };
+}
+
+function uploadHeader(fileName, written = fileName) {
+  return { ...uploadName(fileName, "accept"), disposition: `form-data; name="file"; filename="${written}"` };
+}
+
+function uploadType(given, sent) {
+  return {
+    name: `uploadItemFile media type ${JSON.stringify(given)}`, operationId: "uploadItemFile",
+    expect: sent === undefined ? "reject" : typeof sent === "string" ? "accept" : differs("capital letters in a media type parameter"),
+    ...(sent === undefined ? {} : { contentType: typeof sent === "string" ? { mcp: sent, cli: sent } : sent }),
+    mcp: { fileBase64: uploadBytes, fileName: "note.txt", contentType: given }, cli: ["--file", UPLOAD, "--filename", "note.txt", "--content-type", given],
+  };
+}
+
+function jsonBody(operationId, name, json, expect, options = {}) {
+  return {
+    name: `${operationId} ${name}`, operationId, expect, wire: options.wire, wireText: options.wireText, text: json,
+    mcp: { body: options.mcpBody ?? JSON.parse(json) }, cli: ["--body", options.asFile ? { file: json } : json],
+  };
+}
+
+const MAX_JSON_BYTES = 16 * 1024 * 1024;
+const MAX_JSON_DEPTH = 128;
+const anywhere = (value, test) => test(value) || value !== null && typeof value === "object" && Object.values(value).some((member) => anywhere(member, test));
+const holdsInexactInteger = (value) => anywhere(value, (member) => typeof member === "number" && Number.isInteger(member) && !Number.isSafeInteger(member));
+const holdsOwnProto = (value) => anywhere(value, (member) => member !== null && typeof member === "object" && Object.hasOwn(member, "__proto__"));
+const jsonDepth = (value) => value !== null && typeof value === "object" ? 1 + Math.max(0, ...Object.values(value).map(jsonDepth)) : 0;
+const exactNumbers = (text) => (text.match(/"(?:[^"\\]|\\.)*"|-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?/g) ?? [])
+  .filter((token) => token[0] !== '"').map((token) => {
+    const [, sign, whole, fraction = "", exponent = "0"] = /^(-?)(\d+)(?:\.(\d+))?(?:[eE]([+-]?\d+))?$/.exec(token);
+    const digits = (whole + fraction).replace(/^0+/, "");
+    const significant = digits.replace(/0+$/, "");
+    return significant === "" ? "0" : `${sign}${significant}e${BigInt(exponent) - BigInt(fraction.length) + BigInt(digits.length - significant.length)}`;
+  });
+const sameExactNumbers = (left, right) => JSON.stringify(exactNumbers(left)) === JSON.stringify(exactNumbers(right));
+const STATED_DIFFERENCES = Object.freeze({
+  "integer beyond 2^53 - 1": {
+    reason: "MCP receives the number already rounded to a double and refuses it anywhere in a body; the CLI reads the digits and sends them as written, or as the exact integer where it is an ID",
+    decisions: { mcp: "reject", cli: "accept" },
+    holds: (probe) => holdsInexactInteger(JSON.parse(probe.text)) && (probe.wire !== undefined || probe.wireText === probe.text),
+    mcpSays: /this integer cannot be carried exactly through JSON in this server/,
+    readme: "an integer beyond 2^53 - 1 written as a JSON number",
+  },
+  "own __proto__ key": {
+    reason: "MCP refuses an object with an own __proto__ key, because copying the object would drop the key; the CLI reads the text and sends the key as written",
+    decisions: { mcp: "reject", cli: "accept" },
+    holds: (probe) => holdsOwnProto(JSON.parse(probe.text)) && !holdsInexactInteger(JSON.parse(probe.text)) && probe.wireText === probe.text,
+    mcpSays: /the property name \\*"__proto__\\*" cannot be sent/,
+    readme: "an object key `__proto__`",
+  },
+  "repeated object key": {
+    reason: "the CLI refuses a body that states one key twice; MCP receives the object its client's parser built, which kept the last value",
+    decisions: { mcp: "accept", cli: "reject" },
+    holds: (probe) => JSON.stringify(JSON.parse(probe.text)).length < probe.text.length && probe.wire !== undefined,
+    readme: "a repeated object key",
+  },
+  "nesting above 128 levels": {
+    reason: "the CLI bounds the depth of the JSON text it reads at 128 containers; MCP receives a built value and states no depth limit",
+    decisions: { mcp: "accept", cli: "reject" },
+    holds: (probe) => jsonDepth(JSON.parse(probe.text)) > MAX_JSON_DEPTH,
+    readme: "nesting deeper than 128 levels",
+  },
+  "body above 16 MiB": {
+    reason: "the CLI bounds the JSON text it reads at 16 MiB; MCP receives a built value and states no size limit of its own",
+    decisions: { mcp: "accept", cli: "reject" },
+    holds: (probe) => Buffer.byteLength(probe.text) > MAX_JSON_BYTES,
+    readme: "a body larger than 16 MiB",
+  },
+  "number spelling": {
+    reason: "both send the same number: the CLI with the digits the caller wrote, MCP as JavaScript writes the double its client parsed",
+    decisions: { mcp: "accept", cli: "accept" },
+    holds: (probe) => probe.wireText.cli === probe.text && probe.wireText.mcp === JSON.stringify(JSON.parse(probe.text))
+      && probe.wireText.mcp !== probe.wireText.cli && sameExactNumbers(probe.wireText.mcp, probe.wireText.cli),
+    readme: "a number outside an ID that JavaScript would spell another way",
+  },
+  "digits a double drops": {
+    reason: "MCP receives the nearest double, cannot see that digits were dropped, and sends the double; the CLI sends the digits the caller wrote",
+    decisions: { mcp: "accept", cli: "accept" },
+    holds: (probe) => probe.wireText.cli === probe.text && probe.wireText.mcp === JSON.stringify(JSON.parse(probe.text))
+      && !sameExactNumbers(probe.wireText.mcp, probe.wireText.cli),
+    readme: "a number outside an ID with digits a double drops",
+  },
+  "string escape": {
+    reason: "both send the same string: Go's JSON encoder writes <, >, &, U+2028 and U+2029 as \\u escapes, JSON.stringify writes the characters",
+    decisions: { mcp: "accept", cli: "accept" },
+    holds: (probe) => probe.wireText.mcp === JSON.stringify(JSON.parse(probe.text)) && probe.wireText.cli !== probe.wireText.mcp
+      && /\\u(?:003c|003e|0026|2028|2029)/.test(probe.wireText.cli) && JSON.stringify(JSON.parse(probe.wireText.cli)) === probe.wireText.mcp,
+    readme: "a string that holds `<`, `>`, `&`, U+2028 or U+2029",
+  },
+  "object key order": {
+    reason: "both send the same object: the CLI writes its keys sorted, MCP in the order its client's object holds them, integer-like keys first",
+    decisions: { mcp: "accept", cli: "accept" },
+    holds: (probe) => probe.wireText.mcp === JSON.stringify(JSON.parse(probe.text)) && probe.wireText.cli !== probe.wireText.mcp
+      && sortKeys(probe.wireText.cli) === sortKeys(probe.wireText.mcp),
+    readme: "an object whose keys are not in sorted order",
+  },
+  "capital letters in a media type parameter": {
+    reason: "both send the same media type, but a JavaScript Blob, which carries the file for MCP, lower-cases all of it; the CLI writes the part header itself and keeps the letters of a parameter value",
+    decisions: { mcp: "accept", cli: "accept" },
+    holds: (probe) => probe.contentType.mcp !== probe.contentType.cli && probe.contentType.mcp === probe.contentType.cli.toLowerCase(),
+    readme: "capital letters in the value of a media type parameter",
+  },
+  "empty entry in a list of strings": {
+    reason: "the CLI refuses an empty entry of any repeated flag; the raw MCP schema for a list of plain strings admits an empty string and sends it",
+    decisions: { mcp: "accept", cli: "reject" },
+    holds: (probe) => Object.values(probe.mcp).some((value) => Array.isArray(value) && value.length === 1 && value[0] === "") && probe.query !== undefined,
+    readme: "an empty entry in a list of plain strings",
+  },
+});
+const differs = (name) => {
+  assert.ok(STATED_DIFFERENCES[name], `undeclared difference class ${name}`);
+  return Object.freeze({ differs: name });
+};
+const TEXT_CLASSES = ["number spelling", "digits a double drops", "string escape", "object key order"];
+
+function sortKeys(text) {
+  let at = 0;
+  const scalar = /-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?|true|false|null/y;
+  const expect = (character) => {
+    if (text[at] !== character) throw new Error(`JSON text is not compact at offset ${at}`);
+    at++;
+  };
+  const string = () => {
+    const start = at;
+    expect('"');
+    while (text[at] !== '"') at += text[at] === "\\" ? 2 : 1;
+    at++;
+    return text.slice(start, at);
+  };
+  const list = (close, member) => {
+    at++;
+    const members = [];
+    while (text[at] !== close) {
+      if (members.length) expect(",");
+      members.push(member());
+    }
+    at++;
+    return members;
+  };
+  const value = () => {
+    if (text[at] === '"') return string();
+    if (text[at] === "[") return `[${list("]", value).join(",")}]`;
+    if (text[at] === "{") {
+      const members = list("}", () => {
+        const key = string();
+        expect(":");
+        return [key, value()];
+      });
+      const order = (key) => JSON.parse(key);
+      members.sort(([a], [b]) => order(a) < order(b) ? -1 : order(a) > order(b) ? 1 : 0);
+      return `{${members.map(([key, member]) => `${key}:${member}`).join(",")}}`;
+    }
+    scalar.lastIndex = at;
+    const token = scalar.exec(text);
+    if (!token) throw new Error(`JSON text is not compact at offset ${at}`);
+    at += token[0].length;
+    return token[0];
+  };
+  const sorted = value();
+  if (at !== text.length) throw new Error(`JSON text is not compact at offset ${at}`);
+  return sorted;
+}
+const EXACT_ONLY_IN_CLI = differs("integer beyond 2^53 - 1");
+const inexact = (operationId, name, text) => jsonBody(operationId, name, text, EXACT_ONLY_IN_CLI, { wireText: text });
+const proto = (operationId, name, text) => jsonBody(operationId, name, text, differs("own __proto__ key"), { wireText: text });
+const spelled = (literal, difference = "number spelling") => {
+  const text = `{"value":${literal}}`;
+  return jsonBody("updateItemField", `value ${literal} as a JSON number`, text, differs(difference),
+    { wireText: { mcp: JSON.stringify(JSON.parse(text)), cli: text } });
+};
+const nested = (levels) => `{"value":${"[".repeat(levels - 1)}${"]".repeat(levels - 1)}}`;
+const sized = (bytes) => `{"value":"${"a".repeat(bytes - '{"value":""}'.length)}"}`;
+
+const groupBody = (title, color = "#123456") => JSON.stringify({ title, color });
+const groupTitle = (name, title, expect) => jsonBody("createItemGroup", `title ${name}`, groupBody(title), expect);
+const moveTo = (name, literal, expect, options) =>
+  jsonBody("moveItemToGroup", `itemGroupId ${name}`, `{"itemGroupId":${literal}}`, expect, options);
+const fieldValue = (name, json, expect, options) => jsonBody("updateItemField", name, json, expect, options);
+const subscriptions = (name, json, expect, options) => jsonBody("overrideSubscriptions", name, json, expect, options);
+const subscribers = (name, literal, expect, options) =>
+  subscriptions(`userIds ${name}`, `{"userIds":${literal},"teamIds":[]}`, expect, options);
+const subscribed = (...userIds) => ({ userIds, teamIds: [] });
+const renamed = (name, expect, label = name.length > 8 ? `of ${name.length} characters` : JSON.stringify(name)) =>
+  jsonBody("updateItemFile", `name ${label}`, JSON.stringify({ name }), expect, expect === "accept" ? { wire: { name } } : {});
+const astral = "\u{1F600}";
+const int64Max = 9223372036854775807n;
+
+const BODY_PROBES = [
+  groupTitle("empty", "", "reject"),
+  groupTitle("of 255 ASCII characters", "a".repeat(255), "accept"),
+  groupTitle("of 256 ASCII characters", "a".repeat(256), "reject"),
+  groupTitle("of 255 two-byte characters (510 bytes)", "é".repeat(255), "accept"),
+  groupTitle("of 256 two-byte characters", "é".repeat(256), "reject"),
+  groupTitle("of 255 astral characters (510 units, 1020 bytes)", astral.repeat(255), "accept"),
+  groupTitle("of 256 astral characters", astral.repeat(256), "reject"),
+  groupTitle("of 127 astral and 2 ASCII characters (256 units, 129 code points)", `${astral.repeat(127)}ab`, "accept"),
+  groupTitle("of 254 astral and 2 ASCII characters (256 code points)", `${astral.repeat(254)}ab`, "reject"),
+  groupTitle("of 127 combining pairs and 1 ASCII character (255 code points)", `${"é".repeat(127)}a`, "accept"),
+  groupTitle("of 128 combining pairs (256 code points)", "é".repeat(128), "reject"),
+  jsonBody("createItemGroup", "title as a number", '{"title":5,"color":"#123456"}', "reject"),
+  jsonBody("createItemGroup", "title null", '{"title":null,"color":"#123456"}', "reject"),
+  jsonBody("createItemGroup", "title missing", '{"color":"#123456"}', "reject"),
+  jsonBody("createItemGroup", "color empty", '{"title":"x","color":""}', "accept"),
+  jsonBody("createItemGroup", "color null", '{"title":"x","color":null}', "reject"),
+  jsonBody("createItemGroup", "color as a number", '{"title":"x","color":5}', "reject"),
+  jsonBody("createItemGroup", "body as an array", "[]", "reject"),
+  jsonBody("createItemGroup", "body as a string", '"x"', "reject"),
+  jsonBody("createItemGroup", "body null", "null", "reject"),
+  jsonBody("updateItemGroup", "ranking empty", '{"title":"x","color":"#123456","ranking":""}', "reject"),
+  jsonBody("updateItemGroup", "ranking as a number", '{"title":"x","color":"#123456","ranking":5}', "reject"),
+  jsonBody("updateItemGroup", "title of 256 characters", JSON.stringify({ title: "a".repeat(256), color: "#123456", ranking: "m" }), "reject"),
+  jsonBody("updateItemFile", "name empty", '{"name":""}', "reject"),
+  jsonBody("updateItemFile", "name of 256 characters", JSON.stringify({ name: "a".repeat(256) }), "reject"),
+  jsonBody("updateItemFile", "name of 255 astral characters", JSON.stringify({ name: astral.repeat(255) }), "reject"),
+  jsonBody("updateItemFile", "name as a number", '{"name":5}', "reject"),
+  jsonBody("updateItemFile", "name null", '{"name":null}', "reject"),
+  jsonBody("updateItemFile", "name missing", "{}", "reject"),
+  jsonBody("createItemComment", "text empty", '{"text":""}', "reject"),
+  jsonBody("createItemComment", "text as a number", '{"text":5}', "reject"),
+  jsonBody("updateItemComment", "text empty", '{"text":""}', "reject"),
+  jsonBody("replaceCommentReactions", "reactions null", '{"reactions":null}', "accept"),
+  jsonBody("replaceCommentReactions", "reactions missing", "{}", "reject"),
+
+  moveTo('"abc"', '"abc"', "reject"),
+  moveTo('"5"', '"5"', "accept", { wire: { itemGroupId: 5 } }),
+  moveTo("5", "5", "accept", { wire: { itemGroupId: 5 } }),
+  moveTo("0", "0", "accept", { wire: { itemGroupId: 0 } }),
+  moveTo("the int64 maximum as a string", `"${int64Max}"`, "accept", { wire: { itemGroupId: int64Max } }),
+  moveTo("one above the int64 maximum as a string", `"${int64Max + 1n}"`, "reject"),
+  moveTo('"01"', '"01"', "reject"),
+  moveTo('""', '""', "reject"),
+  moveTo('"-1"', '"-1"', "reject"),
+  moveTo('"+1"', '"+1"', "reject"),
+  moveTo('"1.0"', '"1.0"', "reject"),
+  moveTo('" 5"', '" 5"', "reject"),
+  moveTo("-1", "-1", "reject"),
+  moveTo("1.5", "1.5", "reject"),
+  moveTo("null", "null", "reject"),
+  moveTo("true", "true", "reject"),
+  moveTo("[5]", "[5]", "reject"),
+  moveTo('{"id":5}', '{"id":5}', "reject"),
+  jsonBody("moveItemToGroup", "itemGroupId missing", "{}", "reject"),
+  moveTo("1.0", "1.0", "accept", { wire: { itemGroupId: 1 } }),
+  moveTo("1e3", "1e3", "accept", { wire: { itemGroupId: 1000 } }),
+  moveTo("-0", "-0", "accept", { wire: { itemGroupId: 0 } }),
+  moveTo("-0.0", "-0.0", "accept", { wire: { itemGroupId: 0 } }),
+  moveTo("1e400", "1e400", "reject", { mcpBody: { itemGroupId: Infinity } }),
+  moveTo("the largest safe integer", "9007199254740991", "accept", { wire: { itemGroupId: 9007199254740991 } }),
+  moveTo("9007199254740993.0", "9007199254740993.0", "reject"),
+  moveTo("one above the int64 maximum", `${int64Max + 1n}`, "reject"),
+  moveTo("1e21", "1e21", "reject"),
+  moveTo("-9007199254740993", "-9007199254740993", "reject"),
+  moveTo("1e18", "1e18", "reject"),
+  moveTo("9007199254740993 as each surface states it", "9007199254740993", "accept",
+    { mcpBody: { itemGroupId: "9007199254740993" }, wire: { itemGroupId: 9007199254740993n } }),
+  moveTo("the int64 maximum as each surface states it", `${int64Max}`, "accept",
+    { mcpBody: { itemGroupId: `${int64Max}` }, wire: { itemGroupId: int64Max } }),
+  moveTo("2^53 as a JSON number", "9007199254740992", EXACT_ONLY_IN_CLI, { wire: { itemGroupId: 9007199254740992n } }),
+  moveTo("9007199254740993 as a JSON number", "9007199254740993", EXACT_ONLY_IN_CLI, { wire: { itemGroupId: 9007199254740993n } }),
+
+  jsonBody("createItem", 'groupId "abc"', '{"title":"x","groupId":"abc"}', "reject"),
+  jsonBody("createItem", 'groupId "5"', '{"title":"x","groupId":"5"}', "accept", { wire: { title: "x", groupId: 5 } }),
+  jsonBody("createItem", "groupId null", '{"title":"x","groupId":null}', "reject"),
+  jsonBody("createItem", "groupId 1.5", '{"title":"x","groupId":1.5}', "reject"),
+  jsonBody("createItem", "groupId true", '{"title":"x","groupId":true}', "reject"),
+  jsonBody("createItem", "parentId the int64 maximum as a string", `{"title":"x","parentId":"${int64Max}"}`, "accept", { wire: { title: "x", parentId: int64Max } }),
+  jsonBody("createItem", "parentId -1", '{"title":"x","parentId":-1}', "reject"),
+  jsonBody("createItem", "empty object", "{}", "accept", { wire: {} }),
+  jsonBody("createItemComment", 'repliesToId "abc"', '{"text":"x","repliesToId":"abc"}', "reject"),
+  jsonBody("createItemComment", 'repliesToId "7"', '{"text":"x","repliesToId":"7"}', "accept", { wire: { text: "x", repliesToId: 7 } }),
+  jsonBody("createItemComment", "repliesToId null", '{"text":"x","repliesToId":null}', "reject"),
+  jsonBody("updateItemComment", 'repliesToId "abc"', '{"text":"x","repliesToId":"abc"}', "reject"),
+
+  fieldValue("without value", "{}", "reject"),
+  fieldValue("with another property only", '{"other":1}', "reject"),
+  fieldValue("value null", '{"value":null}', "accept", { wire: { value: null } }),
+  fieldValue("value empty string", '{"value":""}', "accept", { wire: { value: "" } }),
+  fieldValue("value 0", '{"value":0}', "accept", { wire: { value: 0 } }),
+  fieldValue("value false", '{"value":false}', "accept", { wire: { value: false } }),
+  fieldValue("value a digit string above 2^53", '{"value":"9007199254740993"}', "accept", { wire: { value: "9007199254740993" } }),
+
+  subscriptions("without either array", "{}", "reject"),
+  subscriptions("without teamIds", '{"userIds":[]}', "reject"),
+  subscriptions("without userIds", '{"teamIds":[]}', "reject"),
+  subscriptions("two empty arrays", '{"userIds":[],"teamIds":[]}', "accept", { wire: { userIds: [], teamIds: [] } }),
+  subscriptions("teamIds null", '{"userIds":[],"teamIds":null}', "reject"),
+  subscribers("[5]", "[5]", "accept", { wire: subscribed(5) }),
+  subscribers("[]", "[]", "accept", { wire: subscribed() }),
+  subscribers("[0]", "[0]", "accept", { wire: subscribed(0) }),
+  subscribers("[5,5]", "[5,5]", "accept", { wire: subscribed(5, 5) }),
+  subscribers("[7,5,6]", "[7,5,6]", "accept", { wire: subscribed(7, 5, 6) }),
+  subscribers("the largest safe integer", "[9007199254740991]", "accept", { wire: subscribed(9007199254740991) }),
+  subscribers("9007199254740993 as each surface states it", "[9007199254740993]", "accept",
+    { mcpBody: { userIds: ["9007199254740993"], teamIds: [] }, wire: subscribed(9007199254740993n) }),
+  subscribers("2^53 as a JSON number", "[9007199254740992]", EXACT_ONLY_IN_CLI, { wire: subscribed(9007199254740992n) }),
+  subscribers("9007199254740993 as a JSON number", "[9007199254740993]", EXACT_ONLY_IN_CLI, { wire: subscribed(9007199254740993n) }),
+  subscribers("a safe ID beside 9007199254740993 as a JSON number", "[5,9007199254740993]", EXACT_ONLY_IN_CLI, { wire: subscribed(5, 9007199254740993n) }),
+  subscribers('["5"]', '["5"]', "accept", { wire: subscribed(5) }),
+  subscribers('[5,"5"]', '[5,"5"]', "accept", { wire: subscribed(5, 5) }),
+  subscribers("the int64 maximum as a string", `["${int64Max}"]`, "accept", { wire: subscribed(int64Max) }),
+  jsonBody("overrideSubscriptions", 'teamIds ["7"]', '{"userIds":[5],"teamIds":["7"]}', "accept", { wire: { userIds: [5], teamIds: [7] } }),
+  jsonBody("createItem", 'subscribedUserIds ["5"]', '{"title":"x","subscribedUserIds":["5"]}', "accept",
+    { wire: { title: "x", subscribedUserIds: [5] } }),
+  jsonBody("createItem", "subscribedTeamIds the int64 maximum as a string", `{"title":"x","subscribedTeamIds":["${int64Max}"]}`, "accept",
+    { wire: { title: "x", subscribedTeamIds: [int64Max] } }),
+  jsonBody("createItem", "both subscriber arrays empty", '{"title":"x","subscribedUserIds":[],"subscribedTeamIds":[]}', "accept",
+    { wire: { title: "x", subscribedUserIds: [], subscribedTeamIds: [] } }),
+  jsonBody("createItem", "no subscriber array", '{"title":"x"}', "accept", { wire: { title: "x" } }),
+  subscribers("[1.0]", "[1.0]", "accept", { wire: subscribed(1) }),
+  subscribers("[1e3]", "[1e3]", "accept", { wire: subscribed(1000) }),
+  subscribers("[-0]", "[-0]", "accept", { wire: subscribed(0) }),
+  subscribers("[1e400]", "[1e400]", "reject", { mcpBody: { userIds: [Infinity], teamIds: [] } }),
+  subscribers("[9007199254740993.0]", "[9007199254740993.0]", "reject"),
+  subscribers("one above the int64 maximum as a string", `["${int64Max + 1n}"]`, "reject"),
+  subscribers("one above the int64 maximum", `[${int64Max + 1n}]`, "reject"),
+  subscribers('["abc"]', '["abc"]', "reject"),
+  subscribers('["01"]', '["01"]', "reject"),
+  subscribers('[""]', '[""]', "reject"),
+  subscribers('["-1"]', '["-1"]', "reject"),
+  subscribers('["+1"]', '["+1"]', "reject"),
+  subscribers('[" 5"]', '[" 5"]', "reject"),
+  subscribers("[-1]", "[-1]", "reject"),
+  subscribers("[1.5]", "[1.5]", "reject"),
+  subscribers("[null]", "[null]", "reject"),
+  subscribers("[true]", "[true]", "reject"),
+  subscribers("[[5]]", "[[5]]", "reject"),
+  subscribers('[{"id":5}]', '[{"id":5}]', "reject"),
+  subscribers('[5,"abc"]', '[5,"abc"]', "reject"),
+  subscribers("null", "null", "reject"),
+  subscribers('"5"', '"5"', "reject"),
+  subscribers("5", "5", "reject"),
+  subscribers("true", "true", "reject"),
+  subscribers('{"0":5}', '{"0":5}', "reject"),
+  jsonBody("overrideSubscriptions", 'teamIds ["abc"]', '{"userIds":[],"teamIds":["abc"]}', "reject"),
+  jsonBody("createItem", 'subscribedUserIds ["abc"]', '{"title":"x","subscribedUserIds":["abc"]}', "reject"),
+  jsonBody("createItem", "subscribedUserIds null", '{"title":"x","subscribedUserIds":null}', "reject"),
+  jsonBody("createItem", "subscribedTeamIds [1.5]", '{"title":"x","subscribedTeamIds":[1.5]}', "reject"),
+  jsonBody("createItem", "subscribedTeamIds 5", '{"title":"x","subscribedTeamIds":5}', "reject"),
+];
+
+const escapes = (...units) => units.map((unit) => "\\" + "u" + unit).join("");
+const lineSeparators = String.fromCodePoint(0x2028, 0x2029);
+
+const TEXT_PROBES = [
+  fieldValue("1e400", '{"value":1e400}', "reject", { mcpBody: { value: Infinity } }),
+  fieldValue("1e999", '{"value":1e999}', "reject", { mcpBody: { value: Infinity } }),
+  fieldValue("-1e400", '{"value":-1e400}', "reject", { mcpBody: { value: -Infinity } }),
+  fieldValue("1e400 inside an array", '{"value":[1,1e400]}', "reject", { mcpBody: { value: [1, Infinity] } }),
+  fieldValue("1e400 inside an object", '{"value":{"amount":1e400}}', "reject", { mcpBody: { value: { amount: Infinity } } }),
+  jsonBody("updateItemFields", "a field set to 1e400", '{"number-1":1e400}', "reject", { mcpBody: { "number-1": Infinity } }),
+  jsonBody("updateItemFields", "a field set to 1e999 beside a valid one", '{"string-1":"x","number-1":1e999}', "reject",
+    { mcpBody: { "string-1": "x", "number-1": Infinity } }),
+  inexact("updateItemField", "value 9007199254740993", '{"value":9007199254740993}'),
+  inexact("updateItemField", "value 2^53", '{"value":9007199254740992}'),
+  inexact("updateItemField", "value the int64 maximum", `{"value":${int64Max}}`),
+  inexact("updateItemField", "value -9007199254740993", '{"value":-9007199254740993}'),
+  inexact("updateItemField", "value 1e21", '{"value":1e21}'),
+  inexact("updateItemField", "value 9007199254740993.0", '{"value":9007199254740993.0}'),
+  inexact("updateItemField", "value 9007199254740993 inside an array", '{"value":[1,9007199254740993]}'),
+  inexact("updateItemField", "value 9007199254740993 inside an object", '{"value":{"amount":9007199254740993}}'),
+  inexact("updateItemFields", "a field set to 9007199254740993", '{"number-1":9007199254740993}'),
+  inexact("updateItemFields", "a field holding 1e21 three levels down", '{"number-1":{"a":[{"b":1e21}]}}'),
+  inexact("createItem", "a property holding 9007199254740993 beside the title", '{"fields":{"number-1":9007199254740993},"title":"x"}'),
+  fieldValue("value 2^53 - 1", '{"value":9007199254740991}', "accept", { wireText: '{"value":9007199254740991}' }),
+  fieldValue("value -(2^53 - 1)", '{"value":-9007199254740991}', "accept", { wireText: '{"value":-9007199254740991}' }),
+  jsonBody("createItem", "a property holding 2^53 - 1 beside the title", '{"fields":{"number-1":9007199254740991},"title":"x"}', "accept",
+    { wireText: '{"fields":{"number-1":9007199254740991},"title":"x"}' }),
+  proto("updateItemFields", "a field named __proto__", '{"__proto__":"x"}'),
+  proto("updateItemFields", "a field named __proto__ beside a valid one", '{"__proto__":{"b":1},"string-1":"a"}'),
+  proto("updateItemField", "__proto__ beside value", '{"__proto__":2,"value":1}'),
+  proto("updateItemField", "__proto__ inside the value", '{"value":{"__proto__":1}}'),
+  proto("updateItemField", "__proto__ inside an array element of the value", '{"value":[{"__proto__":null}]}'),
+  proto("createItem", "__proto__ beside the title", '{"__proto__":{},"title":"x"}'),
+  fieldValue("the string __proto__ as the value", '{"value":"__proto__"}', "accept", { wireText: '{"value":"__proto__"}' }),
+  fieldValue("keys named __proto__x, constructor and prototype", '{"value":{"__proto__x":1,"constructor":2,"prototype":3}}', "accept",
+    { wireText: '{"value":{"__proto__x":1,"constructor":2,"prototype":3}}' }),
+  fieldValue("1.5 as a JSON number", '{"value":1.5}', "accept", { wireText: '{"value":1.5}' }),
+  fieldValue("100 as a JSON number", '{"value":100}', "accept", { wireText: '{"value":100}' }),
+  fieldValue("1e-7 as a JSON number", '{"value":1e-7}', "accept", { wireText: '{"value":1e-7}' }),
+  fieldValue("a string with <, >, & and the line separators", JSON.stringify({ value: `<b>&</b> ${lineSeparators}` }), differs("string escape"), {
+    wireText: {
+      mcp: `{"value":"<b>&</b> ${lineSeparators}"}`,
+      cli: `{"value":"${escapes("003c")}b${escapes("003e", "0026", "003c")}/b${escapes("003e")} ${escapes("2028", "2029")}"}`,
+    },
+  }),
+  fieldValue("a string with a quote, a backslash, a tab, U+007F and U+00A0", JSON.stringify({ value: `"\\\t${String.fromCodePoint(0x7f, 0xa0)}` }), "accept",
+    { wireText: `{"value":"\\"\\\\\\t${String.fromCodePoint(0x7f, 0xa0)}"}` }),
+  fieldValue("keys out of order, written with whitespace", '{ "value" : { "b" : 1 , "a" : [ 2 , 3 ] , "": null } }', differs("object key order"),
+    { wireText: { mcp: '{"value":{"b":1,"a":[2,3],"":null}}', cli: '{"value":{"":null,"a":[2,3],"b":1}}' } }),
+  jsonBody("updateItemFields", "fields out of order", '{"string-2":"b","string-1":"a","10":"c","2":"d"}', differs("object key order"),
+    { wireText: { mcp: '{"2":"d","10":"c","string-2":"b","string-1":"a"}', cli: '{"10":"c","2":"d","string-1":"a","string-2":"b"}' } }),
+  fieldValue("keys already in sorted order", '{"value":{"a":1,"b":{"c":2,"d":3}}}', "accept", { wireText: '{"value":{"a":1,"b":{"c":2,"d":3}}}' }),
+  spelled("1.0"),
+  spelled("1E2"),
+  spelled("100.00"),
+  spelled("-0"),
+  spelled("1.50"),
+  spelled("[1.0,2.50]"),
+  spelled("0.12345678901234567890123", "digits a double drops"),
+  spelled("1.0000000000000000001", "digits a double drops"),
+  spelled("1e-400", "digits a double drops"),
+  spelled("4.9406564584124654e-324", "digits a double drops"),
+  spelled("[1,0.30000000000000000000001]", "digits a double drops"),
+  fieldValue("numbers a double states as written", '{"value":[0.1,5e-324,1.5e-7,9007199254740991]}', "accept",
+    { wireText: '{"value":[0.1,5e-324,1.5e-7,9007199254740991]}' }),
+  jsonBody("updateItemFields", "one field stated twice", '{"string-1":"a","string-1":"b"}', differs("repeated object key"),
+    { wire: { "string-1": "b" } }),
+  fieldValue("a key stated twice inside the value", '{"value":{"a":1,"a":2}}', differs("repeated object key"), { wire: { value: { a: 2 } } }),
+  fieldValue("nested 128 levels", nested(MAX_JSON_DEPTH), "accept"),
+  fieldValue("nested 129 levels", nested(MAX_JSON_DEPTH + 1), differs("nesting above 128 levels")),
+  fieldValue("a body of exactly 16 MiB", sized(MAX_JSON_BYTES), "accept", { asFile: true }),
+  fieldValue("a body of 16 MiB and one byte", sized(MAX_JSON_BYTES + 1), differs("body above 16 MiB"), { asFile: true }),
+];
+
+const emptyEntry = (operationId, name, expect, options = {}) => ({
+  name: `${operationId} ${name} with one empty entry`, operationId, expect, query: options.query,
+  mcp: { [name]: [""] }, cli: [`--${camelToKebab(name)}`, ""],
+});
+
+function queryFlag(operationId, name, text, mcpValue, expect) {
+  return {
+    name: `${operationId} ${name}=${JSON.stringify(text)}`, operationId, expect,
+    mcp: { [name]: mcpValue }, cli: [`--${camelToKebab(name)}`, text],
+  };
+}
+
+const NON_CANONICAL_INTEGERS = ["0x10", "0b1", "0o7", "1_0", "010", "+1", "-0", "1.0", "1e1", " 1", ""];
+
+const loneHigh = escapes("d800");
+const loneLow = escapes("dc00");
+const replacementCharacter = String.fromCodePoint(0xfffd);
+const commented = (name, text, expect, wireText) =>
+  jsonBody("createItemComment", `text ${name}`, `{"text":"${text}"}`, expect, wireText === undefined ? {} : { wireText });
+const UNICODE_PROBES = [
+  fieldValue("value with an unpaired high surrogate", `{"value":"a${loneHigh}b"}`, "reject"),
+  fieldValue("value with an unpaired low surrogate", `{"value":"a${loneLow}b"}`, "reject"),
+  fieldValue("value array element with an unpaired surrogate", `{"value":["ok","${loneHigh}"]}`, "reject"),
+  fieldValue("value object property name with an unpaired surrogate", `{"value":{"k${loneHigh}":1}}`, "reject"),
+  jsonBody("updateItemFields", "field key with an unpaired surrogate", `{"string-1":"x","k${loneLow}":"y"}`, "reject"),
+  jsonBody("updateItemFields", "field value with an unpaired surrogate", `{"string-1":"a${loneHigh}"}`, "reject"),
+  jsonBody("updateItemFile", "name with an unpaired surrogate", `{"name":"a${loneHigh}b.txt"}`, "reject"),
+  jsonBody("createItemGroup", "title with an unpaired surrogate", `{"title":"a${loneHigh}b","color":"#123456"}`, "reject"),
+  jsonBody("updateItemGroup", "title with an unpaired surrogate", `{"title":"a${loneLow}b","color":"#123456","ranking":"m"}`, "reject"),
+  jsonBody("createItem", "title with an unpaired surrogate", `{"title":"a${loneHigh}b"}`, "reject"),
+  jsonBody("updateItemComment", "text with an unpaired surrogate", `{"text":"a${loneHigh}b"}`, "reject"),
+  jsonBody("replaceCommentReactions", "reaction value with an unpaired surrogate", `{"reactions":[{"value":"${escapes("d83d")}"}]}`, "reject"),
+  commented("with an unpaired high surrogate", `a${loneHigh}b`, "reject"),
+  commented("ending in an unpaired high surrogate", `a${loneHigh}`, "reject"),
+  commented("with a low surrogate before a high one", escapes("dc00", "d800"), "reject"),
+  commented("with two high surrogates", escapes("d83d", "d83d"), "reject"),
+  commented("with a pair and then an unpaired high surrogate", escapes("d83d", "de00", "d83d"), "reject"),
+  commented("with a correctly paired escape", escapes("d83d", "de00"), "accept", `{"text":"${astral}"}`),
+  commented("with a correctly paired escape in upper case", escapes("D83D", "DE00"), "accept", `{"text":"${astral}"}`),
+  commented("with a literal astral character", astral, "accept", `{"text":"${astral}"}`),
+  commented("with U+FFFD written literally", replacementCharacter, "accept", `{"text":"${replacementCharacter}"}`),
+  commented("with U+FFFD written as an escape", escapes("fffd"), "accept", `{"text":"${replacementCharacter}"}`),
+  commented("with an escaped backslash before text that looks like an escape", "\\\\ud800", "accept", '{"text":"\\\\ud800"}'),
+  jsonBody("updateItemFields", "field key with a correctly paired escape", `{"k${escapes("d83d", "de00")}":"v"}`, "accept",
+    { wireText: `{"k${astral}":"v"}` }),
+];
+
+const DECISION_PROBES = [
+  ...["parentId", "boardViewId", "page", "pageSize"].flatMap((name) =>
+    NON_CANONICAL_INTEGERS.map((text) => queryFlag("listItems", name, text, text, "reject"))),
+  queryFlag("listUsers", "page", "0x10", "0x10", "reject"),
+  queryFlag("listItems", "parentId", "16", 16, "accept"),
+  queryFlag("listItems", "parentId", "16", "16", "accept"),
+  queryFlag("listItems", "parentId", "0", 0, "accept"),
+  queryFlag("listItems", "parentId", "9007199254740993", "9007199254740993", "accept"),
+  queryFlag("listItems", "parentId", "9223372036854775807", "9223372036854775807", "accept"),
+  queryFlag("listItems", "parentId", "9223372036854775808", "9223372036854775808", "reject"),
+  queryFlag("listItems", "parentId", "-1", -1, "reject"),
+  queryFlag("listItems", "page", "7", 7, "accept"),
+  queryFlag("listItems", "page", "0", 0, "reject"),
+  queryFlag("listItems", "page", "-1", -1, "reject"),
+  queryFlag("listItems", "pageSize", "2147483647", 2147483647, "accept"),
+  queryFlag("listItems", "pageSize", "2147483648", 2147483648, "reject"),
+  uploadName(".", "reject"),
+  uploadName("..", "reject"),
+  uploadName("...", "accept"),
+  uploadName(".hidden", "accept"),
+  uploadHeader("report.pdf"),
+  uploadHeader("résumé.pdf"),
+  uploadHeader("日本語.txt"),
+  uploadHeader(`${astral} notes.txt`),
+  uploadHeader('we"ird.txt', "we%22ird.txt"),
+  uploadHeader("a b;c=d.txt"),
+  uploadHeader("100%25.txt"),
+  uploadHeader("utf-8''name.txt"),
+  uploadType("text/plain", "text/plain"),
+  uploadType("TEXT/PLAIN ; Charset=utf-8", "text/plain;charset=utf-8"),
+  uploadType('text/plain; name="Report.PDF"', { mcp: 'text/plain;name="report.pdf"', cli: 'text/plain;name="Report.PDF"' }),
+  uploadType("text/plain; charset=UTF-8", { mcp: "text/plain;charset=utf-8", cli: "text/plain;charset=UTF-8" }),
+  uploadType('text/plain; b="x;y"; a=1; a=2', 'text/plain;b="x;y";a=1;a=2'),
+  uploadType("text/plain; title*0=a; title*1=b", "text/plain;title*0=a;title*1=b"),
+  uploadType('text/plain; q="a\\"b"', 'text/plain;q="a\\"b"'),
+  uploadType(" text/plain ", "text/plain"),
+  uploadType("text/plain;"),
+  uploadType("text/plain; charset"),
+  uploadType("text/plain; a=b c"),
+  uploadType('text/plain; a="b'),
+  uploadType("text /plain"),
+  uploadType("text/plain/x"),
+  uploadType("text"),
+  uploadType(" "),
+  uploadType('text/plain; name="café"'),
+  uploadName("", "reject"),
+  {
+    name: "uploadItemFile media type empty", operationId: "uploadItemFile", expect: "reject",
+    mcp: { fileBase64: uploadBytes, fileName: "note.txt", contentType: "" }, cli: ["--file", UPLOAD, "--filename", "note.txt", "--content-type", ""],
+  },
+  renamed("...", "accept"),
+  renamed(".hidden", "accept"),
+  renamed("é".repeat(127), "accept"),
+  renamed("résumé 日本語 \u{1F600}.txt", "accept", "with accented, CJK and astral characters"),
+  renamed(`${"é".repeat(127)}a`, "accept", "of 255 UTF-8 bytes in 128 characters"),
+  renamed("é".repeat(128), "reject", "of 256 UTF-8 bytes in 128 characters"),
+  renamed("a".repeat(255), "accept", "of 255 ASCII characters"),
+  renamed(".", "reject"),
+  renamed("..", "reject"),
+  renamed("a/b", "reject"),
+  renamed("/", "reject"),
+  renamed("a\\b", "reject"),
+  renamed("a\u0001b", "reject"),
+  renamed("a\nb", "reject"),
+  renamed("a\u007fb", "reject", "with U+007F"),
+  renamed("a\u009fb", "reject", "with U+009F"),
+  renamed(`a${String.fromCodePoint(0xa0)}b`, "accept", "with a no-break space"),
+  emptyEntry("listUsers", "emails", differs("empty entry in a list of strings"), { query: ["emails="] }),
+  emptyEntry("listItems", "expand", "reject"),
+  ...UNICODE_PROBES,
+  ...BODY_PROBES,
+  ...TEXT_PROBES,
+];
+
+test("every stated difference between raw CLI and raw MCP belongs to a declared class", () => {
+  const rows = Object.fromEntries(Object.keys(STATED_DIFFERENCES).map((name) => [name, []]));
+  for (const probe of DECISION_PROBES) {
+    if (typeof probe.expect === "string") {
+      assert.ok(["accept", "reject"].includes(probe.expect), probe.name);
+      assert.notEqual(typeof probe.wireText, "object", `${probe.name} states two texts without a class`);
+      continue;
+    }
+    const stated = STATED_DIFFERENCES[probe.expect.differs];
+    assert.ok(stated, `${probe.name} names no declared class`);
+    assert.equal(typeof probe.wireText === "object", TEXT_CLASSES.includes(probe.expect.differs), `${probe.name} states two texts exactly when its class is a text class`);
+    assert.ok(stated.holds(probe), `${probe.name} is not a case of "${probe.expect.differs}"`);
+    rows[probe.expect.differs].push(probe.name);
+  }
+  assert.deepEqual(rows, {
+    "integer beyond 2^53 - 1": [
+      "moveItemToGroup itemGroupId 2^53 as a JSON number",
+      "moveItemToGroup itemGroupId 9007199254740993 as a JSON number",
+      "overrideSubscriptions userIds 2^53 as a JSON number",
+      "overrideSubscriptions userIds 9007199254740993 as a JSON number",
+      "overrideSubscriptions userIds a safe ID beside 9007199254740993 as a JSON number",
+      "updateItemField value 9007199254740993",
+      "updateItemField value 2^53",
+      "updateItemField value the int64 maximum",
+      "updateItemField value -9007199254740993",
+      "updateItemField value 1e21",
+      "updateItemField value 9007199254740993.0",
+      "updateItemField value 9007199254740993 inside an array",
+      "updateItemField value 9007199254740993 inside an object",
+      "updateItemFields a field set to 9007199254740993",
+      "updateItemFields a field holding 1e21 three levels down",
+      "createItem a property holding 9007199254740993 beside the title",
+    ],
+    "own __proto__ key": [
+      "updateItemFields a field named __proto__",
+      "updateItemFields a field named __proto__ beside a valid one",
+      "updateItemField __proto__ beside value",
+      "updateItemField __proto__ inside the value",
+      "updateItemField __proto__ inside an array element of the value",
+      "createItem __proto__ beside the title",
+    ],
+    "repeated object key": [
+      "updateItemFields one field stated twice",
+      "updateItemField a key stated twice inside the value",
+    ],
+    "nesting above 128 levels": ["updateItemField nested 129 levels"],
+    "body above 16 MiB": ["updateItemField a body of 16 MiB and one byte"],
+    "number spelling": [
+      "updateItemField value 1.0 as a JSON number",
+      "updateItemField value 1E2 as a JSON number",
+      "updateItemField value 100.00 as a JSON number",
+      "updateItemField value -0 as a JSON number",
+      "updateItemField value 1.50 as a JSON number",
+      "updateItemField value [1.0,2.50] as a JSON number",
+    ],
+    "digits a double drops": [
+      "updateItemField value 0.12345678901234567890123 as a JSON number",
+      "updateItemField value 1.0000000000000000001 as a JSON number",
+      "updateItemField value 1e-400 as a JSON number",
+      "updateItemField value 4.9406564584124654e-324 as a JSON number",
+      "updateItemField value [1,0.30000000000000000000001] as a JSON number",
+    ],
+    "string escape": ["updateItemField a string with <, >, & and the line separators"],
+    "object key order": [
+      "updateItemField keys out of order, written with whitespace",
+      "updateItemFields fields out of order",
+    ],
+    "capital letters in a media type parameter": [
+      'uploadItemFile media type "text/plain; name=\\"Report.PDF\\""',
+      'uploadItemFile media type "text/plain; charset=UTF-8"',
+    ],
+    "empty entry in a list of strings": ["listUsers emails with one empty entry"],
+  });
+
+  const readme = readFileSync(join(root, "cli/README.md"), "utf8").replace(/\s+/g, " ");
+  for (const [name, stated] of Object.entries(STATED_DIFFERENCES)) {
+    assert.ok(stated.reason.length > 0 && typeof stated.holds === "function", name);
+    assert.ok(["accept", "reject"].includes(stated.decisions.mcp) && ["accept", "reject"].includes(stated.decisions.cli), name);
+    assert.ok(readme.includes(stated.readme), `cli/README.md does not state "${stated.readme}"`);
+  }
+  const listed = readme.match(/states every case in which the two differ: (.*?)\. In every other row/);
+  assert.ok(listed, "cli/README.md lists the stated differences");
+  assert.equal(listed[1].split("; ").length, Object.keys(STATED_DIFFERENCES).length, "cli/README.md lists one case per class");
+});
+
+function pathParameterNames(operationId) {
+  return (metadata.operations.find((candidate) => candidate.operationId === operationId).parameters ?? [])
+    .filter((parameter) => parameter.in === "path").map((parameter) => parameter.name);
+}
+
+async function decideMcp(op, input) {
+  const before = mcpStore.length;
+  const path = Object.fromEntries(pathParameterNames(op.operationId).map((name) => [name, ID[name]]));
+  const response = await mcpClient.callTool({ name: op.mcpName, arguments: { ...path, ...input } });
+  return {
+    decision: response.isError === true ? "reject" : "accept", requests: mcpStore.slice(before).map(dissect), texts: mcpStore.slice(before).map((request) => request.text),
+    said: JSON.stringify(response.structuredContent ?? response.content),
+  };
+}
+
+async function decideCli(op, flags) {
+  const before = cliStore.length;
+  const path = pathParameterNames(op.operationId).flatMap((name) => [`--${camelToKebab(name)}`, String(ID[name])]);
+  const bodyPath = join(tmpDir, "body.json");
+  const args = ["--api-key", "ci-stub", "--server-url", cliBase, "raw", op.cliCmd, ...path, ...flags.map((value) => {
+    if (value === UPLOAD) return uploadPath;
+    if (typeof value === "string") return value;
+    writeFileSync(bodyPath, value.file);
+    return `@${bodyPath}`;
+  })];
+  const { confirmation } = metadata.operations.find((candidate) => candidate.operationId === op.operationId);
+  if (confirmation === "destructive") args.push("--confirm");
+  let exitCode = 0;
+  try {
+    await execFileAsync(binPath, args, { env: { ...process.env, PLAKY115_API_KEY: "", PLAKY115_API_KEY_AUTH: "" } });
+  } catch (error) {
+    exitCode = error.code;
+  }
+  return { decision: exitCode === 0 ? "accept" : "reject", exitCode, requests: cliStore.slice(before).map(dissect), texts: cliStore.slice(before).map((request) => request.text) };
+}
+
+describe("raw CLI and raw MCP reach the same decision", () => {
+  before(startCliRecorder);
+  for (const probe of DECISION_PROBES) {
+    test(probe.name, async () => {
+      const op = operations.find((candidate) => candidate.operationId === probe.operationId);
+      const mcp = await decideMcp(op, probe.mcp);
+      const cli = await decideCli(op, probe.cli);
+      const expected = typeof probe.expect === "string" ? { mcp: probe.expect, cli: probe.expect } : STATED_DIFFERENCES[probe.expect.differs].decisions;
+      assert.deepEqual({ mcp: mcp.decision, cli: cli.decision }, expected);
+      const { mcpSays } = STATED_DIFFERENCES[probe.expect.differs] ?? {};
+      if (mcpSays) assert.match(mcp.said, mcpSays);
+      const sameNumbers = ["number spelling", "digits a double drops"].includes(probe.expect.differs);
+      const sent = (request) => sameNumbers ? { ...request, body: JSON.parse(JSON.stringify(request.body)) }
+        : probe.contentType ? { ...request, body: { ...request.body, contentType: undefined } } : request;
+      for (const [surface, result] of [["MCP", mcp], ["CLI", cli]]) {
+        assert.equal(result.requests.length, result.decision === "accept" ? 1 : 0,
+          `${surface} ${result.decision} with ${result.requests.length} upstream requests`);
+      }
+      if (cli.decision === "reject") assert.equal(cli.exitCode, 1, "a CLI validation failure exits 1");
+      if (cli.decision === "accept" && mcp.decision === "accept") {
+        assert.deepEqual(sent(cli.requests[0]), sent(mcp.requests[0]));
+        if (cli.texts[0] !== undefined || mcp.texts[0] !== undefined) {
+          if (TEXT_CLASSES.includes(probe.expect.differs)) assert.equal(typeof probe.wireText, "object", "a row of a text class states both texts");
+          else assert.equal(sortKeys(cli.texts[0]), sortKeys(mcp.texts[0]), "the two surfaces send different JSON text for the same value");
+        }
+      }
+      if (probe.wire !== undefined) {
+        for (const result of [mcp, cli]) {
+          if (result.decision === "accept") assert.deepEqual(result.requests[0].body, probe.wire);
+        }
+      }
+      if (probe.query !== undefined) {
+        for (const result of [mcp, cli]) {
+          if (result.decision === "accept") assert.deepEqual(result.requests[0].queryPairs, probe.query);
+        }
+      }
+      if (probe.contentType !== undefined) {
+        assert.deepEqual({ mcp: mcp.requests[0].body.contentType, cli: cli.requests[0].body.contentType }, probe.contentType);
+      }
+      if (probe.disposition !== undefined) {
+        assert.deepEqual({ mcp: mcp.requests[0].body.disposition, cli: cli.requests[0].body.disposition },
+          { mcp: probe.disposition, cli: probe.disposition });
+      }
+      if (probe.wireText !== undefined) {
+        const one = (result) => result.decision === "accept" ? probe.wireText : undefined;
+        assert.deepEqual({ mcp: mcp.texts[0], cli: cli.texts[0] },
+          typeof probe.wireText === "string" ? { mcp: one(mcp), cli: one(cli) } : probe.wireText);
+      }
+    });
+  }
+});
+
+defineCsvParity({ start: startCliRecorder, sdk: () => sdkModule, fetch: () => savedFetch, bin: () => binPath });
+defineFieldParity({ start: startCliRecorder, sdk: () => sdkModule, bin: () => binPath });
+
 for (const [surface, capture] of [["SDK", captureSdk], ["MCP", captureMcp], ["CLI", captureCli]]) {
   describe(`${surface} wire parity`, () => {
     if (surface === "CLI") before(startCliRecorder);
+    if (surface !== "SDK") {
+      test("raw query values outside the documented schema fail before dispatch", async () => {
+        for (const [operationId, name, value] of UNDOCUMENTED_QUERY_VALUES) {
+          await rejectsBeforeDispatch(surface, operations.find((op) => op.operationId === operationId), name, value);
+        }
+      });
+    }
     for (const op of operations) {
       test(op.operationId, async () => {
         const request = await capture(op);
@@ -495,7 +1256,7 @@ for (const [surface, capture] of [["SDK", captureSdk], ["MCP", captureMcp], ["CL
         assert.equal(request.bodyKind, op.requestKind);
         if (op.requestKind === "multipart") {
           assert.deepEqual(request.body, {
-            partName: "file", fileName: "parity.txt", contentType: "text/plain", size: 6,
+            partName: "file", fileName: "parity.txt", disposition: 'form-data; name="file"; filename="parity.txt"', contentType: "text/plain", size: 6,
             sha256: createHash("sha256").update("parity").digest("hex"),
           });
         } else {

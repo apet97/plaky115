@@ -8,9 +8,11 @@ import (
 
 func newDeleteItemFileCmd(getClient ClientFactory) *cobra.Command {
 	cmd := &cobra.Command{
-		Use:   "delete-item-file",
-		Short: "Delete an item file",
-		Args:  cobra.NoArgs,
+		Use:         "delete-item-file",
+		Short:       "Delete an item file",
+		Long:        "Delete one Plaky item file by ID.",
+		Annotations: map[string]string{"plaky115.operations": "deleteItemFile"},
+		Args:        cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ctx := cmd.Context()
 			return plakydx.RunDeleteItemFile(ctx, cmd, getClient)
@@ -21,5 +23,6 @@ func newDeleteItemFileCmd(getClient ClientFactory) *cobra.Command {
 	cmd.Flags().String("item-id", "", "Represents unique board identifier across the system. (required)")
 	cmd.Flags().String("item-file-id", "", "Represents unique item file identifier across the system. (required)")
 	cmd.Flags().Bool("confirm", false, "Confirm execution of this destructive raw operation")
+	plakydx.RequireFlags(cmd, "space-id", "board-id", "item-id", "item-file-id", "confirm")
 	return cmd
 }

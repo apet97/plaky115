@@ -80,7 +80,7 @@ export async function readPagedChunk<T>(fetcher: PageFetcher<T>, options: ChunkO
     const rawPage = await fetcher({ page, pageSize });
     const checked = assertPagedResult<T>(rawPage, "boundedChunk");
     if (index > checked.data.length) {
-      throw new PlakyResponseContractError("boundedChunk", "/data", { cause: rawPage });
+      throw new PlakyResponseContractError("boundedChunk", "/data");
     }
 
     for (; index < checked.data.length; index++) {

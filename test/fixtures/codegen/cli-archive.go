@@ -8,9 +8,11 @@ import (
 
 func newArchiveWidgetCmd(getClient ClientFactory) *cobra.Command {
 	cmd := &cobra.Command{
-		Use:   "archive-widget",
-		Short: "archiveWidget fixture",
-		Args:  cobra.NoArgs,
+		Use:         "archive-widget",
+		Short:       "archiveWidget fixture",
+		Long:        "archiveWidget fixture description.",
+		Annotations: map[string]string{"plaky115.operations": "archiveWidget"},
+		Args:        cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ctx := cmd.Context()
 			return plakydx.RunArchiveWidget(ctx, cmd, getClient)
@@ -18,5 +20,6 @@ func newArchiveWidgetCmd(getClient ClientFactory) *cobra.Command {
 	}
 	cmd.Flags().String("widget-id", "", "Widget identifier. (required)")
 	cmd.Flags().Bool("confirm", false, "Confirm execution of this destructive raw operation")
+	plakydx.RequireFlags(cmd, "widget-id", "confirm")
 	return cmd
 }

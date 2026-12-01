@@ -8,16 +8,19 @@ import (
 
 func newListBoardsCmd(getClient ClientFactory) *cobra.Command {
 	cmd := &cobra.Command{
-		Use:   "list-boards",
-		Short: "List space boards",
-		Args:  cobra.NoArgs,
+		Use:         "list-boards",
+		Short:       "List space boards",
+		Long:        "List boards in a Plaky space. The API rejected pageSize above 1000 on 2026-11-29.",
+		Annotations: map[string]string{"plaky115.operations": "listBoards"},
+		Args:        cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ctx := cmd.Context()
 			return plakydx.RunListBoards(ctx, cmd, getClient)
 		},
 	}
 	cmd.Flags().String("space-id", "", "Represents unique space identifier across the system. (required)")
-	cmd.Flags().Int("page", 0, "Page number.")
-	cmd.Flags().Int("page-size", 0, "Page size.")
+	cmd.Flags().Var(plakydx.DecimalInt(), "page", "Page number.")
+	cmd.Flags().Var(plakydx.DecimalInt(), "page-size", "Page size.")
+	plakydx.RequireFlags(cmd, "space-id")
 	return cmd
 }

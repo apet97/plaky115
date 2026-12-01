@@ -91,9 +91,13 @@ func newItemGroupsCreateCommand(getClient clientFactory) *cobra.Command {
 			ranking, _ := cmd.Flags().GetString("ranking")
 			idempotencyKey, _ := cmd.Flags().GetString("idempotency-key")
 			dryRun, _ := cmd.Flags().GetBool("dry-run")
-			body := map[string]any{"title": title, "color": color}
+			fields := map[string]any{"title": title, "color": color}
 			if ranking != "" {
-				body["ranking"] = ranking
+				fields["ranking"] = ranking
+			}
+			body, err := plakysdk.CreateItemGroupBody.Normalize(fields)
+			if err != nil {
+				return err
 			}
 			payload := map[string]any{"spaceId": spaceID, "boardId": boardID, "body": body}
 			if dryRun {
@@ -117,7 +121,7 @@ func newItemGroupsCreateCommand(getClient clientFactory) *cobra.Command {
 	cmd.Flags().String("title", "", "Item group title (required)")
 	cmd.Flags().String("color", "", "Item group color (required)")
 	cmd.Flags().String("ranking", "", "Optional item group ranking")
-	cmd.Flags().String("idempotency-key", "", "Optional Idempotency-Key header")
+	cmd.Flags().String("idempotency-key", "", idempotencyKeyHelp)
 	cmd.Flags().Bool("dry-run", false, "Print the plan without calling the API")
 	markRequired(cmd, "space-id", "board-id", "title", "color")
 	return cmd

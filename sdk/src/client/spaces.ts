@@ -42,7 +42,7 @@ export class SpacesResource {
 
   get(spaceId: SpaceId | string | number, options?: ResourceRequestOverrides): Promise<SpaceShape>;
   get(params: SpaceGetParams, options?: ResourceRequestOverrides): Promise<SpaceShape>;
-  get(spaceIdOrParams: SpaceId | string | number | SpaceGetParams, options?: ResourceRequestOverrides): Promise<SpaceShape> {
+  async get(spaceIdOrParams: SpaceId | string | number | SpaceGetParams, options?: ResourceRequestOverrides): Promise<SpaceShape> {
     const params = isSpaceGetParams(spaceIdOrParams) ? spaceIdOrParams : { spaceId: spaceIdOrParams };
     const { spaceId, ...query } = params;
     return requestObject<SpaceShape>(

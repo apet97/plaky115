@@ -1,12 +1,14 @@
 import { PlakyError, PlakyReadOnlyError, PlakyUnexpectedStatusError, PlakyAbortError, PlakyConnectionError, PlakyDecodeError, PlakyResponseTooLargeError, PlakyTimeoutError, classify } from "./errors.js";
-import { buildHeaders, buildUrl, serializeBody } from "./internal/request-builders.js";
+import { assertDispatchableHeaders, buildHeaders, buildUrl, serializeBody } from "./internal/request-builders.js";
 import { onDispatchPhase, requestFailures, attemptError, createAttemptDeadline, doFetch, getFetch, withAttemptDeadline, type AttemptDeadline } from "./internal/fetcher.js";
 import { assertCreatedId, getRequestId, parseErrorBody, parseResponse } from "./internal/responses.js";
 import { canRetry, canRetryError, parseRetryAfter, retryDelay, shouldRetryResponse } from "./internal/retry-policy.js";
 import type { Interceptors } from "./interceptors.js";
+import { delay, type Pace } from "./internal/pacing.js";
 import type { RateLimitSink } from "./rate-limit.js";
 import type { ApiKeyProvider, FetchLike, HeaderProvider, PlakyApiResponse, QueryParams, ResponseType } from "./types.js";
 import { assertTrustedRequestURL, validateRequestOptions } from "./internal/validation.js";
+import { holdApiKeys, type ApiKeyHold } from "./internal/secrets.js";
 
 export { mergeHeadersInto, resolveHeaders } from "./internal/request-builders.js";
 
@@ -14,9 +16,9 @@ export type RawRequest = {
   method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
   path: string;
   query?: QueryParams | undefined;
-  sensitiveOutput?: boolean;
-  requireCreatedId?: boolean;
-  expectedStatuses?: readonly number[];
+  sensitiveOutput?: boolean | undefined;
+  requireCreatedId?: boolean | undefined;
+  expectedStatuses?: readonly number[] | undefined;
   queryArrayFormat?: Readonly<Record<string, "comma" | "repeat">> | undefined;
   body?: unknown;
   operationId?: string | undefined;
@@ -37,6 +39,8 @@ export type PlakyRequestOptions = {
   interceptors?: Interceptors | undefined;
   signal?: AbortSignal | undefined;
   rateLimitSink?: RateLimitSink | undefined;
+  pace?: Pace | undefined;
+  /** Sent as the `Idempotency-Key` header. Plaky was observed not to deduplicate on it, and no write is ever retried. */
   idempotencyKey?: string | undefined;
   userAgent?: string | undefined;
   responseType?: ResponseType | undefined;
@@ -48,21 +52,37 @@ export async function request<T>(req: RawRequest, opts: PlakyRequestOptions): Pr
 }
 
 export async function requestWithResponse<T>(req: RawRequest, opts: PlakyRequestOptions): Promise<PlakyApiResponse<T>> {
+  const keys = holdApiKeys();
+  try {
+    return await send<T>(req, opts, keys);
+  } finally {
+    keys.release();
+  }
+}
+
+async function send<T>(given: RawRequest, opts: PlakyRequestOptions, keys: ApiKeyHold): Promise<PlakyApiResponse<T>> {
   opts[onDispatchPhase]?.("preflight");
   const validated = validateRequestOptions(opts);
   const fetchFn = getFetch(opts.fetch);
+  const req = readRequest(given);
   const operationId = req.operationId ?? `${req.method} ${req.path}`;
   const originalMethod = req.method;
   const readOnly = opts.readOnly;
+  let message: { url: string; body: ReturnType<typeof serializeBody> } | undefined;
 
   for (let attempt = 0; ; attempt++) {
-    const deadline = createAttemptDeadline(opts.signal, validated.timeoutMs);
+    let deadline: AttemptDeadline | undefined;
     let effectiveMethod: string = originalMethod;
     let status: number | undefined;
     try {
-      const url = buildUrl(validated.serverURL, req.path, req.query, req.queryArrayFormat);
-      const headers = await withAttemptDeadline(deadline, Promise.resolve().then(() => buildHeaders(req, opts)));
-      const body = serializeBody(req.body, headers, req.operationId);
+      const { url, body } = message ??= {
+        url: buildUrl(validated.serverURL, req.path, req.query, req.queryArrayFormat),
+        body: serializeBody(req.body, req.operationId),
+      };
+      const turn = opts.pace?.(opts.signal);
+      if (turn) await turn;
+      deadline = createAttemptDeadline(opts.signal, validated.timeoutMs);
+      const headers = await withAttemptDeadline(deadline, Promise.resolve().then(() => buildHeaders(req, opts, keys)));
       const init: RequestInit = { method: originalMethod, headers, signal: deadline.signal };
 
       if (body !== undefined) init.body = body;
@@ -81,6 +101,7 @@ export async function requestWithResponse<T>(req: RawRequest, opts: PlakyRequest
       effectiveMethod = method;
       if (readOnly && method !== "GET") throw new PlakyReadOnlyError("Read-only requests require an effective GET method.");
       if (method !== originalMethod) throw new PlakyError("Request interceptor cannot change HTTP method.");
+      assertDispatchableHeaders(finalInit);
       const maxRetries = canRetry({ method: originalMethod }, opts, method) ? validated.maxRetries : 0;
 
       let response: Response;
@@ -225,37 +246,18 @@ export async function requestWithResponse<T>(req: RawRequest, opts: PlakyRequest
       requestFailures.set(error, { method, ...(status === undefined ? {} : { status }) });
       throw error;
     } finally {
-      deadline.dispose();
+      deadline?.dispose();
     }
   }
+}
+
+function readRequest(
+  { method, path, query, queryArrayFormat, body, operationId, responseType, expectedStatuses, requireCreatedId, sensitiveOutput }: RawRequest,
+): RawRequest {
+  return { method, path, query, queryArrayFormat, body, operationId, responseType, expectedStatuses, requireCreatedId, sensitiveOutput };
 }
 
 async function cancelRetryBody(response: Response, deadline: AttemptDeadline): Promise<void> {
   if (!response.body) return;
   await withAttemptDeadline(deadline, response.body.cancel());
-}
-
-function delay(ms: number, signal?: AbortSignal): Promise<void> {
-  if (signal?.aborted) return Promise.reject(new PlakyAbortError("Request was aborted."));
-
-  return new Promise((resolve, reject) => {
-    let timeout: ReturnType<typeof setTimeout> | undefined;
-
-    const cleanup = () => {
-      if (timeout) clearTimeout(timeout);
-      signal?.removeEventListener("abort", onAbort);
-    };
-
-    const onAbort = () => {
-      cleanup();
-      reject(new PlakyAbortError("Request was aborted."));
-    };
-
-    timeout = setTimeout(() => {
-      cleanup();
-      resolve();
-    }, ms);
-
-    signal?.addEventListener("abort", onAbort, { once: true });
-  });
 }

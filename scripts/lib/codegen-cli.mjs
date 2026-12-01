@@ -1,9 +1,69 @@
 import { spawnSync } from "node:child_process";
-import { describeOperation } from "./codegen-common.mjs";
+import { assertRequestDescriptorKeys, describeOperation } from "./codegen-common.mjs";
+
+const idempotencyKeyHelp = "Forwarded as the Idempotency-Key header. Printable ASCII only (U+0020 to U+007E). Plaky was observed not to deduplicate on it (2026-11-29). The CLI never retries a write.";
+
+function describeForCli(op) {
+  assertRequestDescriptorKeys(op, "cli");
+  const descriptor = describeOperation(op);
+  for (const parameter of [...descriptor.pathParameters, ...descriptor.queryParameters]) assertParameter(op, parameter);
+  return descriptor;
+}
+
+const parameterKeys = new Set(["name", "in", "required", "description", "schema", "style", "explode"]);
+const ignoredSchemaKeywords = ["default"];
+
+function enforcedSchemaKeywords(parameter) {
+  const { schema } = parameter;
+  if (parameter.in === "path") return schema.type === "integer" ? ["format"] : [];
+  switch (schema.type) {
+    case "string": return ["enum"];
+    case "integer": return schema.format === "int64" ? ["format"] : ["format", "minimum", "maximum"];
+    case "array": return parameter.explode === false ? ["items"] : ["items", "uniqueItems"];
+    default: return [];
+  }
+}
+
+function assertParameter(op, parameter) {
+  const fail = (reason) => {
+    throw new Error(`${op.operationId}: ${parameter.in} parameter ${parameter.name} ${reason}`);
+  };
+  const unenforced = (what) => fail(`${what}, which the generated Go does not enforce; implement it in scripts/lib/codegen-cli.mjs before generating`);
+  const stringList = (values) => Array.isArray(values) && values.length > 0 && new Set(values).size === values.length
+    && values.every((value) => typeof value === "string");
+  for (const key of Object.keys(parameter)) {
+    if (!parameterKeys.has(key)) unenforced(`has the key ${key}`);
+  }
+  const schema = parameter.schema ?? {};
+  const allowed = new Set(["type", ...enforcedSchemaKeywords(parameter), ...ignoredSchemaKeywords]);
+  for (const key of Object.keys(schema)) {
+    if (!allowed.has(key)) unenforced(`uses the schema keyword ${key}`);
+  }
+  if (parameter.in === "path") {
+    if (schema.type !== "string" && !isInt64(parameter)) fail("is neither a string nor an int64");
+    if (parameter.required !== true) fail("is not required");
+    return;
+  }
+  if (schema.type === "integer" && !["int32", "int64", undefined].includes(schema.format)) fail(`has the integer format ${schema.format}`);
+  for (const bound of ["minimum", "maximum"]) {
+    if (schema[bound] !== undefined && !Number.isSafeInteger(schema[bound])) fail(`has a ${bound} that is not an integer`);
+  }
+  if (schema.uniqueItems !== undefined && typeof schema.uniqueItems !== "boolean") fail("has a uniqueItems that is not a boolean");
+  if (schema.type === "array") {
+    for (const key of Object.keys(schema.items ?? {})) {
+      if (key !== "type" && key !== "enum") unenforced(`uses the items keyword ${key}`);
+    }
+  }
+  const values = schema.enum ?? schema.items?.enum;
+  if (values !== undefined && !stringList(values)) fail("has an enum that is not a list of distinct strings");
+}
 
 export function buildCobraCommand(op) {
-  const descriptor = describeOperation(op);
+  const descriptor = describeForCli(op);
   const { pathParameters, queryParameters } = descriptor;
+  if (typeof op.description !== "string" || op.description.trim() === "") {
+    throw new Error(`${op.operationId}: description must be a non-empty string`);
+  }
   const useSlug = goSlug(op.operationId);
   const fnName = `new${cap(op.operationId)}Cmd`;
   const lines = [];
@@ -19,11 +79,10 @@ export function buildCobraCommand(op) {
   lines.push(`\tcmd := &cobra.Command{`);
   lines.push(`\t\tUse:   ${JSON.stringify(useSlug)},`);
   lines.push(`\t\tShort: ${JSON.stringify(op.summary ?? op.operationId)},`);
-  if (descriptor.requestKind === "json") {
-    lines.push(`\t\tAnnotations: map[string]string{"plaky115.stdin-consumer": "body"},`);
-  } else if (descriptor.requestKind === "multipart") {
-    lines.push(`\t\tAnnotations: map[string]string{"plaky115.stdin-consumer": "file"},`);
-  }
+  lines.push(`\t\tLong:  ${JSON.stringify(op.description)},`);
+  const stdinConsumer = { json: "body", multipart: "file" }[descriptor.requestKind];
+  const stdinAnnotation = stdinConsumer ? `, "plaky115.stdin-consumer": ${JSON.stringify(stdinConsumer)}` : "";
+  lines.push(`\t\tAnnotations: map[string]string{"plaky115.operations": ${JSON.stringify(op.operationId)}${stdinAnnotation}},`);
   lines.push(`\t\tArgs:  cobra.NoArgs,`);
   lines.push(`\t\tRunE: func(cmd *cobra.Command, args []string) error {`);
 	lines.push(`\t\t\tctx := cmd.Context()`);
@@ -35,6 +94,9 @@ export function buildCobraCommand(op) {
   }
   for (const parameter of queryParameters) {
     lines.push(cobraFlagLine(parameter));
+    if (admitsEmptyString(parameter)) {
+      lines.push(`\t_ = cmd.Flags().SetAnnotation(${JSON.stringify(flagFor(parameter.name))}, plakydx.EmptyValueAllowed, []string{"true"})`);
+    }
   }
   if (descriptor.requestKind === "json") {
     const required = op.request.required ? " (required)" : "";
@@ -45,15 +107,27 @@ export function buildCobraCommand(op) {
     lines.push(`\tcmd.Flags().String("content-type", "", "Optional file media type, such as application/pdf")`);
   }
   if (descriptor.acceptsIdempotencyKey) {
-    lines.push(`\tcmd.Flags().String("idempotency-key", "", "Optional Idempotency-Key header. This write is sent once.")`);
+    lines.push(`\tcmd.Flags().String("idempotency-key", "", ${JSON.stringify(idempotencyKeyHelp)})`);
   }
   if (op.confirmation === "destructive") {
     lines.push(`\tcmd.Flags().Bool("confirm", false, "Confirm execution of this destructive raw operation")`);
+  }
+  const requiredFlags = [...pathParameters, ...queryParameters].filter(({ required }) => required).map(({ name }) => flagFor(name));
+  if (stdinConsumer && op.request.required) requiredFlags.push(stdinConsumer);
+  if (op.confirmation === "destructive") requiredFlags.push("confirm");
+  if (requiredFlags.length) lines.push(`\tplakydx.RequireFlags(cmd, ${requiredFlags.map((name) => JSON.stringify(name)).join(", ")})`);
+  for (const { name, schema } of queryParameters) {
+    const values = schema.enum ?? schema.items?.enum;
+    if (values) lines.push(`\tplakydx.FlagValues(cmd, ${[flagFor(name), ...values].map((value) => JSON.stringify(value)).join(", ")})`);
   }
   lines.push(`\treturn cmd`);
   lines.push(`}`);
   lines.push(``);
   return formatGo(lines.join("\n"));
+}
+
+function operationEffect({ scopes }) {
+  return scopes.includes("destructive") ? "destructive" : scopes.includes("write") ? "write" : "read";
 }
 
 export function buildRawRoot(ops) {
@@ -69,7 +143,12 @@ export function buildRawRoot(ops) {
   lines.push(`type ClientFactory func(*cobra.Command) (*plakysdk.Client, error)`);
   lines.push(``);
   lines.push(`func NewRawRoot(getClient ClientFactory) *cobra.Command {`);
-  lines.push(`\troot := &cobra.Command{Use: "raw", Short: "Direct Plaky API operations (one command per OpenAPI operation)."}`);
+  lines.push(`\troot := &cobra.Command{`);
+  lines.push(`\t\tUse: "raw",`);
+  lines.push(`\t\tShort: "Direct Plaky API operations (one command per OpenAPI operation).",`);
+  lines.push(`\t\tArgs: cobra.NoArgs,`);
+  lines.push(`\t\tRunE: func(cmd *cobra.Command, _ []string) error { return cmd.Help() },`);
+  lines.push(`\t}`);
   for (const op of ops) lines.push(`\troot.AddCommand(new${cap(op.operationId)}Cmd(getClient))`);
   lines.push(`\treturn root`);
   lines.push(`}`);
@@ -82,25 +161,34 @@ export function buildGoOperations(ops) {
   lines.push(`// AUTO-GENERATED. Source: openapi/plaky115-operation-metadata.json`);
   lines.push(`package plakysdk`);
   lines.push(``);
-  const descriptors = ops.map(describeOperation);
+  const descriptors = ops.map((op) => describeForCli(op));
   const queries = descriptors.flatMap(({ queryParameters }) => queryParameters);
   const hasPath = descriptors.some(({ pathParameters }) => pathParameters.length > 0);
   lines.push(`import (`);
   if (ops.length) lines.push(`\t"context"`);
-  const validatesPathOrResponse = descriptors.some(({ pathParameters, optionalArrayProperties }) =>
-    pathParameters.some(parameter => !isInt64(parameter)) || optionalArrayProperties.length > 0);
-  const formatsQuery = queries.some(({ schema }) => schema.enum || schema.uniqueItems || ["integer", "boolean", "number"].includes(schema.type));
-  if (validatesPathOrResponse || formatsQuery) lines.push(`\t"fmt"`);
+  const validatesPath = descriptors.some(({ pathParameters }) => pathParameters.some(parameter => !isInt64(parameter)));
+  const formatsQuery = queries.some(({ schema, required }) => schema.enum || schema.uniqueItems || schema.items?.enum || ["integer", "boolean", "number"].includes(schema.type) || required && schema.type === "array");
+  if (validatesPath || formatsQuery) lines.push(`\t"fmt"`);
   if (hasPath || queries.length) lines.push(`\t"net/url"`);
   if (hasPath || queries.some((p) => p.schema.type === "array" && p.explode === false)) lines.push(`\t"strings"`);
   lines.push(`)`);
   lines.push(``);
+  lines.push(`var Operations = map[string]Operation{`);
   for (const op of ops) {
-    const descriptor = describeOperation(op);
+    const facts = [op.operationId, op.method, op.path, operationEffect(op)].map((value) => JSON.stringify(value));
+    lines.push(`\t${facts[0]}: {Method: ${facts[1]}, Path: ${facts[2]}, Effect: ${facts[3]}},`);
+  }
+  lines.push(`}`, ``);
+  for (const op of ops) {
+    const descriptor = describeForCli(op);
     const { pathParameters, queryParameters } = descriptor;
     const hasQuery = queryParameters.length > 0;
     const fn = cap(op.operationId);
     const returnType = descriptor.isVoid ? "error" : "(any, error)";
+    if (descriptor.requestKind === "json") lines.push(...goBodySchema(op, descriptor), ``);
+    for (const name of bodyPropertyDescriptors) {
+      if (descriptor.requestKind !== "json" && op.request?.[name] !== undefined) throw new Error(`${op.operationId}: request.${name} needs a JSON object body`);
+    }
     lines.push(`func (c *Client) ${fn}(ctx context.Context, opts ${fn}Options) ${returnType} {`);
     for (const parameter of pathParameters.filter(isInt64)) {
       lines.push(`\tif _, err := CanonicalInt64ID(opts.${cap(parameter.name)}); err != nil {`);
@@ -112,7 +200,8 @@ export function buildGoOperations(ops) {
       lines.push(`  switch ${field} { case "", ".", "..": ${goErrorReturn(descriptor, `fmt.Errorf("invalid ${parameter.name} path segment")`)} }`);
     }
     for (const parameter of queryParameters) {
-      lines.push(...queryValidation(parameter, `opts.${cap(parameter.name)}`, descriptor));
+      lines.push(...goRequiredQueryLines(op, descriptor, parameter));
+      lines.push(...optionValidation(parameter, descriptor));
       lines.push(...goIntegerBoundsLines(op, descriptor, parameter));
     }
     lines.push(`\tpath := ${formatGoPath(op.path, pathParameters.map(({ name }) => name))}`);
@@ -123,8 +212,8 @@ export function buildGoOperations(ops) {
     lines.push(`\treq := Request{Method: ${JSON.stringify(op.method)}, Path: path, ExpectedStatuses: []int{${descriptor.expectedStatuses.join(", ")}}${op.sensitiveOutput ? ", SensitiveOutput: true" : ""}}`);
     if (hasQuery) lines.push(`\treq.Query = query`);
     if (descriptor.requestKind === "json") {
-      lines.push(`\tjsonBody := opts.JSONBody`);
-      lines.push(`\tif err := ValidateJSONBody(jsonBody, ${op.request.required === true}${goStringArguments(descriptor.requestRequiredProperties)}); err != nil {`);
+      lines.push(`\tjsonBody, err := ${cap(op.operationId)}Body.Normalize(opts.JSONBody)`);
+      lines.push(`\tif err != nil {`);
       lines.push(`\t\t${goErrorReturn(descriptor, "err")}`);
       lines.push(`\t}`);
       lines.push(`\treq.JSONBody = jsonBody`);
@@ -142,10 +231,9 @@ export function buildGoOperations(ops) {
       lines.push(`\t\treturn nil, err`);
       lines.push(`\t}`);
       if (descriptor.optionalArrayProperties.length) {
-        lines.push(`  for _, key := range ${goStringSlice(descriptor.optionalArrayProperties)} {`,
-          "    if value, present := out.(map[string]any)[key]; present {",
-          `      if _, ok := value.([]any); !ok { return nil, fmt.Errorf("${op.operationId}: %s must be an array", key) }`,
-          "    }", "  }");
+        lines.push(`\tif err := ValidateOptionalArrays(${JSON.stringify(op.operationId)}, out${goStringArguments(descriptor.optionalArrayProperties)}); err != nil {`);
+        lines.push(`\t\treturn nil, err`);
+        lines.push(`\t}`);
       }
       lines.push(`\treturn out, nil`);
     }
@@ -172,7 +260,9 @@ export function buildGoRunners(ops) {
   lines.push(``);
   lines.push(`import (`);
   lines.push(`\t"context"`);
-  if (ops.some(op => describeOperation(op).queryParameters.some(needsQueryValidation))) lines.push(`\t"fmt"`);
+  const runnerQueries = ops.flatMap(op => describeForCli(op).queryParameters);
+  if (runnerQueries.some((parameter) => needsQueryValidation(parameter) || parameter.required)) lines.push(`\t"fmt"`);
+  if (runnerQueries.some(splitsItemEnum)) lines.push(`\t"strings"`);
   lines.push(``);
   lines.push(`\t"github.com/apet97/plaky115-cli/internal/plakysdk"`);
   lines.push(`\t"github.com/spf13/cobra"`);
@@ -183,7 +273,7 @@ export function buildGoRunners(ops) {
 }
 
 function goRunnerLines(op) {
-  const descriptor = describeOperation(op);
+  const descriptor = describeForCli(op);
   const fn = cap(op.operationId);
   const lines = [];
   lines.push(`func Run${fn}(ctx context.Context, cmd *cobra.Command, getClient func(*cobra.Command) (*plakysdk.Client, error)) error {`);
@@ -196,15 +286,19 @@ function goRunnerLines(op) {
     lines.push(...runnerFlagRead(parameter, true));
   }
   for (const parameter of descriptor.queryParameters) {
+    if (parameter.required) {
+      const flag = flagFor(parameter.name);
+      lines.push(`\tif !cmd.Flags().Changed(${JSON.stringify(flag)}) {`, `\t\treturn fmt.Errorf(${JSON.stringify(`--${flag} is required`)})`, `\t}`);
+    }
     lines.push(...runnerFlagRead(parameter, false));
     if (needsQueryValidation(parameter)) {
       lines.push(`  if cmd.Flags().Changed(${JSON.stringify(flagFor(parameter.name))}) {`);
-      lines.push(...queryValidation(parameter, localName(parameter.name)));
+      lines.push(...queryValidation(parameter, `${isGivenPointer(parameter) ? "*" : ""}${localName(parameter.name)}`));
       lines.push("  }");
     }
   }
   if (descriptor.requestKind === "json") {
-    lines.push(`\tjsonBody, err := jsonBodyFlag(cmd, ${op.request.required === true}${goStringArguments(descriptor.requestRequiredProperties)})`);
+    lines.push(`\tjsonBody, err := jsonBodyFlag(cmd, plakysdk.${cap(op.operationId)}Body)`);
     lines.push(`\tif err != nil {`);
     lines.push(`\t\treturn err`);
     lines.push(`\t}`);
@@ -269,14 +363,52 @@ function formatGoPath(path, params) {
   return expr;
 }
 
+function admitsEmptyString({ schema }) {
+  return schema.type === "string" && !(schema.enum && !schema.enum.includes(""));
+}
+
+function isInt32(parameter) {
+  return parameter.schema.type === "integer" && !isInt64(parameter);
+}
+
+function isGivenPointer(parameter) {
+  if (parameter.required) return false;
+  if (parameter.schema.type === "string") return admitsEmptyString(parameter);
+  return isInt32(parameter) && !(parameter.schema.minimum >= 1);
+}
+
+function optionValidation(parameter, descriptor) {
+  const field = `opts.${cap(parameter.name)}`;
+  if (!isGivenPointer(parameter)) return queryValidation(parameter, field, descriptor);
+  const lines = queryValidation(parameter, `*${field}`, descriptor, true);
+  return lines.length ? [`if ${field} != nil {`, ...lines, "}"] : [];
+}
+
+function goRequiredQueryLines(op, descriptor, parameter) {
+  if (!parameter.required) return [];
+  const field = `opts.${cap(parameter.name)}`;
+  const isArray = parameter.schema.type === "array";
+  const isPointer = isInt64(parameter) || parameter.schema.type === "number" || parameter.schema.type === "boolean";
+  if (!isArray && !isPointer) return [];
+  return [
+    `\tif ${isArray ? `len(${field}) == 0` : `${field} == nil`} {`,
+    `\t\t${goErrorReturn(descriptor, `fmt.Errorf(${JSON.stringify(`${op.operationId}: ${parameter.name} is required`)})`)}`,
+    `\t}`,
+  ];
+}
+
 function goQueryLines(parameter) {
   const field = `opts.${cap(parameter.name)}`;
   const name = JSON.stringify(parameter.name);
   switch (parameter.schema.type) {
     case "string":
+      if (parameter.required) return [`\tquery.Set(${name}, ${field})`];
+      if (isGivenPointer(parameter)) return [`\tif ${field} != nil {`, `\t\tquery.Set(${name}, *${field})`, `\t}`];
       return [`\tif ${field} != "" {`, `\t\tquery.Set(${name}, ${field})`, `\t}`];
     case "integer":
       if (isInt64(parameter)) return [`\tif ${field} != nil {`, `\t\tquery.Set(${name}, fmt.Sprintf("%d", *${field}))`, `\t}`];
+      if (parameter.required) return [`\tquery.Set(${name}, fmt.Sprintf("%d", ${field}))`];
+      if (isGivenPointer(parameter)) return [`\tif ${field} != nil {`, `\t\tquery.Set(${name}, fmt.Sprintf("%d", *${field}))`, `\t}`];
       return [`\tif ${field} != 0 {`, `\t\tquery.Set(${name}, fmt.Sprintf("%d", ${field}))`, `\t}`];
     case "number":
       return [`\tif ${field} != nil {`, `\t\tquery.Set(${name}, fmt.Sprintf("%g", *${field}))`, `\t}`];
@@ -295,10 +427,14 @@ function goQueryLines(parameter) {
 }
 
 function needsQueryValidation({ schema }) {
-  return schema.type === "string" && schema.enum || schema.type === "array" && schema.uniqueItems;
+  return schema.type === "string" && schema.enum || schema.type === "array" && (schema.uniqueItems || schema.items?.enum);
 }
 
-function queryValidation(parameter, field, descriptor) {
+function splitsItemEnum({ schema, explode }) {
+  return schema.type === "array" && Array.isArray(schema.items?.enum) && explode === false;
+}
+
+function queryValidation(parameter, field, descriptor, given = !descriptor) {
   if (!needsQueryValidation(parameter)) return [];
   const errorReturn = message => {
     const error = `fmt.Errorf(${JSON.stringify(message)})`;
@@ -306,33 +442,47 @@ function queryValidation(parameter, field, descriptor) {
   };
   if (parameter.schema.type === "string") {
     const allowed = new Set(parameter.schema.enum);
-    if (descriptor) allowed.add("");
+    if (!given) allowed.add("");
     return [
       `switch ${field} {`, `case ${[...allowed].map(value => JSON.stringify(value)).join(", ")}:`, "default:",
       errorReturn(`invalid ${parameter.name}`), "}",
     ];
   }
-  const seen = `seen${cap(parameter.name)}`;
-  return [
-    `${seen} := map[string]bool{}`, `for _, value := range ${field} {`,
-    `if ${seen}[value] {`, errorReturn(`${parameter.name} must contain unique values`), "}",
-    `${seen}[value] = true`, "}",
-  ];
+  const lines = [];
+  if (parameter.schema.uniqueItems) {
+    const seen = `seen${cap(parameter.name)}`;
+    lines.push(
+      `${seen} := map[string]bool{}`, `for _, value := range ${field} {`,
+      `if ${seen}[value] {`, errorReturn(`${parameter.name} must contain unique values`), "}",
+      `${seen}[value] = true`, "}",
+    );
+  }
+  if (parameter.schema.items?.enum) {
+    const allowed = parameter.schema.items.enum.map(value => JSON.stringify(value)).join(", ");
+    const check = [`switch entry {`, `case ${allowed}:`, "default:", errorReturn(`invalid ${parameter.name}`), "}"];
+    lines.push(`for _, value := range ${field} {`);
+    if (splitsItemEnum(parameter)) lines.push(`for _, entry := range strings.Split(value, ",") {`, ...check, "}");
+    else lines.push("entry := value", ...check);
+    lines.push("}");
+  }
+  return lines;
 }
 
 function goIntegerBoundsLines(op, descriptor, parameter) {
   const bounds = integerBounds(parameter.schema);
   if (!bounds) return [];
-  const field = `opts.${cap(parameter.name)}`;
+  const pointer = isGivenPointer(parameter);
+  const field = `${pointer ? "*" : ""}opts.${cap(parameter.name)}`;
+  const given = pointer ? `opts.${cap(parameter.name)} != nil && ` : "";
   const lines = [];
   const errorReturn = (message) => `\t\t${goErrorReturn(descriptor, `fmt.Errorf(${JSON.stringify(message)})`)}`;
   if (bounds.minimum !== undefined) {
-    lines.push(`\tif ${field} != 0 && ${field} < ${goNumberLiteral(bounds.minimum)} {`);
+    lines.push(`\tif ${pointer ? given : parameter.required ? "" : `${field} != 0 && `}${field} < ${goNumberLiteral(bounds.minimum)} {`);
     lines.push(errorReturn(`${op.operationId}: ${parameter.name} must be at least ${bounds.minimum}`));
     lines.push(`\t}`);
   }
   if (bounds.maximum !== undefined) {
-    lines.push(`\tif ${field} > ${goNumberLiteral(bounds.maximum)} {`);
+    lines.push(`\tif ${given}${field} > ${goNumberLiteral(bounds.maximum)} {`);
     lines.push(errorReturn(`${op.operationId}: ${parameter.name} must be at most ${bounds.maximum}`));
     lines.push(`\t}`);
   }
@@ -341,8 +491,8 @@ function goIntegerBoundsLines(op, descriptor, parameter) {
 
 function goOptionType(parameter) {
   switch (parameter.schema.type) {
-    case "string": return "string";
-    case "integer": return parameter.schema.format === "int64" ? "*int64" : "int";
+    case "string": return isGivenPointer(parameter) ? "*string" : "string";
+    case "integer": return parameter.schema.format === "int64" ? "*int64" : isGivenPointer(parameter) ? "*int" : "int";
     case "number": return "*float64";
     case "boolean": return "*bool";
     case "array":
@@ -361,8 +511,8 @@ function runnerFlagRead(parameter, required) {
   if (required) helper = isInt64(parameter) ? "requiredInt64IDFlag" : "requiredStringFlag";
   else {
     switch (parameter.schema.type) {
-      case "string": helper = "optionalStringFlag"; break;
-      case "integer": helper = parameter.schema.format === "int64" ? "optionalInt64Flag" : "optionalIntFlag"; break;
+      case "string": helper = isGivenPointer(parameter) ? "optionalStringPointerFlag" : "optionalStringFlag"; break;
+      case "integer": helper = parameter.schema.format === "int64" ? "optionalInt64Flag" : isGivenPointer(parameter) ? "optionalIntPointerFlag" : "optionalIntFlag"; break;
       case "number": helper = "optionalFloat64Flag"; break;
       case "boolean": helper = "optionalBoolFlag"; break;
       case "array": helper = "optionalStringArrayFlag"; break;
@@ -370,12 +520,11 @@ function runnerFlagRead(parameter, required) {
     }
   }
   const helperArguments = [`cmd`, flag];
-  if (!required && helper === "optionalIntFlag") {
+  if (!required && isInt32(parameter)) {
     const bounds = integerBounds(parameter.schema);
-    if (bounds?.minimum !== undefined) helperArguments.push(goNumberLiteral(bounds.minimum));
-    if (bounds?.maximum !== undefined) {
-      if (bounds.minimum === undefined) helperArguments.push("0");
-      helperArguments.push(goNumberLiteral(bounds.maximum));
+    if (bounds?.minimum !== undefined) {
+      helperArguments.push(goNumberLiteral(bounds.minimum));
+      if (bounds.maximum !== undefined) helperArguments.push(goNumberLiteral(bounds.maximum));
     }
   }
   return [
@@ -405,6 +554,67 @@ function integerBounds(schema) {
 
 function goNumberLiteral(value) {
   return JSON.stringify(value);
+}
+
+function goBodySchema(op, descriptor) {
+  const fail = (name, reason) => {
+    throw new Error(`${op.operationId}: request body property ${name} ${reason}; extend BodySchema before generating`);
+  };
+  const idArrays = bodyPropertyList(op, "idArrayProperties");
+  const fileNames = bodyPropertyList(op, "fileNameProperties");
+  for (const name of idArrays) {
+    if (descriptor.bodyTargetIds.includes(name) || op.request.requiredScalarSchemas?.[name]) {
+      throw new Error(`${op.operationId}: request.idArrayProperties names ${name}, which is also a target ID or has a scalar schema`);
+    }
+  }
+  for (const name of fileNames) {
+    const isRequiredString = descriptor.requestRequiredProperties.includes(name) && !descriptor.bodyTargetIds.includes(name)
+      && op.request.requiredScalarSchemas?.[name]?.type === "string";
+    if (!isRequiredString) throw new Error(`${op.operationId}: request.fileNameProperties names ${name}, which is not a required string property`);
+  }
+  const fields = descriptor.requestRequiredProperties.map((name) => {
+    const schema = op.request.requiredScalarSchemas?.[name];
+    const keywords = Object.keys(schema ?? {}).filter((key) => key !== "type");
+    if (descriptor.bodyTargetIds.includes(name)) {
+      if (schema && (schema.type !== "integer" || schema.format !== "int64" || keywords.length !== 1)) fail(name, "is an ID with a schema other than a plain int64");
+      return `{Name: ${JSON.stringify(name)}, Required: true, Kind: BodyID}`;
+    }
+    if (idArrays.includes(name)) return `{Name: ${JSON.stringify(name)}, Required: true, Kind: BodyIDArray}`;
+    if (!schema) return `{Name: ${JSON.stringify(name)}, Required: true}`;
+    if (schema.type !== "string") fail(name, `has unsupported type ${schema.type}`);
+    const unsupported = keywords.filter((key) => key !== "minLength" && key !== "maxLength");
+    if (unsupported.length) fail(name, `uses unsupported keyword ${unsupported.join(", ")}`);
+    if (schema.maxLength === 0) fail(name, "has maxLength 0");
+    const bounds = ["minLength", "maxLength"].filter((key) => schema[key] !== undefined && schema[key] !== 0)
+      .map((key) => `, ${cap(key)}: ${schema[key]}`).join("");
+    const fileName = fileNames.includes(name) ? ", FileName: true" : "";
+    return `{Name: ${JSON.stringify(name)}, Required: true, Kind: BodyString${bounds}${fileName}}`;
+  });
+  for (const name of descriptor.bodyTargetIds) {
+    if (!descriptor.requestRequiredProperties.includes(name)) fields.push(`{Name: ${JSON.stringify(name)}, Kind: BodyID}`);
+  }
+  for (const name of idArrays) {
+    if (!descriptor.requestRequiredProperties.includes(name)) fields.push(`{Name: ${JSON.stringify(name)}, Kind: BodyIDArray}`);
+  }
+  const name = `${cap(op.operationId)}Body`;
+  const required = op.request.required === true ? "Required: true" : "";
+  if (fields.length === 0) return [`var ${name} = BodySchema{${required}}`];
+  return [
+    `var ${name} = BodySchema{${required ? `${required}, ` : ""}Fields: []BodyField{`,
+    ...fields.map((field) => `\t${field},`),
+    `}}`,
+  ];
+}
+
+const bodyPropertyDescriptors = ["idArrayProperties", "fileNameProperties"];
+
+function bodyPropertyList(op, descriptorName) {
+  const names = op.request[descriptorName];
+  if (names === undefined) return [];
+  const valid = Array.isArray(names) && names.length > 0 && new Set(names).size === names.length
+    && names.every((name) => typeof name === "string" && name !== "");
+  if (!valid) throw new Error(`${op.operationId}: request.${descriptorName} must be a non-empty list of distinct property names`);
+  return names;
 }
 
 function goStringArguments(values) {
@@ -440,8 +650,8 @@ function cobraFlagLine(parameter) {
   switch (schema.type) {
     case "string": return `\tcmd.Flags().String(${name}, "", ${description})`;
     case "integer": return schema.format === "int64"
-      ? `\tcmd.Flags().Int64(${name}, 0, ${description})`
-      : `\tcmd.Flags().Int(${name}, 0, ${description})`;
+      ? `\tcmd.Flags().Var(plakydx.DecimalInt64(), ${name}, ${description})`
+      : `\tcmd.Flags().Var(plakydx.DecimalInt(), ${name}, ${description})`;
     case "number": return `\tcmd.Flags().Float64(${name}, 0, ${description})`;
     case "boolean": return `\tcmd.Flags().Bool(${name}, false, ${description})`;
     case "array":
@@ -453,9 +663,8 @@ function cobraFlagLine(parameter) {
 
 function flagDescription(parameter) {
   const fallback = `${parameter.name} ${parameter.in} parameter for this Plaky operation`;
-  const allowed = Array.isArray(parameter.schema.enum)
-    ? ` Allowed values: ${parameter.schema.enum.join(", ")}.`
-    : "";
+  const values = parameter.schema.enum ?? parameter.schema.items?.enum;
+  const allowed = Array.isArray(values) ? ` Allowed values: ${values.join(", ")}.` : "";
   const required = parameter.required ? " (required)" : "";
   return `${collapseWhitespace(parameter.description ?? fallback)}${allowed}${required}`;
 }

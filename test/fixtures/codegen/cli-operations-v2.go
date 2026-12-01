@@ -8,6 +8,14 @@ import (
 	"strings"
 )
 
+var Operations = map[string]Operation{
+	"getWidget":        {Method: "GET", Path: "/v1/widgets/{widgetId}", Effect: "read"},
+	"createWidget":     {Method: "POST", Path: "/v1/widgets", Effect: "write"},
+	"archiveWidget":    {Method: "PUT", Path: "/v1/widgets/{widgetId}/archive", Effect: "destructive"},
+	"uploadWidgetFile": {Method: "POST", Path: "/v1/widgets/{widgetId}/files", Effect: "write"},
+	"deleteWidget":     {Method: "DELETE", Path: "/v1/widgets/{widgetId}", Effect: "destructive"},
+}
+
 func (c *Client) GetWidget(ctx context.Context, opts GetWidgetOptions) (any, error) {
 	switch opts.WidgetId {
 	case "", ".", "..":
@@ -23,8 +31,8 @@ func (c *Client) GetWidget(ctx context.Context, opts GetWidgetOptions) (any, err
 	if opts.Status != "" {
 		query.Set("status", opts.Status)
 	}
-	if opts.Limit != 0 {
-		query.Set("limit", fmt.Sprintf("%d", opts.Limit))
+	if opts.Limit != nil {
+		query.Set("limit", fmt.Sprintf("%d", *opts.Limit))
 	}
 	if opts.Cursor != nil {
 		query.Set("cursor", fmt.Sprintf("%d", *opts.Cursor))
@@ -47,16 +55,18 @@ func (c *Client) GetWidget(ctx context.Context, opts GetWidgetOptions) (any, err
 type GetWidgetOptions struct {
 	WidgetId string
 	Status   string
-	Limit    int
+	Limit    *int
 	Cursor   *int64
 	Labels   []string
 }
 
+var CreateWidgetBody = BodySchema{Required: true}
+
 func (c *Client) CreateWidget(ctx context.Context, opts CreateWidgetOptions) (any, error) {
 	path := "/v1/widgets"
 	req := Request{Method: "POST", Path: path, ExpectedStatuses: []int{201}}
-	jsonBody := opts.JSONBody
-	if err := ValidateJSONBody(jsonBody, true); err != nil {
+	jsonBody, err := CreateWidgetBody.Normalize(opts.JSONBody)
+	if err != nil {
 		return nil, err
 	}
 	req.JSONBody = jsonBody

@@ -40,17 +40,197 @@ class OperationMetadataV2Test < Minitest::Test
       "getItemFileDownload" => "downloadLink", "moveItemToGroup" => "item",
     }
     destructive = %w[deleteItem deleteItemComment deleteItemGroup archiveItemGroup deleteItemFile overrideSubscriptions]
+    additive = %w[createItem createItemComment createItemGroup uploadItemFile]
+    repeatable = operations.map { |operation| operation.fetch("operationId") } - additive - %w[moveItemToGroup updateItemComment]
     operations.each do |operation|
       id = operation.fetch("operationId")
       assert operation.key?("request"), "#{id} request"
       assert operation.key?("success"), "#{id} success"
       assert_equal expected_compact.fetch(id, "raw"), operation.fetch("compactKind"), id
       assert_equal destructive.include?(id) ? "destructive" : "none", operation.fetch("confirmation"), id
+      assert_equal destructive.include?(id), operation.fetch("destructive"), id
+      assert_equal destructive.include?(id), operation.fetch("scopes").include?("destructive"), id
+      assert_equal operation.fetch("mutation") && !additive.include?(id), operation.fetch("destructiveHint"), id
+      assert_equal repeatable.include?(id), operation.fetch("idempotent"), id
       assert_equal id == "getItemFileDownload", operation.fetch("sensitiveOutput"), id
       refute operation.key?("bodyRequired"), id
       assert_match(/\Aplaky_[a-z0-9_]+\z/, operation.fetch("mcpName"), id)
       refute_empty operation.fetch("mcpTitle"), id
       refute_empty operation.fetch("scopes"), id
+    end
+  end
+
+  def test_description_reaches_metadata_with_the_live_verified_safety_semantics
+    descriptions = generate(File.join(ROOT, "openapi/plaky115-dx.openapi.yaml")).fetch("operations")
+                     .to_h { |operation| [operation.fetch("operationId"), operation["description"]] }
+    assert_equal 35, descriptions.length
+    descriptions.each do |id, description|
+      assert_kind_of String, description, id
+      assert_includes 20..300, description.length, id
+      refute_match(/\s{2,}|\A\s|\s\z/, description, id)
+    end
+
+    dependency = /DEPENDENCY field values are read-only \(HTTP 400 ILLEGAL_ATTRIBUTE_VALUE\)\./
+    color = /color is required because the API answers HTTP 500 without it\./
+    {
+      "deleteItemGroup" => [/Delete one Plaky item group and every item in it\./],
+      "archiveItemGroup" => [/no public unarchive/, /no longer listed or readable \(404\)/, /cannot be updated \(403\)/, /can still be deleted/],
+      "updateItemField" => [/Replace the stored value/, /\{"value": null\} clears it/, /STATUS, LINK and TIMELINE fields reject null/, dependency],
+      "updateItemFields" => [/atomic: one unknown field rejects the whole request/, /field key or title/, dependency],
+      "overrideSubscriptions" => [/Replace all subscribers/, /Empty arrays remove everyone\./],
+      "createItemGroup" => [color],
+      "updateItemGroup" => [color],
+      "createItem" => [dependency],
+      "moveItemToGroup" => [/Each call repositions the item: its ranking changes even when it is already in the destination group\./],
+      "updateItemComment" => [/A repeat with the same text still moves updatedAt\./],
+    }.each do |id, patterns|
+      patterns.each { |pattern| assert_match pattern, descriptions.fetch(id), id }
+    end
+
+    paged = %w[listSpaces listBoards listItems listItemGroups listSubitems listTeams listUsers]
+    descriptions.each do |id, description|
+      assert_equal paged.include?(id), description.end_with?(" The API rejected pageSize above 1000 on 2026-11-29."), id
+      refute_includes description, "Other list operations", id
+    end
+  end
+
+  def test_description_names_every_property_of_a_json_body
+    contract = File.join(ROOT, "openapi/plaky115-dx.openapi.yaml")
+    document = YAML.safe_load(File.read(contract), aliases: false)
+    named = generate(contract).fetch("operations").to_h do |operation|
+      schema = document.dig("components", "schemas", operation.dig("request", "schemaRef").to_s.split("/").last) || {}
+      properties = operation.dig("request", "kind") == "json" ? schema.fetch("properties", {}).keys : []
+      properties.each { |name| assert_match(/\b#{name}\b/, operation.fetch("description"), operation.fetch("operationId")) }
+      [operation.fetch("operationId"), properties.length]
+    end
+    assert_equal 24, named.values.sum
+  end
+
+  def test_field_and_subscription_requests_require_their_body_properties
+    operations = generate(File.join(ROOT, "openapi/plaky115-dx.openapi.yaml")).fetch("operations")
+    required = operations.to_h { |operation| [operation.fetch("operationId"), operation.dig("request", "requiredProperties")] }
+    assert_equal ["value"], required.fetch("updateItemField")
+    assert_equal %w[userIds teamIds], required.fetch("overrideSubscriptions")
+    assert_equal [], required.fetch("updateItemFields")
+  end
+
+  def test_request_names_the_body_properties_that_are_arrays_of_int64_ids
+    operations = generate(File.join(ROOT, "openapi/plaky115-dx.openapi.yaml")).fetch("operations")
+    arrays = operations.to_h { |operation| [operation.fetch("operationId"), operation.dig("request", "idArrayProperties")] }.compact
+    assert_equal({
+      "createItem" => %w[subscribedTeamIds subscribedUserIds],
+      "overrideSubscriptions" => %w[teamIds userIds],
+    }, arrays)
+
+    spec = fixture("metadata-json.yaml")
+    spec["components"]["schemas"]["WatcherId"] = { "type" => "integer", "format" => "int64" }
+    spec.dig("components", "schemas", "WidgetInput", "properties").merge!(
+      "watchers" => { "type" => "array", "items" => { "$ref" => "#/components/schemas/WatcherId" } },
+      "tagIds" => { "type" => "array", "items" => { "type" => "string" } },
+      "countIds" => { "type" => "array", "items" => { "type" => "integer", "format" => "int32" } },
+    )
+    assert_equal ["watchers"], generate_document(spec).dig("operations", 0, "request", "idArrayProperties")
+  end
+
+  def test_request_names_the_body_properties_that_are_file_names
+    operations = generate(File.join(ROOT, "openapi/plaky115-dx.openapi.yaml")).fetch("operations")
+    names = operations.to_h { |operation| [operation.fetch("operationId"), operation.dig("request", "fileNameProperties")] }.compact
+    assert_equal({ "updateItemFile" => ["name"] }, names)
+
+    spec = fixture("metadata-json.yaml")
+    operation = spec.dig("paths", "/fixture/widgets/{widgetId}", "post")
+    spec.dig("components", "schemas", "WidgetInput", "properties")["size"] = { "type" => "integer" }
+    operation["x-plaky115-file-name-properties"] = ["title"]
+    assert_equal ["title"], generate_document(spec).dig("operations", 0, "request", "fileNameProperties")
+    [[], "title", ["title", "title"], ["missing"], ["size"]].each do |value|
+      operation["x-plaky115-file-name-properties"] = value
+      _stdout, stderr, status = run_generator_document(spec)
+      refute status.success?, value.inspect
+      assert_match(/x-plaky115-file-name-properties must name distinct string properties of the JSON request body/, stderr)
+    end
+  end
+
+  def test_a_misspelt_extension_in_a_scratch_overlay_stops_generation
+    overlay = File.read(File.join(ROOT, "overlays/plaky115-dx.overlay.yaml"))
+    mcp_line = "        name: plaky_update_item_file\n"
+    {
+      ["x-plaky115-file-name-properties: [name]", "x-plaky115-file-name-propertys: [name]"] =>
+        /unknown extension x-plaky115-file-name-propertys on operation updateItemFile/,
+      ["x-plaky115-filename-policy:", "x-plaky115-filename-polcy:"] =>
+        /unknown extension x-plaky115-filename-polcy on operation uploadItemFile/,
+      [mcp_line, "#{mcp_line}        idempotentHnt: true\n"] =>
+        /unknown key idempotentHnt in x-plaky115-mcp on operation updateItemFile/,
+      ["        evidence: conservative-local-policy", "        evidence: conservative-local-policy\n        maxBytes: 255"] =>
+        /unknown key maxBytes in x-plaky115-filename-policy on operation uploadItemFile/,
+      ["x-plaky115-evidence: unverified", "x-plaky115-evidense: unverified"] =>
+        %r{unknown extension x-plaky115-evidense at #/components/schemas/UserDetails/properties/customFields},
+    }.each do |(from, to), message|
+      assert_equal 1, overlay.scan(from).length, from
+      Dir.mktmpdir("plaky115-scratch-overlay-") do |dir|
+        scratch = File.join(dir, "overlay.yaml")
+        applied = File.join(dir, "applied.yaml")
+        File.write(scratch, overlay.sub(from, to))
+        _stdout, stderr, status = Open3.capture3(
+          "ruby", File.join(ROOT, "scripts/apply-overlay.rb"), "--source", File.join(ROOT, "api-1.yaml"), "--overlay", scratch, "--out", applied,
+        )
+        assert status.success?, stderr
+        _stdout, stderr, status = run_generator(applied)
+        refute status.success?, to
+        assert_match message, stderr
+      end
+    end
+  end
+
+  def test_every_extension_key_is_known_where_it_stands
+    accepted = method_fixture("post", {}, {
+      "x-plaky115-usage-example" => { "title" => "t", "description" => "d", "position" => 1, "request" => { "x-plaky115-any" => 1 }, "response" => {} },
+    })
+    accepted.dig("components", "schemas", "WidgetInput")["x-plaky115-evidence"] = "unverified"
+    accepted.dig("components", "schemas", "WidgetInput", "properties", "title")["x-plaky115-unknown-attribute-type"] = true
+    assert_equal 1, generate_document(accepted).fetch("operations").length
+
+    operation = ->(spec) { spec.dig("paths", "/fixture/widgets/{widgetId}", "post") }
+    schema = ->(spec) { spec.dig("components", "schemas", "WidgetInput") }
+    {
+      /unknown extension x-plaky115-confirm on operation fixtureCreateWidget/ => ->(spec) { operation.call(spec)["x-plaky115-confirm"] = "none" },
+      /unknown extension x-plaky115-evidence on operation fixtureCreateWidget/ => ->(spec) { operation.call(spec)["x-plaky115-evidence"] = "unverified" },
+      %r{unknown extension x-plaky115-confirmation at #/components/schemas/WidgetInput} => ->(spec) { schema.call(spec)["x-plaky115-confirmation"] = "none" },
+      %r{unknown extension x-plaky115-mcp at #/paths/~1fixture~1widgets~1\{widgetId\}} =>
+        ->(spec) { spec.dig("paths", "/fixture/widgets/{widgetId}")["x-plaky115-mcp"] = {} },
+      %r{unknown extension x-plaky115-note at #/paths/~1fixture~1widgets~1\{widgetId\}/post/responses/200} =>
+        ->(spec) { operation.call(spec).fetch("responses").fetch("200")["x-plaky115-note"] = "n" },
+      /unknown extension x-plaky115-root at #/ => ->(spec) { spec["x-plaky115-root"] = true },
+      /unknown key readonlyHint in x-plaky115-mcp on operation fixtureCreateWidget/ => ->(spec) { operation.call(spec).fetch("x-plaky115-mcp")["readonlyHint"] = false },
+      /unknown key path in x-plaky115-usage-example on operation fixtureCreateWidget/ =>
+        ->(spec) { operation.call(spec)["x-plaky115-usage-example"] = { "title" => "t", "path" => "/x" } },
+      /unknown key pageParam in x-plaky115-pagination on operation fixtureCreateWidget/ =>
+        ->(spec) { operation.call(spec)["x-plaky115-pagination"] = { "kind" => "pageNumber", "pageParam" => "page" } },
+    }.each do |message, change|
+      spec = semantic_fixture
+      change.call(spec)
+      _stdout, stderr, status = run_generator_document(spec)
+      refute status.success?, message.source
+      assert_match message, stderr
+    end
+  end
+
+  def test_description_has_one_source_per_operation
+    spec = semantic_fixture
+    operation = spec.dig("paths", "/fixture/widgets/{widgetId}", "post")
+    operation["description"] = "Create one\n  fixture widget."
+    assert_equal "Create one fixture widget.", generate_document(spec).dig("operations", 0, "description")
+
+    operation.fetch("x-plaky115-mcp")["description"] = "A second description."
+    _stdout, stderr, status = run_generator_document(spec)
+    refute status.success?
+    assert_match(/x-plaky115-mcp\.description is not supported; the operation description is the single source/, stderr)
+
+    operation.fetch("x-plaky115-mcp").delete("description")
+    ["", "   ", nil, 7].each do |value|
+      operation["description"] = value
+      _stdout, stderr, status = run_generator_document(spec)
+      refute status.success?, value.inspect
+      assert_match(/operation description is required/, stderr)
     end
   end
 
@@ -83,13 +263,82 @@ class OperationMetadataV2Test < Minitest::Test
     spec = semantic_fixture
     operation = spec.dig("paths", "/fixture/widgets/{widgetId}", "post")
     operation.fetch("x-plaky115-mcp")["destructiveHint"] = true
-    _stdout, stderr, status = run_generator_document(spec)
-    refute status.success?
-    assert_match(/destructive operation requires destructive scope and confirmation/, stderr)
+    overwrite = generate_document(spec).dig("operations", 0)
+    assert_equal [true, false, ["write"], "none"],
+                 overwrite.values_at("destructiveHint", "destructive", "scopes", "confirmation")
 
     operation.fetch("x-plaky115-mcp")["scopes"] << "destructive"
+    _stdout, stderr, status = run_generator_document(spec)
+    refute status.success?
+    assert_match(/destructive scope and destructive confirmation must be declared together/, stderr)
+
     operation["x-plaky115-confirmation"] = "destructive"
-    assert_equal true, generate_document(spec).dig("operations", 0, "destructive")
+    assert_equal [true, true], generate_document(spec).dig("operations", 0).values_at("destructiveHint", "destructive")
+
+    operation.fetch("x-plaky115-mcp")["scopes"].delete("destructive")
+    _stdout, stderr, status = run_generator_document(spec)
+    refute status.success?
+    assert_match(/destructive scope and destructive confirmation must be declared together/, stderr)
+  end
+
+  def test_semantics_bind_read_only_and_scopes_to_the_http_method
+    rejected = {
+      "write annotated read-only" => [
+        "post", { "readOnlyHint" => true, "idempotentHint" => true, "scopes" => ["read"] }, {},
+        /readOnlyHint must be true exactly for GET/,
+      ],
+      "read annotated as a mutation" => [
+        "get", { "readOnlyHint" => false, "scopes" => ["write"] }, {},
+        /readOnlyHint must be true exactly for GET/,
+      ],
+      "write mounted under the read scope" => [
+        "post", { "scopes" => %w[read write] }, {},
+        /mutation requires the write scope without the read scope/,
+      ],
+      "write without the write scope" => [
+        "post", { "scopes" => ["destructive"], "destructiveHint" => true },
+        { "x-plaky115-confirmation" => "destructive" },
+        /mutation requires the write scope without the read scope/,
+      ],
+      "read with an extra scope" => [
+        "get", { "readOnlyHint" => true, "idempotentHint" => true, "scopes" => %w[read write] }, {},
+        /read-only operation requires exactly the read scope/,
+      ],
+      "non-destructive DELETE" => [
+        "delete", {}, {},
+        /DELETE operation must be destructive/,
+      ],
+      "DELETE with the hint but without the destructive scope" => [
+        "delete", { "destructiveHint" => true }, {},
+        /DELETE operation must be destructive/,
+      ],
+      "read annotated as destructive" => [
+        "get", { "readOnlyHint" => true, "destructiveHint" => true, "idempotentHint" => true, "scopes" => ["read"] }, {},
+        /destructiveHint must be false for a read-only operation/,
+      ],
+      "destructive scope without the destructive hint" => [
+        "post", { "scopes" => %w[write destructive] }, {},
+        /destructive scope requires destructiveHint/,
+      ],
+      "unknown scope" => [
+        "post", { "scopes" => %w[write admin] }, {},
+        /unknown MCP scope admin/,
+      ],
+    }
+    rejected.each do |label, (method, mcp, extensions, message)|
+      _stdout, stderr, status = run_generator_document(method_fixture(method, mcp, extensions))
+      refute status.success?, "#{label} must not generate metadata"
+      assert_match message, stderr, label
+    end
+
+    read = generate_document(method_fixture("get", { "readOnlyHint" => true, "idempotentHint" => true, "scopes" => ["read"] }))
+    assert_equal [true, false, ["read"]], read.dig("operations", 0).values_at("readOnly", "mutation", "scopes")
+    delete = generate_document(method_fixture(
+      "delete", { "destructiveHint" => true, "idempotentHint" => true, "scopes" => %w[write destructive] },
+      { "x-plaky115-confirmation" => "destructive" },
+    ))
+    assert_equal [false, true, true, true],
+                 delete.dig("operations", 0).values_at("readOnly", "mutation", "destructive", "destructiveHint")
   end
 
   def test_semantics_reject_duplicate_mcp_names_and_operation_ids
@@ -340,18 +589,31 @@ class OperationMetadataV2Test < Minitest::Test
       "name" => "page",
       "in" => "query",
       "required" => false,
-      "schema" => { "type" => "integer", "format" => "int32", "default" => 1 },
+      "schema" => { "type" => "integer", "format" => "int32", "default" => 1, "minimum" => -2147483648, "maximum" => 2147483647 },
       "style" => "form",
       "explode" => true,
       }, {
         "name" => "pageSize",
         "in" => "query",
         "required" => false,
-        "schema" => { "type" => "integer", "format" => "int32", "default" => 50 },
+        "schema" => { "type" => "integer", "format" => "int32", "default" => 50, "minimum" => -2147483648, "maximum" => 2147483647 },
         "style" => "form",
         "explode" => true,
       }],
     }, generated.fetch("pagination"))
+  end
+
+  def test_parameter_int32_format_bounds_are_explicit_for_every_accepted_operation
+    metadata = generate(File.join(ROOT, "openapi/plaky115-dx.openapi.yaml"))
+    int32 = metadata.fetch("operations").flat_map do |operation|
+      (Array(operation["parameters"]) + Array(operation.dig("pagination", "inputs")))
+        .select { |parameter| parameter.dig("schema", "format") == "int32" }
+        .map { |parameter| [operation.fetch("operationId"), parameter.fetch("name"), parameter.fetch("schema")] }
+    end
+    refute_empty int32
+    int32.each do |id, name, schema|
+      assert_equal [1, 2147483647], schema.values_at("minimum", "maximum"), "#{id}.#{name}"
+    end
   end
 
   def test_parameter_local_refs_unescape_json_pointer_and_detect_cycles
@@ -390,6 +652,180 @@ class OperationMetadataV2Test < Minitest::Test
     assert_match(/unsupported query parameter filter.*deepObject.*object/, stderr)
   end
 
+  def test_parameter_and_schema_keywords_the_metadata_does_not_carry_stop_generation
+    query = lambda do |extra, schema|
+      spec = fixture("metadata-json.yaml")
+      spec.dig("paths", "/fixture/widgets/{widgetId}", "post")["parameters"] << { "name" => "state", "in" => "query", "schema" => schema }.merge(extra)
+      spec
+    end
+    text = { "type" => "string" }
+    [
+      [{ "deprecated" => true }, text, "deprecated"],
+      [{ "allowEmptyValue" => true }, text, "allowEmptyValue"],
+      [{ "allowReserved" => true }, text, "allowReserved"],
+      [{ "content" => {} }, text, "content"],
+      [{}, text.merge("const" => "OPEN"), "const"],
+      [{}, text.merge("nullable" => true), "nullable"],
+      [{}, text.merge("contentEncoding" => "base64"), "contentEncoding"],
+      [{}, text.merge("oneOf" => []), "oneOf"],
+      [{}, { "type" => "array", "items" => text.merge("not" => {}) }, "not"],
+    ].each do |extra, schema, keyword|
+      _stdout, stderr, status = run_generator_document(query.call(extra, schema))
+      refute status.success?, keyword
+      assert_match(/parameter state .*#{keyword}/, stderr)
+    end
+    described = query.call({ "description" => "d", "example" => "OPEN" }, text.merge("description" => "d", "title" => "t", "example" => "OPEN"))
+    assert_equal({ "type" => "string" }, generate_document(described).fetch("operations").fetch(0).fetch("parameters").last.fetch("schema"))
+  end
+
+  def test_a_required_body_property_with_a_keyword_the_metadata_does_not_carry_stops_generation
+    spec = fixture("metadata-json.yaml")
+    operation = spec.dig("paths", "/fixture/widgets/{widgetId}", "post")
+    operation["requestBody"] = { "required" => true, "content" => { "application/json" => { "schema" => {
+      "type" => "object", "required" => ["title"], "properties" => { "title" => { "type" => "string", "const" => "x" } }
+    } } } }
+    _stdout, stderr, status = run_generator_document(spec)
+    refute status.success?
+    assert_match(/request property title has unsupported keyword const/, stderr)
+  end
+
+  def test_a_request_body_shape_the_metadata_does_not_carry_stops_generation
+    id = { "type" => "integer", "format" => "int64" }
+    body = lambda do |property: nil, root: {}, name: "value", media: "application/json"|
+      spec = fixture("metadata-json.yaml")
+      spec["components"]["schemas"]["Node"] = { "type" => "object", "properties" => { "child" => { "$ref" => "#/components/schemas/Node" } } }
+      spec["components"]["schemas"]["Ids"] = { "type" => "array", "items" => id, "uniqueItems" => true }
+      spec["components"]["schemas"]["Id"] = id
+      spec["components"]["schemas"]["Body"] = { "type" => "object", "properties" => { "parentId" => id, "child" => { "$ref" => "#/components/schemas/Body" } } }
+      spec.dig("paths", "/fixture/widgets/{widgetId}", "post")["requestBody"] = { "content" => { media => { "schema" => {
+        "type" => "object", "properties" => { name => property || {} }
+      }.merge(root) } } }
+      spec
+    end
+    composed = %w[allOf anyOf oneOf].to_h { |keyword| [keyword, [id]] }
+    refused = composed.flat_map do |keyword, schemas|
+      [
+        [{ property: { keyword => schemas } }, /property value has unsupported keyword #{keyword}/],
+        [{ property: { "type" => "array", "items" => { keyword => schemas } } }, /property value items has unsupported keyword #{keyword}/],
+        [{ property: { "type" => "array", "items" => id, keyword => schemas } }, /property value has unsupported keyword #{keyword}/],
+        [{ property: { "type" => "object", "properties" => { "inner" => { keyword => schemas } } } }, /property value property inner has unsupported keyword #{keyword}/],
+        [{ root: { keyword => [] } }, /request has unsupported keyword #{keyword}/],
+      ]
+    end
+    refused += %w[not maxProperties patternProperties propertyNames dependentRequired dependentSchemas if].map do |keyword|
+      [{ root: { keyword => {} } }, /request has unsupported keyword #{keyword}/]
+    end
+    refused += [
+      [{ root: { "additionalProperties" => false } }, /request has unsupported additionalProperties: false/],
+      [{ property: { "type" => "object", "additionalProperties" => false } }, /property value has unsupported additionalProperties: false/],
+      [{ property: true }, /property value must be a schema object/],
+      [{ property: { "type" => "array", "items" => true } }, /property value items must be a schema object/],
+      [{ property: { "type" => "array" } }, /property value items must be a schema object/],
+      [{ property: { "type" => "null" } }, /property value has unsupported type "null"/],
+      [{ property: { "const" => 1 } }, /property value has unsupported keyword const/],
+      [{ name: "valueId", property: id.merge("minimum" => 1) }, /property valueId has unsupported keyword minimum/],
+      [{ name: "valueId", property: { "$ref" => "#/components/schemas/Id", "minimum" => 1 } }, /keyword minimum beside \$ref/],
+      [{ property: { "type" => "array", "items" => id.merge("maximum" => 1) } }, /property value items has unsupported keyword maximum/],
+      [{ property: { "type" => "array", "items" => id, "uniqueItems" => true } }, /property value has unsupported keyword uniqueItems/],
+      [{ property: { "type" => "array", "items" => id, "minItems" => 1 } }, /property value has unsupported keyword minItems/],
+      [{ property: { "$ref" => "#/components/schemas/Ids" } }, /property value has unsupported keyword uniqueItems/],
+      [{ property: { "type" => "array", "items" => { "$ref" => "#/components/schemas/Id" }, "uniqueItems" => true } }, /property value has unsupported keyword uniqueItems/],
+      [{ property: { "type" => "array", "items" => { "type" => "string" }, "contains" => id } }, /property value has unsupported keyword contains/],
+      [{ property: { "type" => "string", "contentEncoding" => "base64" } }, /property value has unsupported keyword contentEncoding/],
+      [{ media: "multipart/form-data", property: { "type" => "string", "format" => "binary", "const" => "x" } }, /multipart\/form-data request property value has unsupported keyword const/],
+    ]
+    map = ->(schema) { { "type" => "object", "additionalProperties" => schema } }
+    refused += composed.map { |keyword, schemas| [{ property: map.call({ keyword => schemas }) }, /value additionalProperties has unsupported keyword #{keyword}/] }
+    refused += [
+      [{ property: map.call({ "type" => %w[string null] }) }, /value additionalProperties has a list of types/],
+      [{ property: map.call(map.call(false)) }, /value additionalProperties has unsupported additionalProperties: false/],
+      [{ property: map.call({ "$ref" => "#/components/schemas/Id", "minimum" => 1 }) }, /keyword minimum beside \$ref/],
+      [{ root: { "additionalProperties" => { "type" => "string", "const" => "x" } } }, /request additionalProperties has unsupported keyword const/],
+    ]
+    inside = ->(name, schema) { { "type" => "object", "properties" => { name => schema } } }
+    ids = { "type" => "array", "items" => id }
+    refused += [
+      [{ property: id }, "property value"], [{ property: { "$ref" => "#/components/schemas/Id" } }, "property value"],
+      [{ property: map.call(id) }, "value additionalProperties"], [{ root: { "additionalProperties" => id } }, "request additionalProperties"],
+      [{ root: { "additionalProperties" => ids } }, "request additionalProperties items"],
+      [{ property: inside.call("innerId", id) }, "property value property innerId"], [{ property: inside.call("inner", ids) }, "property inner items"],
+      [{ property: { "type" => "array", "items" => inside.call("innerId", id) } }, "value items property innerId"],
+      [{ property: { "type" => "array", "items" => ids } }, "property value items items"],
+      [{ name: "valueId", property: { "$ref" => "#/components/schemas/Body" } }, "property valueId property parentId"],
+      [{ name: "valueId", property: map.call(id) }, "property valueId additionalProperties"], [{ name: "paid", property: id }, "property paid"],
+      [{ name: "valueIds", property: { "type" => "array", "items" => map.call(id) } }, "property valueIds items additionalProperties"],
+    ].map { |shape, place| [shape, /#{place} is an ID in a place no surface checks/] }
+    {
+      "request property child property parentId" => { "$ref" => "#/components/schemas/Body" },
+      "request items" => ids, "request" => id,
+    }.each do |place, schema|
+      spec = body.call
+      spec.dig("paths", "/fixture/widgets/{widgetId}", "post", "requestBody", "content", "application/json")["schema"] = schema
+      _stdout, stderr, status = run_generator_document(spec)
+      refute status.success?, place
+      assert_match(/#{place} is an ID in a place no surface checks/, stderr)
+    end
+    refused.each do |shape, message|
+      _stdout, stderr, status = run_generator_document(body.call(**shape))
+      refute status.success?, shape.inspect
+      assert_match(message, stderr)
+    end
+    [
+      {}, { "type" => "string", "maxLength" => 3, "title" => "t" }, { "type" => "array", "uniqueItems" => true, "items" => { "type" => "object", "required" => ["x"], "properties" => { "x" => { "type" => "string" } } } },
+      { "type" => "object", "additionalProperties" => {} }, { "$ref" => "#/components/schemas/Node" }, ids, { "type" => "array", "items" => { "$ref" => "#/components/schemas/Id" } },
+      map.call(map.call({ "type" => "string" })), map.call(true), [id, "valueId"], [ids, "valueId"],
+    ].each do |shape|
+      property, name = shape
+      _stdout, stderr, status = run_generator_document(body.call(property: shape.is_a?(Array) ? property : shape, name: shape.is_a?(Array) ? name : "value"))
+      assert status.success?, stderr
+    end
+  end
+
+  def test_a_keyword_beside_a_reference_or_a_list_of_types_stops_generation
+    build = lambda do |property, item: nil, response: nil|
+      spec = fixture("metadata-json.yaml")
+      spec["components"]["schemas"].merge!("Id" => { "type" => "integer", "format" => "int64" }, "Ids" => { "type" => "array", "items" => { "$ref" => "#/components/schemas/Id" } })
+      operation = spec.dig("paths", "/fixture/widgets/{widgetId}", "post")
+      operation["requestBody"] = { "required" => true, "content" => { "application/json" => { "schema" => {
+        "type" => "object", "required" => ["title"], "properties" => { "title" => { "type" => "string" }, "groupId" => property, "memberIds" => { "type" => "array", "items" => item || { "$ref" => "#/components/schemas/Id" } } }
+      } } } }
+      operation["responses"] = { "200" => { "description" => "ok", "content" => { "application/json" => { "schema" => {
+        "type" => "object", "properties" => { "tags" => response || { "$ref" => "#/components/schemas/Ids" } }
+      } } } } }
+      spec
+    end
+    id = { "$ref" => "#/components/schemas/Id" }
+    [
+      [build.call(id.merge("minimum" => 1)), /keyword minimum beside \$ref #\/components\/schemas\/Id is not supported/],
+      [build.call(id, item: id.merge("maximum" => 9)), /keyword maximum beside \$ref/],
+      [build.call(id, response: { "$ref" => "#/components/schemas/Ids", "nullable" => true }), /keyword nullable beside \$ref/],
+      [build.call({ "type" => %w[integer null], "format" => "int64" }), /request property groupId has a list of types/],
+      [build.call(id, item: { "type" => %w[integer null], "format" => "int64" }), /request property memberIds items has a list of types/],
+    ].each do |spec, message|
+      _stdout, stderr, status = run_generator_document(spec)
+      refute status.success?, message.inspect
+      assert_match(message, stderr)
+    end
+    described = generate_document(build.call(id.merge("description" => "The group."))).fetch("operations").fetch(0)
+    assert_equal ["groupId"], described.dig("request", "targetIdProperties")
+    assert_equal ["memberIds"], described.dig("request", "idArrayProperties")
+    assert_equal ["tags"], described.dig("success", "optionalArrayProperties")
+    nullable = generate_document(build.call(id, response: { "type" => %w[array null], "items" => {} })).fetch("operations").fetch(0)
+    assert_nil nullable.dig("success", "optionalArrayProperties")
+  end
+
+  def test_request_with_a_second_unsupported_media_type_requires_explicit_selection
+    spec = fixture("metadata-json.yaml")
+    content = spec.dig("paths", "/fixture/widgets/{widgetId}", "post", "requestBody", "content")
+    content["application/xml"] = { "schema" => { "type" => "object" } }
+    _stdout, stderr, status = run_generator_document(spec)
+    refute status.success?
+    assert_match(/unsupported request media type application\/xml/, stderr)
+
+    spec.dig("paths", "/fixture/widgets/{widgetId}", "post")["x-plaky115-request-media-type"] = "application/json"
+    assert_equal "json", generate_document(spec).fetch("operations").fetch(0).dig("request", "kind")
+  end
+
   def test_parameter_existing_expand_and_emails_serialization_stays_compatible
     metadata = generate(File.join(ROOT, "openapi/plaky115-dx.openapi.yaml"))
     operations = metadata.fetch("operations").to_h { |operation| [operation.fetch("operationId"), operation] }
@@ -411,6 +847,7 @@ class OperationMetadataV2Test < Minitest::Test
   def semantic_fixture
     spec = fixture("metadata-json.yaml")
     operation = spec.dig("paths", "/fixture/widgets/{widgetId}", "post")
+    operation["description"] = "Create one fixture widget."
     operation["x-plaky115-confirmation"] = "none"
     operation["x-plaky115-compact-kind"] = "item"
     operation["x-plaky115-sensitive-output"] = false
@@ -423,6 +860,15 @@ class OperationMetadataV2Test < Minitest::Test
       "idempotentHint" => false,
       "openWorldHint" => true,
     }
+    spec
+  end
+
+  def method_fixture(method, mcp = {}, extensions = {})
+    spec = semantic_fixture
+    path_item = spec.dig("paths", "/fixture/widgets/{widgetId}")
+    operation = path_item.delete("post")
+    operation.fetch("x-plaky115-mcp").merge!(mcp)
+    path_item[method] = operation.merge(extensions)
     spec
   end
 

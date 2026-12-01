@@ -8,14 +8,15 @@ const args = z.strictObject({
   spaceId: int64Id.describe("Represents unique space identifier across the system."),
   boardId: int64Id.describe("Represents unique board identifier across the system."),
   itemId: int64Id.describe("Represents unique item identifier across the system."),
+  includeRaw: z.boolean().describe("Also return the original API payload as raw. When it exceeds the raw size bound, rawOmitted: true is returned instead.").optional(),
 });
 const rawOutput = z.array(z.unknown());
-const output = z.object({ data: rawOutput, hasMore: z.literal(false) });
+const output = z.object({ data: rawOutput, hasMore: z.literal(false), raw: rawOutput.optional(), rawOmitted: z.literal(true).optional() });
 
 export const listItemCommentsTool: McpToolDefinition = {
   name: "plaky_list_item_comments",
   title: "List item comments",
-  description: "List item comments",
+  description: "List comments on one Plaky item. Compact by default; includeRaw: true adds the full API payload, including reactions and replies.",
   scopes: ["read"],
   sensitiveOutput: false,
   annotations: {
@@ -35,6 +36,6 @@ export const listItemCommentsTool: McpToolDefinition = {
       operationId: "listItemComments",
     }, ctx.requestOptions);
     rawOutput.parse(result);
-    return ctx.respond(result, { compactKind: "comment" });
+    return ctx.respond(result, { compactKind: "comment", includeRaw: parsed.includeRaw === true });
   },
 };

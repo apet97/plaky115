@@ -220,3 +220,94 @@ test("download link failures suppress reflected capabilities in errors and diagn
     return true;
   });
 });
+
+test("dot-segment file names are rejected before an upload or rename is sent", async () => {
+  let fetchCalls = 0;
+  const client = clientWith(async () => {
+    fetchCalls++;
+    return json({ id: 7 }, 201);
+  });
+  const scope = { spaceId: 1, boardId: 2, itemId: 3 };
+  for (const name of [".", ".."]) {
+    await assert.rejects(client.itemFiles.upload({ ...scope, file: new Blob(["x"]), fileName: name }), /fileName/);
+    await assert.rejects(client.itemFiles.upload({ ...scope, file: new File(["x"], name) }), /fileName/);
+    await assert.rejects(async () => client.itemFiles.update({ ...scope, itemFileId: 4, body: { name } }), /fileName/);
+  }
+  assert.equal(fetchCalls, 0);
+});
+
+test("an upload ignores a Content-Type inherited from client or request headers", async () => {
+  const sent = [];
+  const client = clientWith(async (_url, init) => {
+    sent.push(new Headers(init.headers).get("content-type"));
+    return json({ id: 7 }, 201);
+  }, { headers: { "Content-Type": "application/json" } });
+  const params = { spaceId: 1, boardId: 2, itemId: 3, file: new Blob(["x"]), fileName: "a.txt" };
+  await client.itemFiles.upload(params);
+  await client.itemFiles.upload(params, { headers: { "content-type": "text/plain" } });
+  assert.deepEqual(sent, [null, null]);
+});
+
+test("a media type the multipart part cannot carry is refused instead of being replaced by the default", () => {
+  for (const contentType of ['text/plain; x="a\ud800b"', 'text/plain; x="café"', 'text/plain; x="\u{1f600}"', 'text/plain; x="�"']) {
+    assert.equal(new Blob(["x"], { type: contentType }).type, "");
+    assert.throws(() => normalizeUploadMediaType(contentType),
+      error => error.name === "UploadValidationError" && error.code === "invalid-media-type" && !error.message.includes("\ud800"));
+  }
+  for (const contentType of ["text/plain; charset=utf-8", 'text/plain; x="a ~ quoted \\" value"', "application/vnd.fixture+json"]) {
+    const mediaType = normalizeUploadMediaType(contentType);
+    assert.equal(new Blob(["x"], { type: mediaType }).type, mediaType);
+  }
+});
+
+test("the cost of judging a media type grows with its length and no faster", () => {
+  const spaces = " ".repeat(64_000);
+  const started = performance.now();
+  for (const contentType of [`a${spaces}b`, `text/plain${spaces}x;a=b`, `text/plain;${spaces}`, `text/plain;a=${spaces}b c`, `text/plain;a="${spaces}`]) {
+    assert.throws(() => normalizeUploadMediaType(contentType), { code: "invalid-media-type" });
+  }
+  assert.equal(normalizeUploadMediaType(`text/plain${spaces};${spaces}a=b`), "text/plain;a=b");
+  assert.ok(performance.now() - started < 1_000);
+});
+
+test("a given contentType is sent or refused, never dropped", async () => {
+  const parts = [];
+  const client = clientWith(async (_url, init) => {
+    parts.push(/^content-type: (.*)\r$/im.exec(await new Response(init.body).text())?.[1]);
+    return json({ id: 7 }, 201);
+  });
+  const upload = (contentType, type = "image/png") =>
+    client.itemFiles.upload({ spaceId: 1, boardId: 2, itemId: 3, file: new Blob(["x"], { type }), fileName: "a.txt", contentType });
+  await upload("text/plain");
+  await upload("Text/CSV; header=Present");
+  await upload(undefined);
+  await upload(undefined, "");
+  assert.deepEqual(parts, ["text/plain", "text/csv;header=present", "image/png", "application/octet-stream"]);
+  for (const contentType of ["", " ", "text", null, "\u00a0text/plain", "text/plain\ufeff", "text/plain;\u2003a=b", "text/plain;a=b\u00a0", "text/plain\n"]) {
+    await assert.rejects(upload(contentType), { name: "UploadValidationError", code: "invalid-media-type", path: "contentType" }, JSON.stringify(contentType));
+  }
+  assert.equal(parts.length, 4);
+});
+
+test("optional spaces around the ; of a media type parameter are accepted and one spelling is sent", async () => {
+  const parts = [];
+  const client = clientWith(async (_url, init) => {
+    parts.push(/^content-type: (.*)\r$/im.exec(await new Response(init.body).text())?.[1]);
+    return json({ id: 7 }, 201);
+  });
+  const spellings = ["text/plain ; charset=utf-8", "text/plain  ;  charset=utf-8", " TEXT/Plain ;Charset=utf-8 ", "text/plain;charset=utf-8", "text/plain; charset=utf-8"];
+  for (const contentType of spellings) {
+    assert.equal(normalizeUploadMediaType(contentType), "text/plain;charset=utf-8", contentType);
+    await client.itemFiles.upload({ spaceId: 1, boardId: 2, itemId: 3, file: new Blob(["x"], { type: contentType }), fileName: "a.txt" });
+  }
+  assert.deepEqual(parts, spellings.map(() => "text/plain;charset=utf-8"));
+  assert.equal(normalizeUploadMediaType('text/plain ; a=1 ; b="x ; y" '), 'text/plain;a=1;b="x ; y"');
+
+  const refused = [
+    "text /plain", "text/ plain", "te xt/plain", "text/pl ain;charset=utf-8", "text/plain ;", " ; charset=utf-8", "text/plain ; ; charset=utf-8",
+    "text/plain ;charset=utf-8", "text/plain\t;charset=utf-8", "text/plain ; charset=utf-8",
+  ];
+  for (const contentType of refused) {
+    assert.throws(() => normalizeUploadMediaType(contentType), error => error.name === "UploadValidationError" && error.code === "invalid-media-type", JSON.stringify(contentType));
+  }
+});

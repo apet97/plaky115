@@ -5,16 +5,16 @@ import { assertPagedResult, paginate, type PaginatedIterator } from "../runtime/
 import { resolveExplicitIdempotencyKey } from "../runtime/idempotency.js";
 import type { ResourceRequestOverrides } from "../runtime/types.js";
 import type { SpaceId, BoardId, ItemId, FieldKey } from "../runtime/ids.js";
-import type { StrictPagedResult, ItemShape, ExactId, ItemSubscriptionShape } from "./shapes.js";
+import type { StrictPagedResult, ItemShape, ExactId, ItemSubscriptionShape, OptionalInput } from "./shapes.js";
 import type { components } from "../generated/types.js";
-import { normalizeItemCreatePlan, normalizeItemUpdateFieldsPlan, normalizeMoveToGroupPlan, normalizeOverrideSubscriptionsPlan } from "../workflows/mutation-plans.js";
+import { normalizeItemCreatePlan, normalizeItemUpdateFieldsPlan, normalizeMoveToGroupPlan, normalizeOverrideSubscriptionsPlan, snapshotJson } from "../workflows/mutation-plans.js";
 
-export type ItemCreateBody = Omit<components["schemas"]["ItemCreateRequest"],
-  "parentId" | "groupId" | "subscribedUserIds" | "subscribedTeamIds"> & {
-  readonly parentId?: ExactId;
-  readonly groupId?: ExactId;
-  readonly subscribedUserIds?: readonly ExactId[];
-  readonly subscribedTeamIds?: readonly ExactId[];
+export type ItemCreateBody = OptionalInput<Omit<components["schemas"]["ItemCreateRequest"],
+  "parentId" | "groupId" | "subscribedUserIds" | "subscribedTeamIds">> & {
+  readonly parentId?: ExactId | undefined;
+  readonly groupId?: ExactId | undefined;
+  readonly subscribedUserIds?: readonly ExactId[] | undefined;
+  readonly subscribedTeamIds?: readonly ExactId[] | undefined;
 };
 
 export type ItemFieldValueBody = components["schemas"]["FieldValueChangeRequest"];
@@ -36,8 +36,8 @@ export type ItemListParams = {
   parentId?: ItemId | string | number | undefined;
   subitemsBehaviour?: SubitemsBehaviour | undefined;
   expand?: readonly ItemExpand[] | undefined;
-  page?: number;
-  pageSize?: number;
+  page?: number | undefined;
+  pageSize?: number | undefined;
 };
 
 export type ItemGetParams = {
@@ -64,8 +64,8 @@ export type ItemCreateParams = {
   spaceId: SpaceId | string | number;
   boardId: BoardId | string | number;
   body: ItemCreateBody;
-  idempotencyKey?: string;
-  dryRun?: boolean;
+  idempotencyKey?: string | undefined;
+  dryRun?: boolean | undefined;
 };
 
 export type ItemUpdateFieldParams = {
@@ -74,7 +74,7 @@ export type ItemUpdateFieldParams = {
   itemId: ItemId | string | number;
   itemFieldKey: FieldKey | string;
   body: ItemFieldValueBody;
-  idempotencyKey?: string;
+  idempotencyKey?: string | undefined;
 };
 
 export type ItemUpdateFieldsParams = {
@@ -82,21 +82,21 @@ export type ItemUpdateFieldsParams = {
   boardId: BoardId | string | number;
   itemId: ItemId | string | number;
   body: Record<string, unknown>;
-  idempotencyKey?: string;
-  dryRun?: boolean;
+  idempotencyKey?: string | undefined;
+  dryRun?: boolean | undefined;
 };
 
 export type ItemDeleteParams = {
   spaceId: SpaceId | string | number;
   boardId: BoardId | string | number;
   itemId: ItemId | string | number;
-  idempotencyKey?: string;
+  idempotencyKey?: string | undefined;
 };
 
 export type ItemSubscriptionsParams = Pick<ItemGetParams, "spaceId" | "boardId" | "itemId">;
 export type ItemMoveToGroupParams = Omit<ItemUpdateFieldsParams, "body"> & { body: { itemGroupId: ExactId } };
 export type ItemOverrideSubscriptionsParams = Omit<ItemUpdateFieldsParams, "body"> & {
-  body: { userIds?: readonly ExactId[]; teamIds?: readonly ExactId[] };
+  body: { userIds: readonly ExactId[]; teamIds: readonly ExactId[] };
 };
 
 export type DryRunPlan = {
@@ -132,7 +132,7 @@ export class ItemsResource {
     return assertPagedResult<ItemShape>(response, "listItems");
   }
 
-  get(params: ItemGetParams, options?: ResourceRequestOverrides): Promise<ItemShape> {
+  async get(params: ItemGetParams, options?: ResourceRequestOverrides): Promise<ItemShape> {
     const { spaceId, boardId, itemId, ...query } = params;
     return requestObject<ItemShape>(
       this.client,
@@ -148,7 +148,7 @@ export class ItemsResource {
     );
   }
 
-  listSubitems(
+  async listSubitems(
     params: ItemListSubitemsParams,
     options?: ResourceRequestOverrides,
   ): Promise<StrictPagedResult<ItemShape>> {
@@ -167,14 +167,14 @@ export class ItemsResource {
   }
 
   create(params: ItemCreateParams & { dryRun: true }, options?: ResourceRequestOverrides): Promise<DryRunPlan>;
-  create(params: ItemCreateParams & { dryRun?: false }, options?: ResourceRequestOverrides): Promise<ItemShape>;
+  create(params: ItemCreateParams & { dryRun?: false | undefined }, options?: ResourceRequestOverrides): Promise<ItemShape>;
   create(params: ItemCreateParams, options?: ResourceRequestOverrides): Promise<ItemShape | DryRunPlan>;
   async create(params: ItemCreateParams, options?: ResourceRequestOverrides): Promise<ItemShape | DryRunPlan> {
     const normalized = normalizeItemCreatePlan(params);
+    const idempotencyKey = resolveExplicitIdempotencyKey(params, options);
     if (params.dryRun === true) {
       return planMutation(normalized);
     }
-    const idempotencyKey = resolveExplicitIdempotencyKey(params, options);
     return requestObject<ItemShape>(
       this.client,
       {
@@ -190,10 +190,11 @@ export class ItemsResource {
   }
 
   moveToGroup(params: ItemMoveToGroupParams & { dryRun: true }, options?: ResourceRequestOverrides): Promise<DryRunPlan>;
-  moveToGroup(params: ItemMoveToGroupParams & { dryRun?: false }, options?: ResourceRequestOverrides): Promise<ItemShape>;
+  moveToGroup(params: ItemMoveToGroupParams & { dryRun?: false | undefined }, options?: ResourceRequestOverrides): Promise<ItemShape>;
   moveToGroup(params: ItemMoveToGroupParams, options?: ResourceRequestOverrides): Promise<ItemShape | DryRunPlan>;
   async moveToGroup(params: ItemMoveToGroupParams, options?: ResourceRequestOverrides): Promise<ItemShape | DryRunPlan> {
     const plan = normalizeMoveToGroupPlan(params);
+    const idempotencyKey = resolveExplicitIdempotencyKey(params, options);
     if (params.dryRun === true) return planMutation(plan);
     return requestObject<ItemShape>(this.client, {
       method: "PATCH",
@@ -201,7 +202,7 @@ export class ItemsResource {
       operationId: "moveItemToGroup",
       expectedStatuses: [200],
       body: plan.body,
-    }, { ...options, idempotencyKey: resolveExplicitIdempotencyKey(params, options) });
+    }, { ...options, idempotencyKey });
   }
 
   async getSubscriptions(params: ItemSubscriptionsParams, options?: ResourceRequestOverrides): Promise<ItemSubscriptionShape> {
@@ -224,11 +225,13 @@ export class ItemsResource {
     return result;
   }
 
+  /** Replaces every subscription. The API reads an omitted array as empty, so both are required before any request. */
   overrideSubscriptions(params: ItemOverrideSubscriptionsParams & { dryRun: true }, options?: ResourceRequestOverrides): Promise<DryRunPlan>;
-  overrideSubscriptions(params: ItemOverrideSubscriptionsParams & { dryRun?: false }, options?: ResourceRequestOverrides): Promise<void>;
+  overrideSubscriptions(params: ItemOverrideSubscriptionsParams & { dryRun?: false | undefined }, options?: ResourceRequestOverrides): Promise<void>;
   overrideSubscriptions(params: ItemOverrideSubscriptionsParams, options?: ResourceRequestOverrides): Promise<void | DryRunPlan>;
   async overrideSubscriptions(params: ItemOverrideSubscriptionsParams, options?: ResourceRequestOverrides): Promise<void | DryRunPlan> {
     const plan = normalizeOverrideSubscriptionsPlan(params);
+    const idempotencyKey = resolveExplicitIdempotencyKey(params, options);
     if (params.dryRun === true) return planMutation(plan);
     await this.client.request<void>({
       method: "PUT",
@@ -237,7 +240,7 @@ export class ItemsResource {
       expectedStatuses: [200],
       body: plan.body,
       responseType: "void",
-    }, { ...options, idempotencyKey: resolveExplicitIdempotencyKey(params, options) });
+    }, { ...options, idempotencyKey });
   }
 
   async delete(params: ItemDeleteParams, options?: ResourceRequestOverrides): Promise<void> {
@@ -254,14 +257,16 @@ export class ItemsResource {
     );
   }
 
+  /** Replaces the stored value. The API clears the field when `value` is absent, so it is required; pass null to clear. */
   async updateField(params: ItemUpdateFieldParams, options?: ResourceRequestOverrides): Promise<ItemShape> {
+    const body = fieldValueBody(params.body);
     const idempotencyKey = resolveExplicitIdempotencyKey(params, options);
     return requestObject<ItemShape>(
       this.client,
       {
         method: "PATCH",
         path: `${itemPath(params)}/fields/${pathSegment(params.itemFieldKey)}`,
-        body: params.body,
+        body,
         operationId: "updateItemField",
         expectedStatuses: [200],
       },
@@ -270,14 +275,14 @@ export class ItemsResource {
   }
 
   updateFields(params: ItemUpdateFieldsParams & { dryRun: true }, options?: ResourceRequestOverrides): Promise<DryRunPlan>;
-  updateFields(params: ItemUpdateFieldsParams & { dryRun?: false }, options?: ResourceRequestOverrides): Promise<ItemShape>;
+  updateFields(params: ItemUpdateFieldsParams & { dryRun?: false | undefined }, options?: ResourceRequestOverrides): Promise<ItemShape>;
   updateFields(params: ItemUpdateFieldsParams, options?: ResourceRequestOverrides): Promise<ItemShape | DryRunPlan>;
   async updateFields(params: ItemUpdateFieldsParams, options?: ResourceRequestOverrides): Promise<ItemShape | DryRunPlan> {
     const normalized = normalizeItemUpdateFieldsPlan(params);
+    const idempotencyKey = resolveExplicitIdempotencyKey(params, options);
     if (params.dryRun === true) {
       return planMutation(normalized);
     }
-    const idempotencyKey = resolveExplicitIdempotencyKey(params, options);
     return requestObject<ItemShape>(
       this.client,
       {
@@ -327,6 +332,14 @@ function planMutation(normalized: {
     writeCount: normalized.writeCount,
     requiresLiveResolution: normalized.requiresLiveResolution,
   });
+}
+
+function fieldValueBody(body: unknown): object {
+  const wire = body !== null && typeof body === "object" ? snapshotJson(body) : undefined;
+  if (wire === null || typeof wire !== "object" || Array.isArray(wire) || !Object.hasOwn(wire, "value")) {
+    throw new TypeError("body.value is required; pass { value: null } to clear the field");
+  }
+  return wire;
 }
 
 function itemPath(params: ItemSubscriptionsParams): string {

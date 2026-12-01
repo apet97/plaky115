@@ -1,7 +1,9 @@
 package cli
 
 import (
+	"bytes"
 	"encoding/json"
+	"net/http"
 	"strings"
 	"testing"
 )
@@ -40,5 +42,25 @@ func TestDrainPagedRejectsEmptyPageWithHasMore(t *testing.T) {
 	}
 	if calls != 1 {
 		t.Fatalf("drainPaged made %d calls, want 1", calls)
+	}
+}
+
+func TestAListEntryThatIsNoObjectHasTheStatusOfAFailedRequest(t *testing.T) {
+	const board = " --space-id 1 --board-id 2"
+	for command, body := range map[string]string{
+		"fields-list" + board:                      `{"fields":[null]}`,
+		"items-export --format csv" + board:        `{"data":[null],"hasMore":false}`,
+		"items-export" + board:                     `{"data":[null],"hasMore":false}`,
+		"find --query x --type space":              `{"data":[null],"hasMore":false}`,
+		"find --query x --type board --space-id 1": `{"data":[null],"hasMore":false}`,
+		"find --query x --type item" + board:       `{"data":[null],"hasMore":false}`,
+		"workspace-map":                            `{"data":[null],"hasMore":false}`,
+		"item-groups-list" + board:                 `{"data":[null],"hasMore":false}`,
+	} {
+		useWorkflowTransport(t, func(*http.Request) (*http.Response, error) { return workflowResponse(200, body), nil })
+		var stdout, stderr bytes.Buffer
+		if code := Run(strings.Fields(command), &stdout, &stderr); code != ExitAPI || !strings.Contains(stderr.String(), "expected JSON object") {
+			t.Errorf("%s: exit %d, stderr %q", command, code, &stderr)
+		}
 	}
 }

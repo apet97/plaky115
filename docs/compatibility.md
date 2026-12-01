@@ -19,7 +19,9 @@ shape is breaking.
 
 Security fixes target current `main`; no long-term support branch is maintained.
 Deprecations remain documented for at least one stable release. CLI `--api-key`
-is deprecated through 1.x and is scheduled for removal in 2.0; use the
+is deprecated: it prints a fixed warning that never contains its value
+(`cli/internal/cli/root_test.go`, `cli/internal/cli/json_stderr_test.go`). It
+stays in 2.0.0 and will be removed in a later major release; use the
 environment or `--api-key-stdin`.
 
 The release review index for exported symbols, commands, tools, package

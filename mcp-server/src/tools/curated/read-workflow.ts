@@ -5,7 +5,7 @@ import { executeWorkflow, readWorkflowInputSchema } from "./execute-workflow.js"
 export const executeReadWorkflowTool: McpToolDefinition = {
   name: "plaky_execute_read_workflow",
   title: "Execute a read-only Plaky workflow",
-  description: "Run workspace.map, completeness-aware items.search, items.getSubscriptions, comments.thread, or export.items with exact workflow-specific validation.",
+  description: "Read Plaky data: workspace.map, boards.describe (groups, fields, options and accepted values), completeness-aware items.search, items.get, items.getSubscriptions, comments.thread, or export.items.",
   scopes: ["read"],
   annotations: {
     readOnlyHint: true,

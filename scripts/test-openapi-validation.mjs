@@ -154,6 +154,25 @@ test("derived schema enforces known configurations and accepts future attribute 
   assert.equal(validate({ type: "FUTURE", configuration: { mode: "FUTURE" } }), true);
 });
 
+test("usage example responses satisfy their documented success schema", () => {
+  const require = createRequire(new URL("../sdk/package.json", import.meta.url));
+  const Ajv = require("@redocly/ajv/dist/2020").default;
+  const spec = require("js-yaml").load(readFileSync(join(root, "openapi/plaky115-dx.openapi.yaml"), "utf8"));
+  const ajv = new Ajv({ strict: false, validateFormats: false });
+  const checked = [];
+  for (const operation of Object.values(spec.paths).flatMap(Object.values)) {
+    const example = operation["x-plaky115-usage-example"]?.response;
+    if (example === undefined) continue;
+    const schemas = Object.entries(operation.responses).filter(([status]) => status.startsWith("2"))
+      .flatMap(([, response]) => Object.values(response.content ?? {})).map(({ schema }) => schema);
+    assert.equal(schemas.length, 1, operation.operationId);
+    const validate = ajv.compile({ components: spec.components, allOf: schemas });
+    assert.equal(validate(example), true, `${operation.operationId}: ${JSON.stringify(validate.errors)}`);
+    checked.push(operation.operationId);
+  }
+  assert.ok(checked.includes("createItemComment") && checked.includes("createItem"));
+});
+
 test("generated attribute fields narrow by type and reject invalid dependency modes", t => {
   const directory = mkdtempSync(join(tmpdir(), "plaky115-attribute-types-"));
   t.after(() => rmSync(directory, { recursive: true, force: true }));
@@ -165,6 +184,10 @@ test("generated attribute fields narrow by type and reject invalid dependency mo
     'const link: Extract<Attribute, { type: "LINK" }> = { type: "LINK" };',
     "const key: string | undefined = a.key;",
     'if (a.type === "DEPENDENCY") { const mode = a.configuration?.mode; }',
+    'declare const field: components["schemas"]["ItemFieldResponse"];',
+    'if (field.type === "DEPENDENCY") { const value: unknown = field.value; }',
+    'const unedited: components["schemas"]["CommentResponse"] = { updatedAt: null };',
+    'const undescribed: components["schemas"]["ItemFileResponse"] = { description: null };',
     '// @ts-expect-error invalid dependency mode',
     'const invalid: Attribute = { type: "DEPENDENCY", configuration: { mode: "INVALID" } };',
   ].join("\n"));

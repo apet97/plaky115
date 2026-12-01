@@ -1,16 +1,18 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import * as nodeModule from "node:module";
 import { homedir, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { crc32 } from "node:zlib";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 const digest = "936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88";
 const jar = resolve(process.env.TLA2TOOLS_JAR ?? join(homedir(), ".cache/tla2tools/v1.7.4/tla2tools.jar"));
-const java = ["-XX:+UseParallelGC", "-Xmx512m", "-cp", jar, "tlc2.TLC"];
+const jvm = ["-XX:+UseParallelGC", "-Xmx512m"];
+const tlc = ["-cp", jar, "tlc2.TLC"];
 const modules = ["MutationReceipts", "InstallerReplacement"];
 const help = "Usage: node scripts/verify-formal.mjs [--models | --mutants | --traces | --help]";
 
@@ -31,7 +33,7 @@ function verifyToolchain() {
   const hash = createHash("sha256").update(readFileSync(jar)).digest("hex");
   assert.equal(hash, digest, "tla2tools.jar SHA-256 mismatch");
   assert.match(checked("java", ["-version"]), /version "21[."]/);
-  const version = run("java", [...java, "-help"]);
+  const version = run("java", [...jvm, ...tlc, "-help"]);
   assert.equal(version.status, 1, "Unexpected TLC 2.19 help status");
   assert.match(version.output, /Version 2\.19 of 08 August 2024/);
   console.log("Java 21, TLC 2.19, tla2tools.jar v1.7.4 SHA-256 verified");
@@ -41,14 +43,16 @@ function readModel(name, extension) {
   return readFileSync(join(root, "verification", "tla", name + "." + extension), "utf8");
 }
 
-function checkModel(name, config, source) {
+export function checkModel(name, config, source) {
   const dir = mkdtempSync(join(tmpdir(), "plaky115-tlc-"));
   try {
+    const scratch = join(dir, "java-tmp");
+    mkdirSync(scratch);
     writeFileSync(join(dir, name + ".cfg"), config);
     writeFileSync(join(dir, name + ".tla"), source);
     const start = performance.now();
-    const result = run("java", [...java, "-dfid", "100", "-workers", "1", "-seed", "1", "-fp", "0",
-      "-metadir", join(dir, "states"), name], dir);
+    const result = run("java", [...jvm, "-Djava.io.tmpdir=" + scratch, ...tlc, "-dfid", "100", "-workers", "1",
+      "-seed", "1", "-fp", "0", "-metadir", join(dir, "states"), name], dir);
     const counts = [...result.output.matchAll(/^(\d+) states generated, (\d+) distinct states found\./gm)].at(-1);
     assert.ok(counts && Number(counts[2]) > 0, result.output);
     const summary = counts[1] + " generated, " + counts[2] + " distinct, " + Math.round(performance.now() - start) + " ms";
@@ -127,6 +131,14 @@ const mutationControls = [
     "rounded created ID confirmed"],
   ["DefiniteRejectionReported", 'c.fault \\in {"400","oversized400"} -> "failed"', 'c.fault = "400" -> "failed"',
     "oversized HTTP 400 classified as ambiguous"],
+  ["DryRunAndDeniedZeroWrites", 'IF c.kind = "httpRejected" THEN "denied" ELSE "invokeTool"', '"invokeTool"',
+    "rejected HTTP request admitted"],
+  ["NoDispatchAfterDisconnect", '/\\ c.pc = "fetch" /\\ c.connected', '/\\ c.pc = "fetch"', "write dispatched after client disconnect"],
+  ["ConnectedResultReachesWire", "!.wire = IF c.connected THEN c.delivered",
+    "!.wire = IF c.connected /\\ (\\A k \\in Indices : c.writes[k].dispatchCount = 0) THEN c.delivered", "response replaced after dispatch"],
+  ["DryRunAndDeniedZeroWrites", '!.pc = IF owed THEN "refused" ELSE "httpAdmission"', '!.pc = "httpAdmission"', "pipelined request served"],
+  ["ConnectedResultReachesWire", '/\\ c.pc = "refused" /\\ calls[3-i].pc = "done"', '/\\ c.pc = "refused"',
+    "connection closed under an owed response"],
 ];
 const installerControls = [
   ["UnsupportedPowerShellStops", "v[2] >= 2", "v[2] >= 1", "PowerShell 7.1 admitted"],
@@ -168,6 +180,30 @@ function realTests(path, titles, extra = []) {
       "Missing or skipped runtime trace: " + title + "\n" + output);
   }
   console.log(path + ": " + titles.length + " coupled traces passed");
+}
+
+const formalFiles = (base = root) => ["mcp-server/test", "sdk/test"].flatMap(directory =>
+  readdirSync(join(base, directory)).filter(name => /^formal-.*\.test\.mjs$/.test(name)).sort().map(name => directory + "/" + name));
+const openFindingFiles = [];
+
+function openFindingTraces(path, extra = [], base = root) {
+  const output = checked(process.execPath, [...extra, "--test", "--test-reporter=tap", join(base, path)]);
+  const traces = output.split("\n").filter(line => /^(not ok|ok) \d+ - .* # TODO\b/.test(line));
+  assert.ok(traces.length > 0, "No open-finding trace ran in " + path + "\n" + output);
+  console.log(path + ": " + traces.length + " open-finding traces, " + traces.filter(line => line.startsWith("not ok")).length + " still failing");
+}
+
+export function openFindings(listed, open = openFindingFiles, base = root) {
+  const files = listed ?? formalFiles(base);
+  assert.deepEqual(open.filter(path => !files.includes(path)), [], "An open-finding file is not a trace file");
+  for (const path of files) {
+    const marked = /\btodo\b/i.test(readFileSync(join(base, path), "utf8"));
+    assert.equal(marked, open.includes(path), marked
+      ? path + " holds a todo trace that is not listed as an open finding"
+      : path + " is listed as holding open-finding traces and has none");
+  }
+  if (open.length === 0) console.log("open-finding traces: none in " + files.length + " trace files");
+  for (const path of open) openFindingTraces(path, path.startsWith("mcp-server/") ? ["--experimental-loader", sdkLoader()] : [], base);
 }
 
 const sdkParent = new URL("../sdk/esm/index.js", import.meta.url).href;
@@ -375,6 +411,102 @@ function backupPathTrace() {
   }
 }
 
+function storedZip(entries) {
+  const locals = [], records = [];
+  let offset = 0;
+  for (const [name, text] of entries) {
+    const file = Buffer.from(name, "latin1"), data = Buffer.from(text), local = Buffer.alloc(30), record = Buffer.alloc(46);
+    local.writeUInt32LE(0x04034b50, 0);
+    local.writeUInt16LE(20, 4);
+    local.writeUInt16LE(33, 12);
+    local.writeUInt32LE(crc32(data), 14);
+    local.writeUInt32LE(data.length, 18);
+    local.writeUInt32LE(data.length, 22);
+    local.writeUInt16LE(file.length, 26);
+    record.writeUInt32LE(0x02014b50, 0);
+    record.writeUInt16LE(20, 4);
+    local.copy(record, 6, 4, 30);
+    record.writeUInt32LE(offset, 42);
+    locals.push(local, file, data);
+    records.push(record, file);
+    offset += 30 + file.length + data.length;
+  }
+  const directory = Buffer.concat(records), end = Buffer.alloc(22);
+  end.writeUInt32LE(0x06054b50, 0);
+  end.writeUInt16LE(entries.length, 8);
+  end.writeUInt16LE(entries.length, 10);
+  end.writeUInt32LE(directory.length, 12);
+  end.writeUInt32LE(offset, 16);
+  return Buffer.concat([...locals, directory, end]);
+}
+
+export function powershellArchiveNameTrace(script = join(root, "cli/scripts/install.ps1")) {
+  const dir = mkdtempSync(join(tmpdir(), "plaky115-formal-ps-names-"));
+  try {
+    const archive = "plaky115_Windows_x86_64.zip";
+    const attempt = (label, extraName) => {
+      const release = join(dir, label, "v1.0.0"), install = join(dir, label, "install");
+      mkdirSync(release, { recursive: true });
+      mkdirSync(install);
+      const bytes = storedZip([["plaky115.exe", "new"], [extraName, "extra"]]);
+      writeFileSync(join(release, archive), bytes);
+      writeFileSync(join(release, "checksums.txt"), createHash("sha256").update(bytes).digest("hex") + "  " + archive + "\n");
+      const result = spawnSync("pwsh", ["-NoProfile", "-Command",
+        "try { & $env:INSTALLER_SCRIPT } catch { [Console]::Error.WriteLine($_.Exception.Message); exit 1 }"], {
+        encoding: "utf8", timeout: 120_000,
+        env: { ...process.env, INSTALLER_SCRIPT: script, PROCESSOR_ARCHITECTURE: "AMD64", PLAKY115_INSTALL_TESTING: "1",
+          PLAKY115_VERSION: "v1.0.0", PLAKY115_INSTALL_DIR: install, PLAKY115_INSTALL_TEST_BASE_URL: pathToFileURL(join(dir, label)).href },
+      });
+      return { status: result.status, stderr: result.stderr.trim(), installed: readdirSync(install), target: join(install, "plaky115.exe") };
+    };
+    const refused = attempt("nul", "unsafe\0name.txt");
+    assert.deepEqual([refused.status, refused.stderr, refused.installed], [1, "archive contains an unsafe path", []]);
+    const accepted = attempt("backslash-zero", "notes\\0.9.txt");
+    assert.deepEqual([accepted.status, accepted.stderr, accepted.installed], [0, "", ["plaky115.exe"]]);
+    assert.equal(readFileSync(accepted.target, "utf8"), "new");
+    console.log("PowerShell archive names trace: NUL entry name refused with nothing installed, backslash-zero name installed");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+const traceLock = join(root, "mcp-server", "node_modules", ".plaky115-formal-traces.lock");
+
+function ownerGone(lock) {
+  try {
+    const pid = Number(readFileSync(join(lock, "pid"), "utf8"));
+    try { process.kill(pid, 0); return false; }
+    catch (error) { return error.code === "ESRCH"; }
+  } catch {
+    try { return Date.now() - statSync(lock).mtimeMs > 30_000; }
+    catch { return false; }
+  }
+}
+
+export async function exclusive(lock, fn, pollMs = 250) {
+  for (;;) {
+    try {
+      mkdirSync(lock);
+      break;
+    } catch (error) {
+      if (error.code !== "EEXIST") throw error;
+      if (ownerGone(lock)) {
+        const stale = lock + ".stale-" + process.pid;
+        try { renameSync(lock, stale); rmSync(stale, { recursive: true, force: true }); }
+        catch { }
+      } else {
+        await new Promise(resolve => setTimeout(resolve, pollMs));
+      }
+    }
+  }
+  try {
+    writeFileSync(join(lock, "pid"), String(process.pid));
+    return await fn();
+  } finally {
+    rmSync(lock, { recursive: true, force: true });
+  }
+}
+
 async function runTraces() {
   for (const pkg of ["sdk", "mcp-server"]) checked("npm", ["--prefix", pkg, "run", "build"]);
   const failures = [];
@@ -424,6 +556,78 @@ async function runTraces() {
     "a committed create exceeding the MCP limit returns only its bounded receipt",
     "output validation, compaction and SDK size errors retain the completed mutation receipt",
   ], ["--experimental-loader", sdkLoader()]));
+  await probe("MCP abort", () => realTests("mcp-server/test/formal-abort.test.mjs", [
+    "an abort at any microtask before dispatch sends no write and leaves an unattempted receipt",
+  ], ["--experimental-loader", sdkLoader()]));
+  await probe("MCP HTTP", () => realTests("mcp-server/test/formal-http.test.mjs", [
+    "HTTP rejections before tool dispatch send no upstream request",
+    "HTTP tool gating uses the startup scopes and verified token scopes cannot widen them",
+    "HTTP client disconnect during preflight aborts the resolver read and sends no write",
+    "HTTP client disconnect after dispatch aborts one write and leaves later batch items unsent",
+    "HTTP body limit rejects before dispatch and never replaces a dispatched receipt",
+    "HTTP request pipelined behind a dispatched write is refused undispatched and the write keeps its receipt",
+    "HTTP write pipelined behind a response that closes the connection is never dispatched",
+    "HTTP refusal keeps an admitted caller's connection claimed until its body is discarded and closes any other at once",
+    "HTTP write whose caller left while its token verifier was pending is never dispatched, whatever the verifier does then",
+    "HTTP disconnect is still observed behind a refused request whose body is unread",
+    "HTTP disconnect is observed, and a connected caller answered, behind whatever the caller pipelined",
+    "HTTP bytes already written to a caller are still flushed when its side ends inside another message",
+    "HTTP malformed bytes behind a dispatched write do not cost the write its receipt",
+    "HTTP caller still sending when its write completes reads the receipt, and one that was not admitted is closed at once",
+    "HTTP requests that each follow the previous response on one connection are all served",
+    "HTTP pipelined CONNECT is observed as a disconnect and no later write is dispatched",
+    "HTTP shutdown delivers the receipt of a dispatched write to a caller that is still connected",
+    "HTTP shutdown grace expiry is observed as a disconnect and no later write is dispatched",
+    "HTTP json, sse and auto responses deliver the same completed, rejected and ambiguous receipts",
+    "HTTP skills and documentation resources send no upstream request",
+  ], ["--experimental-loader", sdkLoader()]));
+  await probe("MCP results", () => realTests("mcp-server/test/formal-results.test.mjs", [
+    "includeRaw on a completed write returns the payload inside its bound and only the receipt beyond it",
+    "includeRaw on a completed write whose result exceeds the response limit returns its bounded receipt",
+    "includeRaw on a completed write that fails output validation or compaction returns the completed receipt",
+    "a success body that fails the tool's own response schema is delivered as ambiguous and never retryable",
+    "a success body with null in place of an optional array is delivered as completed",
+    "an incomplete update-field or override-subscriptions body is refused before any request",
+    "a tool body that cannot be sent as written is refused before any request",
+    "a rejected write with a hostile error body still delivers the bounded definite rejection receipt",
+    "a response body or transport failure that quotes the configured key leaves the receipt classification unchanged",
+  ], ["--experimental-loader", sdkLoader()]));
+  await probe("MCP body limit option", () => realTests("mcp-server/test/formal-cli.test.mjs", [
+    "the --max-body-bytes limit admits a write of exactly that size once and refuses a larger one before dispatch",
+  ]));
+  await probe("SDK causes", () => realTests("sdk/test/formal-cause.test.mjs", [
+    "a failure that quotes the configured key keeps the error class, status and write receipt of one that does not",
+  ]));
+  await probe("SDK preflight", () => realTests("sdk/test/formal-preflight.test.mjs", [
+    "a body the SDK cannot send as written is refused before the interceptor, the dispatch callback and fetch",
+    "a write sends the body as it was when the call was made, read once",
+    "a write goes to the target its request named when the call was made, with that query and that body",
+    "a batch holding a body that cannot be sent keeps its completed prefix and never attempts that index",
+    "a write whose path, query, text body or property name holds an unpaired surrogate is refused before the interceptor, the dispatch callback and fetch",
+    "a header or idempotency key HTTP cannot carry is refused before the dispatch callback and fetch, from the caller and from the interceptor",
+  ]));
+  await probe("SDK redaction", () => realTests("sdk/test/formal-redaction.test.mjs", [
+    "SDK batch receipts under a digits-only configured key keep each item ID that contains its digits",
+    "an SDK receipt for an item ID equal to a digits-only configured key carries the redaction marker",
+  ]));
+  await probe("MCP redaction", () => realTests("mcp-server/test/formal-redaction.test.mjs", [
+    "a completed create under a digits-only configured key reports an unrelated created ID exactly",
+    "a created ID 1368547750 that contains the configured key's digits is reported exactly with includeRaw false",
+    "a created ID 1368547750 that contains the configured key's digits is reported exactly with includeRaw true",
+    "a created ID 9223372036854775807 that contains the configured key's digits is reported exactly with includeRaw false",
+    "a created ID 9223372036854775807 that contains the configured key's digits is reported exactly with includeRaw true",
+    "a curated update of an item whose ID contains the configured key's digits is planned and reported exactly",
+    "a created ID equal to a digits-only configured key is delivered as the redaction marker on a completed receipt",
+  ], ["--experimental-loader", sdkLoader()]));
+  await probe("MCP envelope words", () => realTests("mcp-server/test/formal-envelope.test.mjs", [
+    "a completed create under a configured key that spells an envelope word is delivered as completed with its ID and receipt",
+    "no word the server writes into a write result changes that result when it is the configured key",
+    "a configured key equal to an operation ID leaves the operation named in a receipt",
+    "a configured key equal to a target ID property name leaves the target IDs of a receipt",
+    "a configured key equal to an error class name leaves the error name",
+    "a configured key equal to a property name of an API error leaves its bounded violations",
+  ], ["--experimental-loader", sdkLoader()]));
+  await probe("open findings", () => openFindings());
   await probe("installer replacement", () => realTests("scripts/test-installers.mjs", [
     "both installers fail closed on checksum, archive path, and test-URL boundaries",
     "Unix installer verifies the exact checksum before atomically replacing the binary",
@@ -432,11 +636,15 @@ async function runTraces() {
     "Unix replacement stays executable across interruption on either side of the rename",
   ]));
   await probe("ReportedBackupExists", backupPathTrace);
-  const pwsh = spawnSync("pwsh", ["-NoProfile", "-Command", "exit 0"], { timeout: 10_000 });
+  const pwsh = spawnSync("pwsh", ["-NoProfile", "-Command", "$PSVersionTable.PSVersion.ToString()"], { encoding: "utf8", timeout: 30_000 });
   if (pwsh.error?.code === "ENOENT") console.log("PowerShell runtime trace skipped: pwsh unavailable");
-  else await probe("PowerShell replacement", () => realTests("scripts/test-installers.mjs", [
-    "PowerShell replacement preserves a recoverable executable and reports only existing backups",
-  ]));
+  else {
+    console.log("PowerShell runtime: pwsh " + String(pwsh.stdout).trim() + " on " + process.platform);
+    await probe("PowerShell replacement", () => realTests("scripts/test-installers.mjs", [
+      "PowerShell replacement preserves a recoverable executable and reports only existing backups",
+    ]));
+    await probe("PowerShell archive names", () => powershellArchiveNameTrace());
+  }
   await probe("CompletedPrefixPreserved", concurrentBatchTrace);
   await probe("SDK preview", dryRunTrace);
   await probe("MCP delivery", rawSuccessTrace);
@@ -447,7 +655,7 @@ async function main(args) {
   if (args.length === 1 && args[0] === "--help") return console.log(help);
   if (args.length > 1 || (args.length && !["--models", "--mutants", "--traces"].includes(args[0]))) throw new Error(help);
   if (args[0] !== "--traces") verifyToolchain();
-  const stages = [["--models", () => runBaselines(args[0] === "--models")], ["--mutants", () => runControls(args[0] === "--mutants")], ["--traces", runTraces]];
+  const stages = [["--models", () => runBaselines(args[0] === "--models")], ["--mutants", () => runControls(args[0] === "--mutants")], ["--traces", () => exclusive(traceLock, runTraces)]];
   for (const [flag, check] of stages) {
     if (args.length && args[0] !== flag) continue;
     try { await check(); }

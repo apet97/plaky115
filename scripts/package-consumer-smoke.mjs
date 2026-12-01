@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { importMcpModule } from "./lib/mcp-protocol.mjs";
 import { join } from "node:path";
@@ -71,19 +71,68 @@ try {
       "const body: ItemGroupCreateBody = { title: 'Backlog', color: '#123456' };",
       "const upload: ItemFileUploadParams = { spaceId: 1, boardId: 2, itemId: 3, file: new Blob(['x']) };",
       "void group; void file; void folder; void download; void body; void upload;",
+      "import { PlakyApiError, PlakyClient, redact } from 'plaky115';",
+      "import type { BoardShape, FetchLike, FieldShape, PlakyClientOptions, UserShape } from 'plaky115';",
+      "import { PlakyNotFoundError } from 'plaky115/runtime/errors.js';",
+      "import type { NormalizedProblemFamily } from 'plaky115/runtime/errors.js';",
+      "import { request } from 'plaky115/runtime/http.js';",
+      "import type { PlakyRequestOptions, RawRequest } from 'plaky115/runtime/http.js';",
+      "declare const timeoutMs: number | undefined;",
+      "declare const title: string | undefined;",
+      "declare const signal: AbortSignal | undefined;",
+      "const fetchLike: FetchLike = (input, init) => fetch(input, init);",
+      "const options: PlakyClientOptions = { apiKey: async () => 'fixture', fetch: fetchLike, headers: { 'X-Consumer': '1' }, timeoutMs };",
+      "const client = new PlakyClient(options);",
+      "const fields: FieldShape[] = [{ type: 'FUTURE_FIELD', configuration: { precision: 2 } }];",
+      "const board: BoardShape = { fields };",
+      "const user: UserShape = { status: 'FUTURE_STATUS', type: 'FUTURE_TYPE' };",
+      "export async function consume(): Promise<string | undefined> {",
+      "  for (const field of (await client.boards.get({ spaceId: 1, boardId: 2 })).fields ?? []) {",
+      "    if (field.type === 'STATUS') return field.configuration?.values?.[0]?.title;",
+      "  }",
+      "  try {",
+      "    const item = await client.items.create({ spaceId: 1, boardId: 2, body: { title }, idempotencyKey: title }, { signal, timeoutMs });",
+      "    return item.title;",
+      "  } catch (error) {",
+      "    if (error instanceof PlakyNotFoundError) { const family: NormalizedProblemFamily | undefined = error.problem?.family; return family; }",
+      "    if (error instanceof PlakyApiError) return redact(error.message);",
+      "    throw error;",
+      "  }",
+      "}",
+      "const raw: RawRequest = { method: 'GET', path: '/v1/public/users/me' };",
+      "const requestOptions: PlakyRequestOptions = { apiKey: 'fixture', serverURL: 'https://api.plaky.com', signal };",
+      "export const pending = request<UserShape>(raw, requestOptions);",
+      "void board; void user;",
     ].join("\n"),
   );
-  run(join(root, "sdk/node_modules/.bin/tsc"), [
-    "--noEmit",
-    "--module",
-    "NodeNext",
-    "--moduleResolution",
-    "NodeNext",
-    "--target",
-    "ES2022",
-    "--strict",
-    "type-smoke.ts",
-  ], { cwd: consumer });
+  const web = { lib: ["ES2022", "DOM", "DOM.Iterable"], types: [] };
+  const typeChecks = [
+    { name: "node16", module: "Node16", moduleResolution: "Node16", ...web },
+    { name: "nodenext", module: "NodeNext", moduleResolution: "NodeNext", ...web },
+    { name: "bundler", module: "ESNext", moduleResolution: "Bundler", ...web },
+    {
+      name: "nodenext without DOM", module: "NodeNext", moduleResolution: "NodeNext",
+      lib: ["ES2022"], types: ["node"], typeRoots: [join(root, "sdk/node_modules/@types")],
+    },
+  ];
+  const compilers = ["typescript", "typescript7"].map((name) => ({
+    version: JSON.parse(readFileSync(join(root, "sdk/node_modules", name, "package.json"), "utf8")).version,
+    bin: join(root, "sdk/node_modules", name, "bin/tsc"),
+  }));
+  for (const [index, { name, ...options }] of typeChecks.entries()) {
+    const project = `tsconfig.${index}.json`;
+    writeFileSync(join(consumer, project), JSON.stringify({
+      compilerOptions: { noEmit: true, strict: true, exactOptionalPropertyTypes: true, target: "ES2022", ...options },
+      files: ["type-smoke.ts"],
+    }));
+    for (const compiler of compilers) {
+      run(process.execPath, [compiler.bin, "--pretty", "false", "-p", project], {
+        cwd: consumer,
+        label: `consumer type check (${name}, TypeScript ${compiler.version})`,
+      });
+    }
+  }
+  console.log(`package-consumer-smoke: types OK (${typeChecks.map((check) => check.name).join(", ")}; TypeScript ${compilers.map((compiler) => compiler.version).join(" and ")})`);
 
   assertImportFails(consumer, "plaky115/operations/list-spaces.js");
   assertImportFails(consumer, "plaky115/generated/operations/list-spaces.js");
@@ -94,14 +143,14 @@ try {
   run("node", [
     "--input-type=module",
     "-e",
-    "import { buildServer } from 'plaky115-mcp'; if (typeof buildServer !== 'function') throw new Error('missing buildServer');",
+    "import { buildServer, createPlakyHttpHandler } from 'plaky115-mcp'; if (typeof buildServer !== 'function') throw new Error('missing buildServer'); const handler = createPlakyHttpHandler({ apiKey: 'fixture', mode: 'curated', scopes: ['read'], allowUnauthenticatedLocalhost: true }); await handler.close();",
   ], { cwd: consumer });
 
   run("node", ["node_modules/plaky115-mcp/bin/mcp-server.js", "--help"], { cwd: consumer });
   const shim = join("node_modules/.bin", process.platform === "win32" ? "mcp.cmd" : "mcp");
   run(shim, ["--help"], { cwd: consumer, shell: process.platform === "win32" });
-  const [{ Client }, { StdioClientTransport }] = await Promise.all([
-    importMcpModule("client"), importMcpModule("client", "./stdio"),
+  const [{ Client }, { StdioClientTransport }, { SkillsClient }] = await Promise.all([
+    importMcpModule("client"), importMcpModule("client", "./stdio"), importMcpModule("client", "./ext/skills"),
   ]);
   const client = new Client({ name: "package-smoke", version: "1" }, { versionNegotiation: { mode: { pin: "2026-07-28" } } });
   const transport = new StdioClientTransport({
@@ -109,7 +158,13 @@ try {
     env: { PLAKY115_API_KEY: "package-smoke-fixture" },
   });
   try {
+    const skills = new SkillsClient(client);
     await client.connect(transport);
+    const { skills: entries } = await skills.list();
+    if (!skills.supported || entries.length !== 2) throw new Error("installed skill catalog is incomplete");
+    for (const entry of entries) {
+      if (!(await skills.read(entry)).verified) throw new Error("installed skill failed verification");
+    }
     const { contents } = await client.readResource({ uri: "plaky://docs/index" });
     if (!JSON.parse(contents[0].text).some(entry => entry.name === "op:getSubscriptions")) throw new Error("installed docs index is incomplete");
   } finally {
@@ -139,7 +194,7 @@ function run(cmd, args, options = {}) {
   if (result.status !== 0) {
     if (result.stdout) process.stderr.write(result.stdout);
     if (result.stderr) process.stderr.write(result.stderr);
-    throw new Error(`${cmd} ${args.join(" ")} failed`);
+    throw new Error(`${options.label ?? `${cmd} ${args.join(" ")}`} failed`);
   }
   return result.stdout ?? "";
 }

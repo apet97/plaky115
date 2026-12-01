@@ -1,7 +1,7 @@
 import { expectAssignable, expectNotAssignable, expectError, expectType } from "tsd";
 import {
   FolderId,
-  dateField, richTextField, linkField, personField, timelineField,
+  dateField, richTextField, linkField, personField, timelineField, describeFields, type FieldDescription, type FieldOption,
   type DryRunPlan, type ExactId, type FieldShape, type DependencyConfiguration, type ItemSubscriptionShape,
   type PersonFieldOutput, type ReactionUser,
   ItemFileId,
@@ -10,6 +10,7 @@ import {
   PlakyApiError,
   PlakyRateLimitError,
   bulkUpdateItems,
+  redactRecord,
   readItemChunk,
   readItemExportChunk,
   iterateItemChunks,
@@ -71,7 +72,10 @@ const client = new PlakyClient({
   apiKey: async () => "test-api-key",
   fetch: fetchLike,
   headers: async () => ({ "X-Test": "1" }),
+  requestsPerMinute: 180,
 } satisfies PlakyClientOptions);
+expectType<PlakyClient>(client.withOptions({ requestsPerMinute: 90 }));
+expectError(new PlakyClient({ apiKey: "test-api-key", requestsPerMinute: "180" }));
 
 const space = await client.spaces.get(1);
 expectType<SpaceShape>(space);
@@ -189,7 +193,11 @@ expectType<string | undefined>(itemGroup.title);
 const itemFile = {} as ItemFileShape;
 expectType<ItemFileIdType | undefined>(itemFile.id);
 expectType<string | undefined>(itemFile.createdAt);
-expectType<string | undefined>(itemFile.description);
+expectType<string | null | undefined>(itemFile.description);
+expectAssignable<NonNullable<PlakyOpenApiComponents["schemas"]["ItemFieldResponse"]["type"]>>("DEPENDENCY");
+expectNotAssignable<NonNullable<PlakyOpenApiComponents["schemas"]["UserResponse"]["status"]>>("SUSPENDED");
+expectAssignable<PlakyOpenApiComponents["schemas"]["CommentResponse"]>({ updatedAt: null });
+expectAssignable<PlakyOpenApiComponents["schemas"]["ItemFileResponse"]>({ description: null });
 expectType<string | undefined>(itemFile.extension);
 expectType<string | undefined>(itemFile.fileType);
 expectType<string | undefined>(itemFile.name);
@@ -229,7 +237,7 @@ expectType<Promise<ItemGroupShape[]>>(client.itemGroups.listAll(groupIteratorPar
 
 const fileListParams = { spaceId: 1, boardId: 2, itemId: 3 } satisfies ItemFileListParams;
 const fileGetParams = { ...fileListParams, itemFileId } satisfies ItemFileGetParams;
-const fileUploadParams = { ...fileListParams, file: new Blob(["x"]), fileName: "x.txt" } satisfies ItemFileUploadParams;
+const fileUploadParams = { ...fileListParams, file: new Blob(["x"]), fileName: "x.txt", contentType: "text/plain" } satisfies ItemFileUploadParams;
 const fileUpdateBody = { name: "renamed.txt", description: "Current" } satisfies ItemFileUpdateBody;
 const fileUpdateParams = { ...fileGetParams, body: fileUpdateBody } satisfies ItemFileUpdateParams;
 const fileDeleteParams = { ...fileGetParams, idempotencyKey: "key" } satisfies ItemFileDeleteParams;
@@ -273,7 +281,15 @@ expectType<Promise<ItemShape>>(client.items.updateFields(patch));
 expectType<Promise<ItemShape>>(client.items.updateFields({ ...patch, dryRun: false }));
 expectType<Promise<DryRunPlan>>(client.items.updateFields({ ...patch, dryRun: true }));
 expectType<Promise<DryRunPlan | ItemShape>>(client.items.updateFields({ ...patch, dryRun: dynamic }));
-expectError(client.items.overrideSubscriptions({ ...scope, body: { teamIds: "1" } }));
+expectError(client.items.overrideSubscriptions({ ...scope, body: { userIds: [], teamIds: "1" } }));
+expectError(client.items.overrideSubscriptions({ ...scope, body: {} }));
+expectError(client.items.overrideSubscriptions({ ...scope, body: { userIds: [] } }));
+expectError(client.items.overrideSubscriptions({ ...scope, body: { teamIds: [] } }));
+expectError(client.items.overrideSubscriptions({ ...scope, body: { userIds: undefined, teamIds: [] } }));
+expectType<Promise<void>>(client.items.overrideSubscriptions({ ...scope, body: { userIds: [], teamIds: [] } }));
+expectError(client.items.updateField({ ...scope, itemFieldKey: "status-1", body: {} }));
+expectType<Promise<ItemShape>>(client.items.updateField({ ...scope, itemFieldKey: "status-1", body: { value: null } }));
+expectType<Promise<ItemShape>>(client.items.updateField({ ...scope, itemFieldKey: "status-1", body: { value: undefined } }));
 expectError(client.items.moveToGroup({ ...scope, body: {} }));
 expectType<Promise<StrictPagedResult<ItemShape>>>(client.items.list({ ...scope, parentId: exact, boardViewId: exact }));
 expectType<Promise<CommentShape>>(client.comments.create({ ...scope, body: { text: "hello", repliesToId: exact } }));
@@ -282,20 +298,31 @@ expectAssignable<AsyncIterable<BoardShape>>(client.boards.iterate({ spaceId: 1 }
 expectType<ExactId | undefined>(({} as ReactionUser).createdById);
 expectType<Promise<ItemFileDownloadShape>>(client.itemFiles.getDownloadLink(fileGetParams));
 
-expectType<string>(dateField("2024-02-29"));
+expectType<string>(dateField("2024-02-29T00:00:00Z"));
+expectType<string>(dateField(new Date()));
+expectType<FieldDescription[]>(describeFields({} as BoardShape));
+expectType<readonly FieldOption[] | undefined>(({} as FieldDescription).options);
 expectType<string>(richTextField("<p>abc</p>"));
-expectType<{ url: string; displayText?: string }>(linkField({ url: "https://example.test", text: "label" }));
-expectType<{ url: string; displayText?: string }>(linkField({ url: "https://example.test", displayText: "label" }));
+expectType<{ url: string; displayText: string }>(linkField({ url: "https://example.test", text: "label" }));
+expectType<{ url: string; displayText: string }>(linkField({ url: "https://example.test", displayText: "label" }));
 expectType<PersonFieldOutput>(personField({ users: [exact, { email: "a@b" }], teams: [1, { id: exact }] }));
-expectAssignable<{ start: string; end: string }>(timelineField({ start: "2024-02-29", end: "2024-03-01" }));
+expectType<{ start: string; end: string }>(timelineField({ start: "2024-02-29T00:00:00Z", end: new Date() }));
+expectError(timelineField({ start: "2024-02-29T00:00:00Z" }));
 expectError(personField({ teams: [{ id: false }] }));
 expectAssignable<FieldShape>({ type: "DEPENDENCY", configuration: { mode: "NONE", linkedAttributeKey: "date-1" } });
-expectNotAssignable<FieldShape>({ type: "DEPENDENCY", configuration: { mode: "INVALID" } } as const);
+expectAssignable<DependencyConfiguration>({ mode: "FUTURE_MODE" });
+expectNotAssignable<FieldShape>({ type: "DEPENDENCY", configuration: { mode: 1 } } as const);
 for (const field of boardShape.fields ?? []) {
   if (field.type === "DEPENDENCY") {
     expectAssignable<DependencyConfiguration | undefined>(field.configuration);
-    expectType<"NONE" | "FLEXIBLE" | "STRICT" | undefined>(field.configuration?.mode);
+    expectType<"NONE" | "FLEXIBLE" | "STRICT" | (string & {}) | undefined>(field.configuration?.mode);
     expectType<string | undefined>(field.configuration?.linkedAttributeKey);
     expectType<unknown>(field.value);
   }
 }
+
+expectType<{ status: string }>(redactRecord({ status: "completed" }));
+expectType<{ status: string }>(redactRecord({ status: "completed" }, { keepNames: new Set(["status"]), keepValues: new Set(["completed"]) }));
+expectType<{ status: string }>(redactRecord({ status: "completed" }, { keepValues: new Set<string>() }));
+expectError(redactRecord({ status: "completed" }, { keepNames: ["status"] }));
+expectError(redactRecord({ status: "completed" }, { keep: new Set(["status"]) }));

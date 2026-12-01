@@ -14,7 +14,7 @@ const output = z.object({ ok: z.boolean(), receipts: z.array(z.unknown()) });
 export const deleteItemGroupTool: McpToolDefinition = {
   name: "plaky_delete_item_group",
   title: "Delete item group",
-  description: "Delete an item group",
+  description: "Delete one Plaky item group and every item in it.",
   scopes: ["write","destructive"],
   sensitiveOutput: false,
   annotations: {

@@ -23,9 +23,11 @@ const REQUIRED_OPERATION_KEYS = [
   "success",
   "mcpName",
   "mcpTitle",
+  "description",
   "scopes",
   "readOnly",
   "destructive",
+  "destructiveHint",
   "idempotent",
   "openWorld",
   "confirmation",
@@ -40,9 +42,26 @@ const PARAMETER_TYPES = ["string", "integer", "number", "boolean", "array"];
 const PART_TYPES = ["string", "integer", "number", "boolean"];
 const ROOT_KINDS = ["object", "array", "string", "integer", "number", "boolean"];
 
+const SCOPES = ["read", "write", "destructive"];
+const EXPECTED_OPERATIONS_PATH = "openapi/plaky115-expected-operations.json";
+
 export function loadOperationMetadata(root, relativePath = "openapi/plaky115-operation-metadata.json") {
   const path = isAbsolute(relativePath) ? relativePath : join(root, relativePath);
-  return validateOperationMetadata(JSON.parse(readFileSync(path, "utf8")));
+  const metadata = validateOperationMetadata(JSON.parse(readFileSync(path, "utf8")));
+  requireExpectedOperations(metadata.operations, JSON.parse(readFileSync(join(root, EXPECTED_OPERATIONS_PATH), "utf8")));
+  return metadata;
+}
+
+function requireExpectedOperations(operations, expected) {
+  if (!Array.isArray(expected?.operations)) throw new Error(`${EXPECTED_OPERATIONS_PATH}: operations must be an array`);
+  const key = ({ method, path, operationId }) => `${String(method).toUpperCase()} ${path} ${operationId}`;
+  const expectedKeys = expected.operations.map(key);
+  const actualKeys = operations.map(key);
+  const missing = expectedKeys.filter((entry) => !actualKeys.includes(entry));
+  const unexpected = actualKeys.filter((entry) => !expectedKeys.includes(entry));
+  if (missing.length === 0 && unexpected.length === 0 && actualKeys.length === expectedKeys.length) return;
+  const detail = [...missing.map((entry) => `missing ${entry}`), ...unexpected.map((entry) => `unexpected ${entry}`)].join("; ");
+  throw new Error(`metadata at operations: ${actualKeys.length} operations do not match the expected inventory of ${expectedKeys.length}; ${detail}`);
 }
 
 export function validateOperationMetadata(metadata) {
@@ -70,16 +89,18 @@ export function validateOperationMetadata(metadata) {
     requireString(operation.path, id, "path");
     requireString(operation.mcpName, id, "mcpName");
     requireString(operation.mcpTitle, id, "mcpTitle");
+    requireString(typeof operation.description === "string" ? operation.description.trim() : operation.description, id, "description");
     if (!Array.isArray(operation.scopes) || operation.scopes.some((scope) => typeof scope !== "string")) {
       fail(id, "scopes", "must be an array of strings");
     }
     for (const key of [
-      "readOnly", "destructive", "idempotent", "openWorld", "sensitiveOutput",
+      "readOnly", "destructive", "destructiveHint", "idempotent", "openWorld", "sensitiveOutput",
       "list", "mutation",
     ]) {
       if (typeof operation[key] !== "boolean") fail(id, key, "must be a boolean");
     }
     requireOneOf(operation.confirmation, CONFIRMATION_VALUES, id, "confirmation");
+    validateMethodSemantics(operation, id);
     requireOneOf(operation.compactKind, COMPACT_KINDS, id, "compactKind");
     validateRequest(operation.request, id);
     validateSuccess(operation.success, id);
@@ -99,6 +120,27 @@ export function validateOperationMetadata(metadata) {
   });
 
   return { ...structuredClone(metadata), operations };
+}
+
+function validateMethodSemantics(operation, id) {
+  const { method, scopes, readOnly, destructiveHint } = operation;
+  if (scopes.length === 0 || new Set(scopes).size !== scopes.length || scopes.some((scope) => !SCOPES.includes(scope))) {
+    fail(id, "scopes", "must be a non-empty array of distinct known scopes");
+  }
+  if (readOnly !== (method === "GET")) fail(id, "readOnly", "must be true exactly for GET operations");
+  if (operation.mutation === readOnly) fail(id, "mutation", "must be the opposite of readOnly");
+  if (readOnly && (scopes.length !== 1 || scopes[0] !== "read")) fail(id, "scopes", "a read-only operation requires exactly the read scope");
+  if (!readOnly && (!scopes.includes("write") || scopes.includes("read"))) {
+    fail(id, "scopes", "a mutation requires the write scope without the read scope");
+  }
+  if (readOnly && destructiveHint) fail(id, "destructiveHint", "must be false for a read-only operation");
+  const guarded = scopes.includes("destructive");
+  if (method === "DELETE" && !guarded) fail(id, "scopes", "a DELETE operation requires the destructive scope");
+  if (guarded && !destructiveHint) fail(id, "destructiveHint", "is required by the destructive scope");
+  if (operation.destructive !== guarded) fail(id, "destructive", "must be true exactly when the destructive scope is present");
+  if ((operation.confirmation === "destructive") !== guarded) {
+    fail(id, "confirmation", "must be destructive exactly when the destructive scope is present");
+  }
 }
 
 function validateRequest(request, id) {
@@ -138,6 +180,23 @@ function validateRequest(request, id) {
       || targets.some((name) => typeof name !== "string" || !name.endsWith("Id"))
       || new Set(targets).size !== targets.length) {
       fail(id, "request.targetIdProperties", "must name distinct ID properties of a JSON object");
+    }
+  }
+  if (request.idArrayProperties !== undefined) {
+    const arrays = request.idArrayProperties;
+    const claimed = [...(request.targetIdProperties ?? []), ...Object.keys(request.requiredScalarSchemas ?? {})];
+    if (request.kind !== "json" || request.rootKind !== "object" || !Array.isArray(arrays) || arrays.length === 0
+      || arrays.some((name) => typeof name !== "string" || name === "" || claimed.includes(name))
+      || new Set(arrays).size !== arrays.length) {
+      fail(id, "request.idArrayProperties", "must name distinct array properties of a JSON object");
+    }
+  }
+  if (request.fileNameProperties !== undefined) {
+    const names = request.fileNameProperties;
+    if (request.kind !== "json" || request.rootKind !== "object" || !Array.isArray(names) || names.length === 0
+      || names.some((name) => request.requiredScalarSchemas?.[name]?.type !== "string")
+      || new Set(names).size !== names.length) {
+      fail(id, "request.fileNameProperties", "must name distinct required string properties of a JSON object");
     }
   }
   if (request.schemaRef !== undefined) requireString(request.schemaRef, id, "request.schemaRef");

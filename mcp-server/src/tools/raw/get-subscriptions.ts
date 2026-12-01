@@ -9,13 +9,13 @@ const args = z.strictObject({
   boardId: int64Id.describe("Represents unique board identifier across the system."),
   itemId: int64Id.describe("Represents unique item identifier across the system."),
 });
-const rawOutput = z.looseObject({ teams: z.array(z.unknown()).optional(), users: z.array(z.unknown()).optional() });
+const rawOutput = z.looseObject({ teams: z.array(z.unknown()).nullish(), users: z.array(z.unknown()).nullish() });
 const output = rawOutput;
 
 export const getSubscriptionsTool: McpToolDefinition = {
   name: "plaky_get_subscriptions",
   title: "List item subscribers",
-  description: "List item subscribers",
+  description: "Retrieve the users and teams subscribed to an item.",
   scopes: ["read"],
   sensitiveOutput: false,
   annotations: {

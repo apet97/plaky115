@@ -8,7 +8,7 @@ import type { StrictPagedResult, TeamShape } from "./shapes.js";
 export class TeamsResource {
   constructor(private readonly client: PlakyClient) {}
 
-  async list(query?: { page?: number; pageSize?: number }, options?: ResourceRequestOverrides): Promise<StrictPagedResult<TeamShape>> {
+  async list(query?: { page?: number | undefined; pageSize?: number | undefined }, options?: ResourceRequestOverrides): Promise<StrictPagedResult<TeamShape>> {
     const response = await this.client.request<unknown>(
       {
         method: "GET",
@@ -22,7 +22,7 @@ export class TeamsResource {
     return assertPagedResult<TeamShape>(response, "listTeams");
   }
 
-  get(teamId: TeamId | string | number, options?: ResourceRequestOverrides): Promise<TeamShape> {
+  async get(teamId: TeamId | string | number, options?: ResourceRequestOverrides): Promise<TeamShape> {
     return requestObject<TeamShape>(
       this.client,
       {
@@ -35,7 +35,7 @@ export class TeamsResource {
     );
   }
 
-  iterate(opts: { pageSize?: number; limit?: number } = {}, options?: ResourceRequestOverrides): PaginatedIterator<TeamShape> {
+  iterate(opts: { pageSize?: number | undefined; limit?: number | undefined } = {}, options?: ResourceRequestOverrides): PaginatedIterator<TeamShape> {
     return paginate<TeamShape>(
       async ({ page, pageSize }) => {
         const res = await this.list({ page, pageSize }, options);
@@ -45,7 +45,7 @@ export class TeamsResource {
     );
   }
 
-  async listAll(opts: { pageSize?: number; limit?: number } = {}, options?: ResourceRequestOverrides): Promise<TeamShape[]> {
+  async listAll(opts: { pageSize?: number | undefined; limit?: number | undefined } = {}, options?: ResourceRequestOverrides): Promise<TeamShape[]> {
     const out: TeamShape[] = [];
     for await (const t of this.iterate(opts, options)) out.push(t);
     return out;

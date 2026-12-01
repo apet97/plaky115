@@ -1,6 +1,13 @@
-import { describeOperation, slug } from "./codegen-common.mjs";
+import { assertRequestDescriptorKeys, describeOperation, slug } from "./codegen-common.mjs";
+
+const RAW_PAYLOAD_DETAIL = {
+  item: "field values",
+  board: "field definitions and groups",
+  comment: "reactions and replies",
+};
 
 export function buildRawToolModule(op) {
+  assertRequestDescriptorKeys(op, "mcp");
   const descriptor = describeOperation(op);
   const { pathParameters, queryParameters } = descriptor;
   const hasJsonBody = descriptor.requestKind === "json";
@@ -10,16 +17,27 @@ export function buildRawToolModule(op) {
   const isArray = descriptor.isArray;
   const isMutation = descriptor.mutation;
   const camelOp = op.operationId;
+  if (typeof op.destructiveHint !== "boolean") throw new Error(`${camelOp}: destructiveHint must be a boolean`);
+  if (typeof op.description !== "string" || op.description.trim() === "") throw new Error(`${camelOp}: description must be a non-empty string`);
   const targetParameters = pathParameters.filter((parameter) => parameter.name.endsWith("Id"));
   const createdIdKey = descriptor.createdIdPointer !== undefined ? createdIdKeyFor(camelOp) : undefined;
   const { bodyTargetIds } = descriptor;
+  const acceptsRaw = !isVoid && op.sensitiveOutput !== true && !descriptor.sensitiveLink && op.compactKind !== "raw";
+  if (acceptsRaw && [...pathParameters, ...queryParameters].some((parameter) => parameter.name === "includeRaw")) {
+    throw new Error(`${camelOp}: an API parameter named includeRaw collides with the raw payload flag`);
+  }
   const needsInt64Id = descriptor.sensitiveLink || Object.values(op.request?.requiredScalarSchemas ?? {}).some(usesInt64) || bodyTargetIds.length > 0 || [...pathParameters, ...queryParameters].some((parameter) => usesInt64(parameter.schema));
   const lines = [];
   lines.push(`// AUTO-GENERATED. Source: openapi/plaky115-operation-metadata.json operationId=${camelOp}`);
   lines.push(`import { z } from "zod";`);
   lines.push(`import { request } from "plaky115/runtime/http.js";`);
-  if (needsInt64Id) lines.push(`import { int64Id } from "../../runtime/ids.js";`);
+  const needsBoundedArray = [...Object.values(op.request?.requiredScalarSchemas ?? {}), ...[...pathParameters, ...queryParameters].map((parameter) => parameter.schema)].some((schema) => schema.type === "array");
+  const idImports = [needsInt64Id && "int64Id", op.request?.idArrayProperties?.length > 0 && "int64IdArrays"].filter(Boolean);
+  if (needsBoundedArray) lines.push(`import { boundedArray } from "../../runtime/bounded-array.js";`);
+  if (hasJsonBody) lines.push(`import { exactJson } from "../../runtime/exact-json.js";`);
+  if (idImports.length > 0) lines.push(`import { ${idImports.join(", ")} } from "../../runtime/ids.js";`);
   if (hasMultipartBody) lines.push(`import { buildFileUploadFormData } from "../../runtime/upload.js";`);
+  if (op.request?.fileNameProperties?.length > 0) lines.push(`import { uploadFileName } from "../../runtime/upload.js";`);
   lines.push(`import type { McpToolDefinition } from "../../runtime/types.js";`);
   lines.push(``);
   lines.push(`const args = z.strictObject({`);
@@ -27,7 +45,7 @@ export function buildRawToolModule(op) {
     lines.push(`  ${propertyKey(parameter.name)}: ${zodParameter(parameter)},`);
   }
   if (hasJsonBody) {
-    const bodySchema = zodRequestBody(op);
+    const bodySchema = `exactJson(${zodRequestBody(op)})`;
     const optional = op.request.required ? "" : ".optional()";
     lines.push(`  body: ${bodySchema}.describe(${JSON.stringify(`JSON request body for ${op.summary ?? op.operationId}.`)})${optional},`);
   }
@@ -36,31 +54,35 @@ export function buildRawToolModule(op) {
     lines.push(`  fileName: z.string().min(1).describe("File name sent in the multipart upload."),`);
     lines.push(`  contentType: z.string().describe("Optional file media type, such as application/pdf.").optional(),`);
   }
+  if (acceptsRaw) {
+    lines.push(`  includeRaw: z.boolean().describe("Also return the original API payload as raw. When it exceeds the raw size bound, rawOmitted: true is returned instead.").optional(),`);
+  }
   lines.push(`});`);
   const receipts = "receipts: z.array(z.unknown())";
   if (isVoid) {
     lines.push(`const output = z.object({ ok: z.boolean()${isMutation ? `, ${receipts}` : ""} });`);
   } else {
     lines.push(`const rawOutput = ${isArray ? "z.array(z.unknown())" : responseObjectSchema(descriptor)};`);
-    const output = isArray ? "z.object({ data: rawOutput, hasMore: z.literal(false) })" : "rawOutput";
+    const rawKeys = acceptsRaw ? ", raw: rawOutput.optional(), rawOmitted: z.literal(true).optional()" : "";
+    const output = isArray ? `z.object({ data: rawOutput, hasMore: z.literal(false)${rawKeys} })` : "rawOutput";
     lines.push(`const output = ${output}${isMutation ? `.extend({ ${receipts} })` : ""};`);
   }
   lines.push(``);
   lines.push(`export const ${camelOp}Tool: McpToolDefinition = {`);
   lines.push(`  name: "${op.mcpName}",`);
   lines.push(`  title: ${JSON.stringify(op.mcpTitle ?? op.summary ?? op.operationId)},`);
-  lines.push(`  description: ${JSON.stringify(op.summary ?? op.operationId)},`);
+  lines.push(`  description: ${JSON.stringify(`${op.description}${rawGuidance(op, descriptor, acceptsRaw)}`)},`);
   lines.push(`  scopes: ${JSON.stringify(op.scopes ?? [])},`);
   lines.push(`  sensitiveOutput: ${op.sensitiveOutput === true},`);
   lines.push(`  annotations: {`);
   lines.push(`    readOnlyHint: ${op.readOnly === true},`);
-  lines.push(`    destructiveHint: ${op.destructive === true},`);
+  lines.push(`    destructiveHint: ${op.destructiveHint},`);
   lines.push(`    idempotentHint: ${op.idempotent === true},`);
   lines.push(`    openWorldHint: ${op.openWorld === true},`);
   lines.push(`  },`);
   lines.push(`  inputSchema: args,`);
   lines.push(`  outputSchema: output,`);
-  const usesInput = pathParameters.length > 0 || hasQuery || hasJsonBody || hasMultipartBody;
+  const usesInput = pathParameters.length > 0 || hasQuery || hasJsonBody || hasMultipartBody || acceptsRaw;
   lines.push(`  async handler(${usesInput ? "input" : "_input"}, ctx) {`);
   if (usesInput) lines.push(`    const parsed = args.parse(input);`);
   if (hasQuery) {
@@ -130,12 +152,20 @@ export function buildRawToolModule(op) {
   if (isVoid) {
     lines.push(`    return ctx.respond({ ok: true }, { compactKind: ${JSON.stringify(op.compactKind)}${isMutation ? ", includeReceipts: true" : ""} });`);
   } else {
-    lines.push(`    return ctx.respond(result, { compactKind: ${JSON.stringify(op.compactKind)}${isMutation ? ", includeReceipts: true" : ""} });`);
+    const includeRaw = acceptsRaw ? ", includeRaw: parsed.includeRaw === true" : "";
+    lines.push(`    return ctx.respond(result, { compactKind: ${JSON.stringify(op.compactKind)}${isMutation ? ", includeReceipts: true" : ""}${includeRaw} });`);
   }
   lines.push(`  },`);
   lines.push(`};`);
   lines.push(``);
   return lines.join("\n");
+}
+
+function rawGuidance(op, descriptor, acceptsRaw) {
+  if (!acceptsRaw) return "";
+  const detail = RAW_PAYLOAD_DETAIL[op.compactKind];
+  const retry = descriptor.isPaged ? " If rawOmitted is true, retry with a smaller pageSize." : "";
+  return ` Compact by default; includeRaw: true adds the full API payload${detail ? `, including ${detail}` : ""}.${retry}`;
 }
 
 function formatTsPath(path, parameters) {
@@ -176,7 +206,8 @@ function zodSchema(schema) {
       default: throw new Error(`unsupported parameter schema type: ${schema.type}`);
     }
   }
-  return applyZodConstraints(result, schema);
+  result = applyZodConstraints(result, schema);
+  return schema.type === "array" ? `boundedArray(${result})` : result;
 }
 
 function applyZodConstraints(expression, schema) {
@@ -205,11 +236,24 @@ function applyZodConstraints(expression, schema) {
 }
 
 function zodRequestBody(operation) {
+  const idArrays = operation.request?.idArrayProperties ?? [];
+  const checked = idArrays.length === 0 ? "" : `.superRefine(int64IdArrays([${idArrays.map(name => JSON.stringify(name)).join(", ")}]))`;
+  return `${zodRequestObject(operation)}${checked}`;
+}
+
+function zodRequestObject(operation) {
   const required = operation.request?.requiredProperties ?? [];
+  const fileNames = operation.request?.fileNameProperties ?? [];
+  for (const name of fileNames) {
+    if (!required.includes(name) || operation.request.requiredScalarSchemas?.[name]?.type !== "string") {
+      throw new Error(`${operation.operationId}: file-name property ${name} must be a required string`);
+    }
+  }
   if (!required.length) return "z.record(z.string(), z.unknown())";
   const fields = required.map(name => {
     const property = operation.request.requiredScalarSchemas?.[name];
     let schema = property ? zodSchema(property) : "z.unknown().nonoptional()";
+    if (fileNames.includes(name)) schema += ".superRefine(uploadFileName)";
     if (operation.request.targetIdProperties?.includes(name)) {
       schema = "z.union([z.string(), z.number()]).refine(value => int64Id.safeParse(value).success)";
     }
@@ -230,7 +274,7 @@ function responseObjectSchema(descriptor) {
     }
     return `${propertyKey(property)}: z.unknown()`;
   });
-  for (const name of descriptor.optionalArrayProperties) fields.push(`${propertyKey(name)}: z.array(z.unknown()).optional()`);
+  for (const name of descriptor.optionalArrayProperties) fields.push(`${propertyKey(name)}: z.array(z.unknown()).nullish()`);
   if (descriptor.sensitiveLink) fields.push("expiresInSeconds: z.union([z.string(), z.number()]).refine(value => int64Id.safeParse(value).success).optional()");
   const properties = fields.length === 0 ? "" : ` ${fields.join(", ")} `;
   return `z.looseObject({${properties}})`;

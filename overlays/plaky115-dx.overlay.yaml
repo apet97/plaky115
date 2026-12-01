@@ -19,7 +19,7 @@ actions:
       x-plaky115-compact-kind: space
       x-plaky115-sensitive-output: false
       summary: List workspace spaces
-      description: List Plaky spaces visible to the API key, optionally embedding boards.
+      description: "List Plaky spaces visible to the API key, optionally embedding boards. The API rejected pageSize above 1000 on 2026-11-29."
       x-plaky115-usage-example:
         title: List spaces
         description: Discover spaces before resolving boards or items.
@@ -33,7 +33,6 @@ actions:
       x-plaky115-mcp:
         name: plaky_list_spaces
         title: List spaces
-        description: List Plaky spaces visible to the API key, optionally embedding boards.
         scopes: [read]
         readOnlyHint: true
         destructiveHint: false
@@ -55,7 +54,6 @@ actions:
       x-plaky115-mcp:
         name: plaky_get_space
         title: Get space
-        description: Retrieve one Plaky space by ID.
         scopes: [read]
         readOnlyHint: true
         destructiveHint: false
@@ -69,7 +67,7 @@ actions:
       x-plaky115-compact-kind: board
       x-plaky115-sensitive-output: false
       summary: List space boards
-      description: List boards in a Plaky space.
+      description: "List boards in a Plaky space. The API rejected pageSize above 1000 on 2026-11-29."
       x-plaky115-usage-example:
         title: List boards
         description: Discover boards in a space before reading or mutating items.
@@ -83,7 +81,6 @@ actions:
       x-plaky115-mcp:
         name: plaky_list_boards
         title: List boards
-        description: List boards in a Plaky space.
         scopes: [read]
         readOnlyHint: true
         destructiveHint: false
@@ -105,7 +102,6 @@ actions:
       x-plaky115-mcp:
         name: plaky_get_board
         title: Get board
-        description: Retrieve one Plaky board by space ID and board ID.
         scopes: [read]
         readOnlyHint: true
         destructiveHint: false
@@ -119,7 +115,7 @@ actions:
       x-plaky115-compact-kind: item
       x-plaky115-sensitive-output: false
       summary: List board items
-      description: List items on a Plaky board with optional view, parent, and expansion filters.
+      description: "List items on a Plaky board with optional view, parent, and expansion filters. The API rejected pageSize above 1000 on 2026-11-29."
       x-plaky115-usage-example:
         title: List board items
         description: Read board items with fields when preparing searches or exports.
@@ -133,7 +129,6 @@ actions:
       x-plaky115-mcp:
         name: plaky_list_items
         title: List board items
-        description: List items on a Plaky board with optional view, parent, and expansion filters.
         scopes: [read]
         readOnlyHint: true
         destructiveHint: false
@@ -147,7 +142,7 @@ actions:
       x-plaky115-compact-kind: item
       x-plaky115-sensitive-output: false
       summary: Create an item
-      description: Create a Plaky item using a title, group, parent, and optional field values.
+      description: "Create a Plaky item. Body, all optional: title, groupId or groupTitle, parentId (for a subitem), fields (values by field key or title), subscribedUserIds and subscribedTeamIds. DEPENDENCY field values are read-only (HTTP 400 ILLEGAL_ATTRIBUTE_VALUE)."
       x-plaky115-usage-example:
         title: Create an item
         description: Create one item after resolving the target space, board, and group.
@@ -182,7 +177,6 @@ actions:
       x-plaky115-mcp:
         name: plaky_create_item
         title: Create item
-        description: Create a Plaky item using a title, group, parent, and optional field values.
         scopes: [write]
         readOnlyHint: false
         destructiveHint: false
@@ -204,7 +198,6 @@ actions:
       x-plaky115-mcp:
         name: plaky_get_item
         title: Get item
-        description: Retrieve one Plaky item by ID.
         scopes: [read]
         readOnlyHint: true
         destructiveHint: false
@@ -226,7 +219,6 @@ actions:
       x-plaky115-mcp:
         name: plaky_delete_item
         title: Delete item
-        description: Delete one Plaky item by ID.
         scopes: [write, destructive]
         readOnlyHint: false
         destructiveHint: true
@@ -240,7 +232,7 @@ actions:
       x-plaky115-compact-kind: item
       x-plaky115-sensitive-output: false
       summary: List subitems
-      description: List subitems under one Plaky item.
+      description: "List subitems under one Plaky item. The API rejected pageSize above 1000 on 2026-11-29."
       x-plaky115-usage-example:
         title: List subitems
         description: Read child items under a parent item.
@@ -254,7 +246,6 @@ actions:
       x-plaky115-mcp:
         name: plaky_list_subitems
         title: List subitems
-        description: List subitems under one Plaky item.
         scopes: [read]
         readOnlyHint: true
         destructiveHint: false
@@ -268,7 +259,7 @@ actions:
       x-plaky115-compact-kind: item
       x-plaky115-sensitive-output: false
       summary: Update one item field
-      description: Update a single field value on one Plaky item.
+      description: "Replace the stored value of one field on one Plaky item. {\"value\": null} clears it, except that STATUS, LINK and TIMELINE fields reject null (HTTP 400). DEPENDENCY field values are read-only (HTTP 400 ILLEGAL_ATTRIBUTE_VALUE)."
       x-plaky115-usage-example:
         title: Update one item field
         description: Change one field by field key after resolving the item.
@@ -286,10 +277,9 @@ actions:
       x-plaky115-mcp:
         name: plaky_update_item_field
         title: Update item field
-        description: Update a single field value on one Plaky item.
         scopes: [write]
         readOnlyHint: false
-        destructiveHint: false
+        destructiveHint: true
         idempotentHint: true
         openWorldHint: true
 
@@ -300,7 +290,7 @@ actions:
       x-plaky115-compact-kind: item
       x-plaky115-sensitive-output: false
       summary: Update item fields
-      description: Update multiple field values on one Plaky item.
+      description: "Update several field values on one Plaky item, keyed by field key or title. The update is atomic: one unknown field rejects the whole request. DEPENDENCY field values are read-only (HTTP 400 ILLEGAL_ATTRIBUTE_VALUE)."
       x-plaky115-usage-example:
         title: Update item fields
         description: Apply a compact field-value object keyed by field title or field key.
@@ -318,10 +308,9 @@ actions:
       x-plaky115-mcp:
         name: plaky_update_item_fields
         title: Update item fields
-        description: Update multiple field values on one Plaky item.
         scopes: [write]
         readOnlyHint: false
-        destructiveHint: false
+        destructiveHint: true
         idempotentHint: true
         openWorldHint: true
 
@@ -332,7 +321,7 @@ actions:
       x-plaky115-compact-kind: raw
       x-plaky115-sensitive-output: false
       summary: List workspace users
-      description: List Plaky users, optionally filtered by email, status, or role.
+      description: "List Plaky users, optionally filtered by email, status, or role. The API rejected pageSize above 1000 on 2026-11-29."
       x-plaky115-usage-example:
         title: List users
         description: Resolve users before assigning people fields.
@@ -346,7 +335,6 @@ actions:
       x-plaky115-mcp:
         name: plaky_list_users
         title: List users
-        description: List Plaky users, optionally filtered by email, status, or role.
         scopes: [read]
         readOnlyHint: true
         destructiveHint: false
@@ -368,7 +356,6 @@ actions:
       x-plaky115-mcp:
         name: plaky_get_current_user
         title: Get current user
-        description: Retrieve the user associated with the provided API key.
         scopes: [read]
         readOnlyHint: true
         destructiveHint: false
@@ -382,7 +369,7 @@ actions:
       x-plaky115-compact-kind: raw
       x-plaky115-sensitive-output: false
       summary: List workspace teams
-      description: List Plaky teams visible to the API key.
+      description: "List Plaky teams visible to the API key. The API rejected pageSize above 1000 on 2026-11-29."
       x-plaky115-usage-example:
         title: List teams
         description: Resolve teams before assigning person/team fields.
@@ -396,7 +383,6 @@ actions:
       x-plaky115-mcp:
         name: plaky_list_teams
         title: List teams
-        description: List Plaky teams visible to the API key.
         scopes: [read]
         readOnlyHint: true
         destructiveHint: false
@@ -418,7 +404,6 @@ actions:
       x-plaky115-mcp:
         name: plaky_get_team
         title: Get team
-        description: Retrieve one Plaky team by ID.
         scopes: [read]
         readOnlyHint: true
         destructiveHint: false
@@ -440,7 +425,6 @@ actions:
       x-plaky115-mcp:
         name: plaky_list_item_comments
         title: List item comments
-        description: List comments on one Plaky item.
         scopes: [read]
         readOnlyHint: true
         destructiveHint: false
@@ -454,7 +438,7 @@ actions:
       x-plaky115-compact-kind: comment
       x-plaky115-sensitive-output: false
       summary: Create item comment
-      description: Add a comment or reply to one Plaky item.
+      description: "Add a comment to one Plaky item. Body: text, and repliesToId to reply to a comment."
       x-plaky115-usage-example:
         title: Create item comment
         description: Add a comment to a known item or reply to an existing comment.
@@ -474,7 +458,6 @@ actions:
       x-plaky115-mcp:
         name: plaky_create_item_comment
         title: Create item comment
-        description: Add a comment or reply to one Plaky item.
         scopes: [write]
         readOnlyHint: false
         destructiveHint: false
@@ -488,7 +471,7 @@ actions:
       x-plaky115-compact-kind: comment
       x-plaky115-sensitive-output: false
       summary: Update item comment
-      description: Replace the text of one Plaky item comment.
+      description: "Replace the text of one Plaky item comment. Body: text, and optionally repliesToId. A repeat with the same text still moves updatedAt."
       x-plaky115-usage-example:
         title: Update item comment
         description: Replace a known comment's text.
@@ -508,11 +491,10 @@ actions:
       x-plaky115-mcp:
         name: plaky_update_item_comment
         title: Update item comment
-        description: Replace the text of one Plaky item comment.
         scopes: [write]
         readOnlyHint: false
-        destructiveHint: false
-        idempotentHint: true
+        destructiveHint: true
+        idempotentHint: false
         openWorldHint: true
 
   - target: $.paths["/v1/public/spaces/{spaceId}/boards/{boardId}/items/{itemId}/comments/{itemCommentId}"].delete
@@ -530,7 +512,6 @@ actions:
       x-plaky115-mcp:
         name: plaky_delete_item_comment
         title: Delete item comment
-        description: Delete one Plaky item comment by ID.
         scopes: [write, destructive]
         readOnlyHint: false
         destructiveHint: true
@@ -544,7 +525,7 @@ actions:
       x-plaky115-compact-kind: raw
       x-plaky115-sensitive-output: false
       summary: Replace comment reactions
-      description: Replace the current user's reactions on one Plaky item comment.
+      description: "Replace the current user's reactions on one Plaky item comment. Body: reactions, an array of {\"value\": \"1f44d\"} with the code point of an emoji. An empty array removes them."
       x-plaky115-usage-example:
         title: Replace comment reactions
         description: Set or clear the current user's reactions on one comment.
@@ -560,10 +541,9 @@ actions:
       x-plaky115-mcp:
         name: plaky_replace_comment_reactions
         title: Replace comment reactions
-        description: Replace the current user's reactions on one Plaky item comment.
         scopes: [write]
         readOnlyHint: false
-        destructiveHint: false
+        destructiveHint: true
         idempotentHint: true
         openWorldHint: true
 
@@ -574,7 +554,7 @@ actions:
       x-plaky115-compact-kind: itemGroup
       x-plaky115-sensitive-output: false
       summary: List board item groups
-      description: List item groups on one Plaky board.
+      description: "List item groups on one Plaky board. The API rejected pageSize above 1000 on 2026-11-29."
       x-plaky115-usage-example:
         title: List item groups
         description: Resolve item group IDs before creating or moving board items.
@@ -595,7 +575,6 @@ actions:
       x-plaky115-mcp:
         name: plaky_list_item_groups
         title: List item groups
-        description: List item groups on one Plaky board.
         scopes: [read]
         readOnlyHint: true
         destructiveHint: false
@@ -622,7 +601,6 @@ actions:
       x-plaky115-mcp:
         name: plaky_get_item_group
         title: Get item group
-        description: Retrieve one Plaky item group by ID.
         scopes: [read]
         readOnlyHint: true
         destructiveHint: false
@@ -636,7 +614,7 @@ actions:
       x-plaky115-compact-kind: itemGroup
       x-plaky115-sensitive-output: false
       summary: Create an item group
-      description: Create an item group on one Plaky board.
+      description: "Create an item group on one Plaky board. Body: title, color (#RRGGBB), and optionally ranking. color is required because the API answers HTTP 500 without it."
       x-plaky115-usage-example:
         title: Create an item group
         description: Add a named group to a board.
@@ -653,7 +631,6 @@ actions:
       x-plaky115-mcp:
         name: plaky_create_item_group
         title: Create item group
-        description: Create an item group on one Plaky board.
         scopes: [write]
         readOnlyHint: false
         destructiveHint: false
@@ -667,7 +644,7 @@ actions:
       x-plaky115-compact-kind: itemGroup
       x-plaky115-sensitive-output: false
       summary: Update an item group
-      description: Replace the editable fields of one Plaky item group.
+      description: "Replace the title, color and ranking of one Plaky item group. color is required because the API answers HTTP 500 without it."
       x-plaky115-usage-example:
         title: Update an item group
         description: Change a known item group's title, color, or ranking.
@@ -684,10 +661,9 @@ actions:
       x-plaky115-mcp:
         name: plaky_update_item_group
         title: Update item group
-        description: Replace the editable fields of one Plaky item group.
         scopes: [write]
         readOnlyHint: false
-        destructiveHint: false
+        destructiveHint: true
         idempotentHint: true
         openWorldHint: true
 
@@ -698,7 +674,7 @@ actions:
       x-plaky115-compact-kind: raw
       x-plaky115-sensitive-output: false
       summary: Delete an item group
-      description: Delete one Plaky item group by ID.
+      description: "Delete one Plaky item group and every item in it."
       x-plaky115-usage-example:
         title: Delete an item group
         description: Remove one known item group after explicit user confirmation.
@@ -706,7 +682,6 @@ actions:
       x-plaky115-mcp:
         name: plaky_delete_item_group
         title: Delete item group
-        description: Delete one Plaky item group by ID.
         scopes: [write, destructive]
         readOnlyHint: false
         destructiveHint: true
@@ -720,7 +695,7 @@ actions:
       x-plaky115-compact-kind: raw
       x-plaky115-sensitive-output: false
       summary: Archive an item group
-      description: Archive one Plaky item group by ID.
+      description: "Archive one Plaky item group. There is no public unarchive: an archived group is no longer listed or readable (404) and cannot be updated (403), but can still be deleted."
       x-plaky115-usage-example:
         title: Archive an item group
         description: Archive one known item group after explicit user confirmation.
@@ -728,7 +703,6 @@ actions:
       x-plaky115-mcp:
         name: plaky_archive_item_group
         title: Archive item group
-        description: Archive one Plaky item group by ID.
         scopes: [write, destructive]
         readOnlyHint: false
         destructiveHint: true
@@ -761,7 +735,6 @@ actions:
       x-plaky115-mcp:
         name: plaky_upload_item_file
         title: Upload item file
-        description: Upload one file attachment to a Plaky item.
         scopes: [write]
         readOnlyHint: false
         destructiveHint: false
@@ -792,7 +765,6 @@ actions:
       x-plaky115-mcp:
         name: plaky_list_item_files
         title: List item files
-        description: List file attachments on one Plaky item.
         scopes: [read]
         readOnlyHint: true
         destructiveHint: false
@@ -823,7 +795,6 @@ actions:
       x-plaky115-mcp:
         name: plaky_get_item_file
         title: Get item file
-        description: Retrieve metadata for one Plaky item file.
         scopes: [read]
         readOnlyHint: true
         destructiveHint: false
@@ -848,7 +819,6 @@ actions:
       x-plaky115-mcp:
         name: plaky_get_item_file_download
         title: Get item file download
-        description: Return a temporary download link for one Plaky item file.
         scopes: [read]
         readOnlyHint: true
         destructiveHint: false
@@ -862,7 +832,7 @@ actions:
       x-plaky115-compact-kind: itemFile
       x-plaky115-sensitive-output: false
       summary: Update an item file
-      description: Replace the editable metadata of one Plaky item file.
+      description: "Rename one Plaky item file. Body: name, and optionally description."
       x-plaky115-usage-example:
         title: Update an item file
         description: Rename a known file and replace its description.
@@ -882,10 +852,9 @@ actions:
       x-plaky115-mcp:
         name: plaky_update_item_file
         title: Update item file
-        description: Replace the editable metadata of one Plaky item file.
         scopes: [write]
         readOnlyHint: false
-        destructiveHint: false
+        destructiveHint: true
         idempotentHint: true
         openWorldHint: true
 
@@ -904,7 +873,6 @@ actions:
       x-plaky115-mcp:
         name: plaky_delete_item_file
         title: Delete item file
-        description: Delete one Plaky item file by ID.
         scopes: [write, destructive]
         readOnlyHint: false
         destructiveHint: true
@@ -918,7 +886,7 @@ actions:
       x-plaky115-compact-kind: item
       x-plaky115-sensitive-output: false
       summary: Move item to group
-      description: Move an item to the specified destination group.
+      description: "Move an item to the group named by itemGroupId. Each call repositions the item: its ranking changes even when it is already in the destination group."
       x-plaky115-usage-example:
         title: Move item to group
         description: Move an item to the specified destination group.
@@ -926,10 +894,9 @@ actions:
       x-plaky115-mcp:
         name: plaky_move_item_to_group
         title: Move item to group
-        description: Move an item to the specified destination group.
         scopes: [write]
         readOnlyHint: false
-        destructiveHint: false
+        destructiveHint: true
         idempotentHint: false
         openWorldHint: true
 
@@ -948,7 +915,6 @@ actions:
       x-plaky115-mcp:
         name: plaky_get_subscriptions
         title: List item subscribers
-        description: Retrieve the users and teams subscribed to an item.
         scopes: [read]
         readOnlyHint: true
         destructiveHint: false
@@ -962,7 +928,7 @@ actions:
       x-plaky115-compact-kind: raw
       x-plaky115-sensitive-output: false
       summary: Override item subscriptions
-      description: Replace all subscribers with the specified users and teams.
+      description: "Replace all subscribers of one Plaky item with the users in userIds and the teams in teamIds. Empty arrays remove everyone."
       x-plaky115-usage-example:
         title: Override item subscriptions
         description: Replace all subscribers with the specified users and teams.
@@ -970,7 +936,6 @@ actions:
       x-plaky115-mcp:
         name: plaky_override_subscriptions
         title: Override item subscriptions
-        description: Replace all subscribers with the specified users and teams.
         scopes: [write, destructive]
         readOnlyHint: false
         destructiveHint: true
@@ -990,6 +955,14 @@ actions:
     update:
       required: [title, ranking, color]
 
+  - target: $.components.schemas["FieldValueChangeRequest"]
+    update:
+      required: [value]
+
+  - target: $.components.schemas["ItemSubscriptionRequest"]
+    update:
+      required: [userIds, teamIds]
+
   - target: $.paths["/v1/public/spaces/{spaceId}/boards/{boardId}/items/{itemId}/files"].post.requestBody
     update:
       required: true
@@ -999,6 +972,10 @@ actions:
       x-plaky115-filename-policy:
         maxUtf8Bytes: 255
         evidence: conservative-local-policy
+
+  - target: $.paths["/v1/public/spaces/{spaceId}/boards/{boardId}/items/{itemId}/files/{itemFileId}"].put
+    update:
+      x-plaky115-file-name-properties: [name]
 
   - target: $.components.schemas["PublicPagedResponseV1BoardResponse"]
     update:
@@ -1169,6 +1146,15 @@ actions:
     update: { type: string, minLength: 1 }
   - target: $.components.schemas["CommentResponse"].properties["content"]
     update: { type: string }
+  - target: $.components.schemas["CommentResponse"].properties["updatedAt"]
+    update:
+      type: [string, "null"]
+  - target: $.components.schemas["ItemFileResponse"].properties["description"]
+    update:
+      type: [string, "null"]
+  - target: $.components.schemas["ItemFieldResponse"].properties["type"]
+    update:
+      enum: [STRING, NUMBER, DATE_TIME, STATUS, TAG, PERSON, RICH_TEXT, TIMELINE, LINK, DEPENDENCY]
 
   - target: $.components.schemas["ItemAttributeDefinition"].properties["type"]
     remove: true

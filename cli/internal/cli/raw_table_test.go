@@ -16,6 +16,10 @@ import (
 	"sync/atomic"
 	"testing"
 	"unicode"
+
+	"github.com/apet97/plaky115-cli/internal/plakydx"
+	"github.com/apet97/plaky115-cli/internal/plakysdk"
+	"github.com/spf13/cobra"
 )
 
 type rawRecording struct {
@@ -138,9 +142,14 @@ type rawMetadata struct {
 
 type rawOperation struct {
 	OperationID string `json:"operationId"`
+	Summary     string `json:"summary"`
+	Description string `json:"description"`
 	Method      string `json:"method"`
 	Request     struct {
-		Kind string `json:"kind"`
+		Kind           string `json:"kind"`
+		FilenamePolicy *struct {
+			MaxUTF8Bytes int `json:"maxUtf8Bytes"`
+		} `json:"filenamePolicy"`
 	} `json:"request"`
 	Success struct {
 		Kind string `json:"kind"`
@@ -376,9 +385,9 @@ func rawCommandCases() []rawCase {
 		},
 		{
 			name: "override subscriptions", operationID: "overrideSubscriptions",
-			args:       []string{"override-subscriptions", "--space-id", "1", "--board-id", "2", "--item-id", "3", "--body", `{"userIds":[]}`, "--confirm"},
+			args:       []string{"override-subscriptions", "--space-id", "1", "--board-id", "2", "--item-id", "3", "--body", `{"userIds":[],"teamIds":[]}`, "--confirm"},
 			wantMethod: http.MethodPut, wantPath: "/v1/public/spaces/1/boards/2/items/3/subscriptions",
-			wantBody: map[string]any{"userIds": []any{}},
+			wantBody: map[string]any{"userIds": []any{}, "teamIds": []any{}},
 		},
 		{
 			name:        "create-item inline body",
@@ -458,10 +467,10 @@ func rawCommandCases() []rawCase {
 		},
 		{
 			name:       "update-item-field escapes its non-ID field key",
-			args:       []string{"update-item-field", "--space-id", "1", "--board-id", "2", "--item-id", "3", "--item-field-key", "status/key", "--body", `{}`},
+			args:       []string{"update-item-field", "--space-id", "1", "--board-id", "2", "--item-id", "3", "--item-field-key", "status/key", "--body", `{"value":null}`},
 			wantMethod: http.MethodPatch,
 			wantPath:   "/v1/public/spaces/1/boards/2/items/3/fields/status%2Fkey",
-			wantBody:   map[string]any{},
+			wantBody:   map[string]any{"value": nil},
 		},
 
 		{
@@ -509,7 +518,7 @@ func rawCommandCases() []rawCase {
 		{
 			name:       "create-item rejects invalid JSON body",
 			args:       []string{"create-item", "--space-id", "1", "--board-id", "2", "--body", `{not json}`},
-			wantErr:    "invalid --body JSON",
+			wantErr:    "invalid JSON in --body",
 			wantNoCall: true,
 		},
 	}
@@ -639,6 +648,305 @@ func TestRawCommandsTableDriven(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestRawBodyConstraintsApplyToEveryBodySource(t *testing.T) {
+	group := []string{"raw", "create-item-group", "--space-id", "1", "--board-id", "2"}
+	move := []string{"raw", "move-item-to-group", "--space-id", "1", "--board-id", "2", "--item-id", "3"}
+	field := []string{"raw", "update-item-field", "--space-id", "1", "--board-id", "2", "--item-id", "3", "--item-field-key", "status-1"}
+	subscriptions := []string{"raw", "override-subscriptions", "--space-id", "1", "--board-id", "2", "--item-id", "3", "--confirm"}
+	create := []string{"raw", "create-item", "--space-id", "1", "--board-id", "2"}
+	rename := []string{"raw", "update-item-file", "--space-id", "1", "--board-id", "2", "--item-id", "3", "--item-file-id", "4"}
+	for _, test := range []struct {
+		name, body, wantErr string
+		args                []string
+	}{
+		{name: "empty title", args: group, body: `{"title":"","color":"#123456"}`, wantErr: `"title" must have at least 1 character(s)`},
+		{name: "long title", args: group, body: `{"title":"` + strings.Repeat("a", 256) + `","color":"#123456"}`, wantErr: `"title" must have at most 255 character(s)`},
+		{name: "numeric title", args: group, body: `{"title":5,"color":"#123456"}`, wantErr: `"title" must be a string`},
+		{name: "text ID", args: move, body: `{"itemGroupId":"abc"}`, wantErr: `"itemGroupId" must be a non-negative int64 ID`},
+		{name: "field update without value", args: field, body: `{}`, wantErr: `"value" is required`},
+		{name: "field update with another property", args: field, body: `{"other":1}`, wantErr: `"value" is required`},
+		{name: "subscriptions without either array", args: subscriptions, body: `{}`, wantErr: `"userIds" is required`},
+		{name: "subscriptions without teamIds", args: subscriptions, body: `{"userIds":[]}`, wantErr: `"teamIds" is required`},
+		{name: "subscriptions without userIds", args: subscriptions, body: `{"teamIds":[]}`, wantErr: `"userIds" is required`},
+		{name: "null userIds", args: subscriptions, body: `{"userIds":null,"teamIds":[]}`, wantErr: `"userIds" must be an array of non-negative int64 IDs`},
+		{name: "null teamIds", args: subscriptions, body: `{"userIds":[],"teamIds":null}`, wantErr: `"teamIds" must be an array of non-negative int64 IDs`},
+		{name: "userIds as a string", args: subscriptions, body: `{"userIds":"5","teamIds":[]}`, wantErr: `"userIds" must be an array of non-negative int64 IDs`},
+		{name: "text element", args: subscriptions, body: `{"userIds":["abc"],"teamIds":[]}`, wantErr: `"userIds" must be an array of non-negative int64 IDs`},
+		{name: "null element after a valid one", args: subscriptions, body: `{"userIds":[5,null],"teamIds":[]}`, wantErr: `"userIds" must be an array of non-negative int64 IDs`},
+		{name: "null subscribedUserIds", args: create, body: `{"title":"x","subscribedUserIds":null}`, wantErr: `"subscribedUserIds" must be an array of non-negative int64 IDs`},
+		{name: "fractional subscribedTeamIds element", args: create, body: `{"title":"x","subscribedTeamIds":[1.5]}`, wantErr: `"subscribedTeamIds" must be an array of non-negative int64 IDs`},
+		{name: "dot-segment file name", args: rename, body: `{"name":".."}`, wantErr: `"name" must not be a dot segment`},
+		{name: "file name with a slash", args: rename, body: `{"name":"a/b"}`, wantErr: `"name" must be a safe UTF-8 name of at most 255 bytes`},
+		{name: "file name with a backslash", args: rename, body: `{"name":"a\\b"}`, wantErr: `"name" must be a safe UTF-8 name of at most 255 bytes`},
+		{name: "file name with a control character", args: rename, body: `{"name":"a\u0001b"}`, wantErr: `"name" must not contain control characters`},
+		{name: "file name of 256 bytes", args: rename, body: `{"name":"` + strings.Repeat("é", 128) + `"}`, wantErr: `"name" must be a safe UTF-8 name of at most 255 bytes`},
+	} {
+		file := filepath.Join(t.TempDir(), "body.json")
+		if err := os.WriteFile(file, []byte(test.body), 0600); err != nil {
+			t.Fatal(err)
+		}
+		for source, input := range map[string]struct{ flag, stdin string }{
+			"inline": {flag: test.body}, "file": {flag: "@" + file}, "stdin": {flag: "@-", stdin: test.body},
+		} {
+			t.Run(test.name+" "+source, func(t *testing.T) {
+				server, rec := rawRecorder(t)
+				defer server.Close()
+				args := append([]string{"--api-key", "from-flag", "--server-url", server.URL}, test.args...)
+				out, err := executeRootWithInput(t, bytes.NewBufferString(input.stdin), append(args, "--body", input.flag)...)
+				if err == nil || !strings.Contains(err.Error(), test.wantErr) {
+					t.Fatalf("error = %v, output %s", err, out)
+				}
+				if rec.calls.Load() != 0 {
+					t.Fatalf("a rejected body reached the API")
+				}
+			})
+		}
+	}
+
+	for _, test := range []struct {
+		args       []string
+		body, want string
+	}{
+		{move, `{"itemGroupId":9223372036854775807}`, `{"itemGroupId":9223372036854775807}`},
+		{move, `{"itemGroupId":"9223372036854775807"}`, `{"itemGroupId":9223372036854775807}`},
+		{move, `{"itemGroupId":9007199254740993}`, `{"itemGroupId":9007199254740993}`},
+		{move, `{"itemGroupId":1e3}`, `{"itemGroupId":1000}`},
+		{move, `{"itemGroupId":-0}`, `{"itemGroupId":0}`},
+		{field, `{"value":null}`, `{"value":null}`},
+		{field, `{"value":""}`, `{"value":""}`},
+		{field, `{"value":0}`, `{"value":0}`},
+		{field, `{"value":false}`, `{"value":false}`},
+		{field, `{"value":9007199254740993}`, `{"value":9007199254740993}`},
+		{subscriptions, `{"userIds":[],"teamIds":[]}`, `{"teamIds":[],"userIds":[]}`},
+		{subscriptions, `{"userIds":["5",5,"9223372036854775807",7],"teamIds":[9007199254740993]}`, `{"teamIds":[9007199254740993],"userIds":[5,5,9223372036854775807,7]}`},
+		{create, `{"title":"x","subscribedUserIds":["7"],"subscribedTeamIds":[]}`, `{"subscribedTeamIds":[],"subscribedUserIds":[7],"title":"x"}`},
+		{create, `{"title":"x"}`, `{"title":"x"}`},
+		{rename, `{"name":"résumé 日本語.txt"}`, `{"name":"résumé 日本語.txt"}`},
+		{rename, `{"name":"` + strings.Repeat("é", 127) + `a"}`, `{"name":"` + strings.Repeat("é", 127) + `a"}`},
+	} {
+		var sent string
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			raw, _ := io.ReadAll(r.Body)
+			sent = string(raw)
+			w.Header().Set("Content-Type", "application/json")
+			if r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/items") {
+				w.WriteHeader(http.StatusCreated)
+			}
+			_, _ = w.Write([]byte(`{"id":3}`))
+		}))
+		args := append([]string{"--api-key", "from-flag", "--server-url", server.URL}, test.args...)
+		_, err := executeRoot(t, append(args, "--body", test.body)...)
+		server.Close()
+		if err != nil || sent != test.want {
+			t.Fatalf("body %s was sent as %s (%v), want %s", test.body, sent, err, test.want)
+		}
+	}
+}
+
+func TestFileNameByteLimitIsTheMetadataUploadPolicy(t *testing.T) {
+	policies := 0
+	for id, operation := range loadRawOperations(t) {
+		policy := operation.Request.FilenamePolicy
+		if policy == nil {
+			continue
+		}
+		policies++
+		if policy.MaxUTF8Bytes != plakysdk.MaxFileNameBytes || plakydx.MaxUploadFilenameBytes != plakysdk.MaxFileNameBytes {
+			t.Fatalf("%s states %d bytes, the CLI applies %d (upload %d)", id, policy.MaxUTF8Bytes, plakysdk.MaxFileNameBytes, plakydx.MaxUploadFilenameBytes)
+		}
+	}
+	if policies != 1 {
+		t.Fatalf("%d operations state a file-name policy, want the upload alone", policies)
+	}
+}
+
+func TestRawIntegerFlagsAcceptOnlyCanonicalDecimals(t *testing.T) {
+	base := []string{"raw", "list-items", "--space-id", "1", "--board-id", "2"}
+	for _, flag := range []string{"--parent-id", "--board-view-id", "--page", "--page-size"} {
+		for _, value := range []string{"0x10", "0X10", "0b1", "0o7", "1_0", "010", "+1", " 1", "1 ", "1.0", "1e1", "-0", ""} {
+			t.Run(flag+"="+value, func(t *testing.T) {
+				server, rec := rawRecorder(t)
+				defer server.Close()
+				args := append([]string{"--api-key", "from-flag", "--server-url", server.URL}, base...)
+				out, err := executeRoot(t, append(args, flag, value)...)
+				if err == nil || !strings.Contains(err.Error(), "canonical decimal integer") {
+					t.Fatalf("error = %v, output %s", err, out)
+				}
+				if rec.calls.Load() != 0 {
+					t.Fatalf("%s %q reached the API with query %v", flag, value, rec.query)
+				}
+			})
+		}
+	}
+
+	for _, test := range []struct {
+		flag, value, wantErr string
+	}{
+		{"--parent-id", "0", ""},
+		{"--parent-id", "9223372036854775807", ""},
+		{"--parent-id", "9223372036854775808", "canonical decimal integer"},
+		{"--parent-id", "-1", "canonical decimal integer"},
+		{"--page", "7", ""},
+		{"--page", "0", "--page must be at least 1"},
+		{"--page", "-1", "--page must be at least 1"},
+		{"--page-size", "2147483647", ""},
+		{"--page-size", "2147483648", "--page-size must be at most 2147483647"},
+	} {
+		t.Run(test.flag+"="+test.value, func(t *testing.T) {
+			server, rec := rawRecorder(t)
+			defer server.Close()
+			args := append([]string{"--api-key", "from-flag", "--server-url", server.URL}, base...)
+			out, err := executeRoot(t, append(args, test.flag, test.value)...)
+			if test.wantErr != "" {
+				if err == nil || !strings.Contains(err.Error(), test.wantErr) || rec.calls.Load() != 0 {
+					t.Fatalf("error = %v, calls %d, output %s", err, rec.calls.Load(), out)
+				}
+				return
+			}
+			name := map[string]string{"--parent-id": "parentId", "--page": "page", "--page-size": "pageSize"}[test.flag]
+			if err != nil || rec.calls.Load() != 1 || !stringSlicesEqual(rec.query[name], []string{test.value}) {
+				t.Fatalf("error = %v, calls %d, query %v", err, rec.calls.Load(), rec.query)
+			}
+		})
+	}
+
+	help, err := executeRoot(t, "raw", "list-items", "--help")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, line := range []string{"--parent-id int ", "--board-view-id int ", "--page int ", "--page-size int "} {
+		if !strings.Contains(help, line) || strings.Contains(help, "(default 0)") {
+			t.Fatalf("help changed for %q:\n%s", line, help)
+		}
+	}
+}
+
+func collectFlags[F any](visitAll func(func(F))) []F {
+	var flags []F
+	visitAll(func(flag F) { flags = append(flags, flag) })
+	return flags
+}
+
+func TestEveryIntegerFlagAcceptsOnlyCanonicalDecimals(t *testing.T) {
+	root, err := NewRootCommand()
+	if err != nil {
+		t.Fatal(err)
+	}
+	integerTypes := map[string]bool{"int": true, "int8": true, "int16": true, "int32": true, "int64": true,
+		"uint": true, "uint8": true, "uint16": true, "uint32": true, "uint64": true, "count": true}
+	defaults := map[string]string{}
+	var walk func(cmd *cobra.Command)
+	walk = func(cmd *cobra.Command) {
+		for _, flag := range append(collectFlags(cmd.Flags().VisitAll), collectFlags(cmd.PersistentFlags().VisitAll)...) {
+			if !integerTypes[flag.Value.Type()] {
+				continue
+			}
+			name := cmd.CommandPath() + " --" + flag.Name
+			defaults[name] = flag.DefValue
+			for _, value := range []string{"0x10", "0X10", "0b1", "0o7", "1_0", "010", "+1", " 1", "1 ", "1.0", "1e1", "-0", ""} {
+				if err := flag.Value.Set(value); err == nil || !strings.Contains(err.Error(), "canonical decimal integer") {
+					t.Errorf("%s accepts %q (error %v)", name, value, err)
+				}
+			}
+		}
+		for _, child := range cmd.Commands() {
+			walk(child)
+		}
+	}
+	walk(root)
+	for name, want := range map[string]string{
+		"plaky115 --max-retries":             "2",
+		"plaky115 find --page":               "1",
+		"plaky115 find --page-index":         "0",
+		"plaky115 find --limit":              "200",
+		"plaky115 items-export --page":       "1",
+		"plaky115 items-export --page-index": "0",
+		"plaky115 items-export --page-size":  "200",
+		"plaky115 items-export --max-items":  "10000",
+		"plaky115 items-export --max-bytes":  "16777216",
+	} {
+		if got, found := defaults[name]; !found || got != want {
+			t.Errorf("%s default = %q (integer flag: %v), want %q", name, got, found, want)
+		}
+	}
+
+	for _, command := range [][]string{
+		{"find", "--type", "item", "--query", "x", "--space-id", "1", "--board-id", "2", "--limit"},
+		{"find", "--type", "item", "--query", "x", "--space-id", "1", "--board-id", "2", "--page"},
+		{"find", "--type", "item", "--query", "x", "--space-id", "1", "--board-id", "2", "--page-index"},
+		{"items-export", "--space-id", "1", "--board-id", "2", "--page"},
+		{"items-export", "--space-id", "1", "--board-id", "2", "--page-index"},
+		{"items-export", "--space-id", "1", "--board-id", "2", "--page-size"},
+		{"items-export", "--space-id", "1", "--board-id", "2", "--max-items"},
+		{"items-export", "--space-id", "1", "--board-id", "2", "--max-bytes"},
+		{"raw", "list-spaces", "--max-retries"},
+	} {
+		for _, value := range []string{"0x10", "1_0", "010", "+1"} {
+			t.Run(strings.Join(command[len(command)-1:], "")+"="+value+" "+command[0], func(t *testing.T) {
+				server, rec := rawRecorder(t)
+				defer server.Close()
+				var stdout, stderr bytes.Buffer
+				code := Run(append(append([]string{"--api-key", "from-flag", "--server-url", server.URL}, command...), value), &stdout, &stderr)
+				if code != ExitError || rec.calls.Load() != 0 || !strings.Contains(stderr.String(), "canonical decimal integer") {
+					t.Fatalf("exit %d, %d request(s), stderr %s", code, rec.calls.Load(), &stderr)
+				}
+			})
+		}
+	}
+	export := []string{"items-export", "--space-id", "1", "--board-id", "2"}
+	find := []string{"find", "--type", "item", "--query", "x", "--space-id", "1", "--board-id", "2"}
+	preview := []string{"comments-add", "--space-id", "1", "--board-id", "2", "--item-id", "3", "--text", "x", "--dry-run"}
+	for _, test := range []struct {
+		command     []string
+		flag, value string
+		want        string
+	}{
+		{export, "--page", "0", "--page must be at least 1"},
+		{export, "--page", "-1", "--page must be at least 1"},
+		{export, "--page-index", "-1", "--page-index must be non-negative"},
+		{export, "--page-size", "0", "--page-size must be at least 1"},
+		{export, "--max-items", "0", "--max-items must be at least 1"},
+		{export, "--max-items", "-1", "canonical decimal integer"},
+		{export, "--max-bytes", "0", "--max-bytes must be at least 1"},
+		{export, "--max-bytes", "9223372036854775808", "canonical decimal integer"},
+		{find, "--limit", "0", "--limit must be a positive integer"},
+		{find, "--limit", "-5", "--limit must be a positive integer"},
+		{find, "--page", "2147483648", "--page must be a positive int32"},
+		{find, "--page-index", "-1", "--page-index must be non-negative"},
+		{[]string{"raw", "list-spaces"}, "--max-retries", "11", "--max-retries must be between 0 and 10"},
+		{[]string{"raw", "list-spaces"}, "--max-retries", "-1", "--max-retries must be between 0 and 10"},
+		{[]string{"raw", "list-spaces"}, "--requests-per-minute", "0", "--requests-per-minute must be between 1 and 60000"},
+		{[]string{"raw", "list-spaces"}, "--requests-per-minute", "60001", "--requests-per-minute must be between 1 and 60000"},
+		{[]string{"raw", "list-spaces"}, "--requests-per-minute", "-1", "--requests-per-minute must be between 1 and 60000"},
+		{preview, "--requests-per-minute", "0", "--requests-per-minute must be between 1 and 60000"},
+		{preview, "--max-retries", "11", "--max-retries must be between 0 and 10"},
+		{[]string{"commands"}, "--requests-per-minute", "60001", "--requests-per-minute must be between 1 and 60000"},
+	} {
+		t.Run(test.command[0]+" "+test.flag+"="+test.value, func(t *testing.T) {
+			server, rec := rawRecorder(t)
+			defer server.Close()
+			var stdout, stderr bytes.Buffer
+			code := Run(append(append([]string{"--api-key", "from-flag", "--server-url", server.URL}, test.command...), test.flag, test.value), &stdout, &stderr)
+			if code != ExitError || rec.calls.Load() != 0 || !strings.Contains(stderr.String(), test.want) {
+				t.Fatalf("exit %d, %d request(s), stderr %s", code, rec.calls.Load(), &stderr)
+			}
+		})
+	}
+
+	help, err := executeRoot(t, "items-export", "--help")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, line := range []string{
+		"--page int ", "(default 1)", "--page-index int ", "--page-size int ", "(default 200)",
+		"--max-items int ", "(default 10000)", "--max-bytes int ", "(default 16777216)", "--max-retries int ", "(default 2)",
+	} {
+		if !strings.Contains(help, line) || strings.Contains(help, "(default 0)") {
+			t.Fatalf("help lacks %q:\n%s", line, help)
+		}
 	}
 }
 
@@ -824,7 +1132,7 @@ func TestRawJSONCommandsRejectMissingAndInvalidBody(t *testing.T) {
 			wantErr string
 		}{
 			{name: "missing", args: base, wantErr: "--body is required"},
-			{name: "invalid", args: append(append([]string{}, base...), "--body", "{not-json}"), wantErr: "invalid --body JSON"},
+			{name: "invalid", args: append(append([]string{}, base...), "--body", "{not-json}"), wantErr: "invalid JSON in --body"},
 		} {
 			t.Run(tc.operationID+"/"+probe.name, func(t *testing.T) {
 				server, rec := rawRecorder(t)
@@ -852,16 +1160,25 @@ func TestRawUploadItemFileValidationAndMultipart(t *testing.T) {
 		args    []string
 		stdin   string
 		wantErr string
+		curated bool
 	}{
 		{name: "missing file", args: base, wantErr: "--file is required"},
 		{name: "stdin missing filename", args: append(append([]string{}, base...), "--file", "-"), stdin: "bytes", wantErr: "--filename is required"},
 		{name: "unreadable file", args: append(append([]string{}, base...), "--file", filepath.Join(t.TempDir(), "missing.bin")), wantErr: "open --file"},
+		{name: "stdin filename is the current directory", args: append(append([]string{}, base...), "--file", "-", "--filename", "."), stdin: "bytes", wantErr: "upload filename must not be a dot segment"},
+		{name: "stdin filename is the parent directory", args: append(append([]string{}, base...), "--file", "-", "--filename", ".."), stdin: "bytes", wantErr: "upload filename must not be a dot segment"},
+		{name: "path filename override is the parent directory", args: append(append([]string{}, base...), "--file", filepath.Join(t.TempDir(), "missing.bin"), "--filename", ".."), wantErr: "upload filename must not be a dot segment"},
+		{name: "curated upload filename is the parent directory", curated: true, args: []string{"item-files-upload", "--space-id", "1", "--board-id", "2", "--item-id", "3", "--file", "-", "--filename", ".."}, stdin: "bytes", wantErr: "upload filename must not be a dot segment"},
 	}
 	for _, probe := range probes {
 		t.Run(probe.name, func(t *testing.T) {
 			server, rec := rawRecorder(t)
 			defer server.Close()
-			args := append([]string{"--api-key", "from-flag", "--server-url", server.URL, "raw"}, probe.args...)
+			args := []string{"--api-key", "from-flag", "--server-url", server.URL}
+			if !probe.curated {
+				args = append(args, "raw")
+			}
+			args = append(args, probe.args...)
 			out, err := executeRootWithInput(t, bytes.NewBufferString(probe.stdin), args...)
 			if err == nil || !strings.Contains(err.Error(), probe.wantErr) {
 				t.Fatalf("error = %v, want %q; output %s", err, probe.wantErr, out)
@@ -980,6 +1297,70 @@ func TestRawHelpIsDeterministicAndListsAllOperations(t *testing.T) {
 	}
 }
 
+func TestRawHelpStatesTheOperationDescription(t *testing.T) {
+	operations := loadRawOperations(t)
+	if len(operations) != 35 {
+		t.Fatalf("metadata lists %d operations", len(operations))
+	}
+	for _, operation := range operations {
+		name := camelFlag(operation.OperationID)
+		t.Run(name, func(t *testing.T) {
+			if strings.TrimSpace(operation.Description) == "" || operation.Description == operation.Summary {
+				t.Fatalf("metadata description %q is not a description", operation.Description)
+			}
+			root, err := NewRootCommand()
+			if err != nil {
+				t.Fatal(err)
+			}
+			cmd, _, err := root.Find([]string{"raw", name})
+			if err != nil || cmd.Name() != name {
+				t.Fatalf("raw %s: %v", name, err)
+			}
+			if cmd.Long != operation.Description || cmd.Short != operation.Summary {
+				t.Fatalf("Long %q, Short %q; want %q, %q", cmd.Long, cmd.Short, operation.Description, operation.Summary)
+			}
+			help, err := executeRoot(t, "raw", name, "--help")
+			if err != nil || !strings.HasPrefix(help, operation.Description+"\n\nUsage:\n") {
+				t.Fatalf("help does not open with the description (%v):\n%s", err, help)
+			}
+		})
+	}
+	listing, err := executeRoot(t, "raw", "--help")
+	if err != nil || !strings.Contains(listing, operations["overrideSubscriptions"].Summary) || strings.Contains(listing, operations["overrideSubscriptions"].Description) {
+		t.Fatalf("raw --help lists commands by summary (%v):\n%s", err, listing)
+	}
+}
+
+func TestIdempotencyKeyHelpStatesWhatTheHeaderDoes(t *testing.T) {
+	root, err := NewRootCommand()
+	if err != nil {
+		t.Fatal(err)
+	}
+	rawCommands, curatedCommands := 0, 0
+	var visit func(cmd *cobra.Command)
+	visit = func(cmd *cobra.Command) {
+		if flag := cmd.Flags().Lookup("idempotency-key"); flag != nil {
+			if cmd.Parent().Name() == "raw" {
+				rawCommands++
+			} else {
+				curatedCommands++
+			}
+			for _, fact := range []string{"Forwarded as the Idempotency-Key header", "Printable ASCII only (U+0020 to U+007E)", "observed not to deduplicate on it (2026-11-29)", "never retries a write"} {
+				if !strings.Contains(flag.Usage, fact) {
+					t.Errorf("%s --idempotency-key help %q omits %q", cmd.CommandPath(), flag.Usage, fact)
+				}
+			}
+		}
+		for _, child := range cmd.Commands() {
+			visit(child)
+		}
+	}
+	visit(root)
+	if rawCommands != 12 || curatedCommands != 4 {
+		t.Fatalf("commands with --idempotency-key: raw %d, curated %d", rawCommands, curatedCommands)
+	}
+}
+
 func withoutFlag(args []string, name string) []string {
 	out := make([]string, 0, len(args))
 	for i := 0; i < len(args); i++ {
@@ -1041,7 +1422,7 @@ func TestRawCreateItemBodySources(t *testing.T) {
 		if err == nil {
 			t.Fatal("expected error for missing body file")
 		}
-		if !strings.Contains(err.Error(), "read --body file") {
+		if !strings.Contains(err.Error(), "read --body @") {
 			t.Fatalf("error = %v", err)
 		}
 		if rec.calls.Load() != 0 {

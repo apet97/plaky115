@@ -792,14 +792,14 @@ test("CSV cells retain exact JSON number spellings, sorted keys and literal HTML
 });
 
 const itemColumns = [
-  "archived", "board", "commentCount", "createdAt", "createdBy", "deleted", "deletedAt", "fields",
+  "archived", "board", "commentCount", "createdAt", "createdBy", "deleted", "deletedAt",
   "fileCount", "group", "id", "parent", "ranking", "space", "subitems", "subscribedTeams", "subscribedUsers", "title",
 ];
 
-test("streaming CSV keeps all ItemResponse columns and the seed schema when resumed on a later page", async () => {
+test("streaming CSV keeps the ItemResponse columns and the seed schema when resumed on a later page", async () => {
   const { client, requests } = chunkClient([
     { data: [{ id: 1, fields: [{ key: "seed", value: 1 }] }], hasMore: true },
-    { data: [{ id: 2, archived: false, fields: [{ key: "boardField", value: "late" }] }], hasMore: false },
+    { data: [{ id: 2, archived: false, fields: [{ key: "boardField", value: "late" }, 5, { value: 1 }, { key: "boardField", value: 2 }] }], hasMore: false },
   ], [{ key: "boardField" }]);
   const params = { space: 1, board: 11, format: "csv", maxItems: 1 };
   const first = await readItemExportChunk(client, params);

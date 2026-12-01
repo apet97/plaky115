@@ -94,7 +94,7 @@ export async function resolveSpace(client: PlakyClient, ref: EntityRef, options?
 
 export async function resolveSpaceAndBoard(
   client: PlakyClient,
-  params: { space: EntityRef; board: EntityRef; loadBoardFields?: boolean },
+  params: { space: EntityRef; board: EntityRef; loadBoardFields?: boolean | undefined },
   options?: ResourceRequestOverrides,
 ): Promise<{ space: WithId; board: WithId & Pick<BoardShape, "fields"> }> {
   const space = await resolveSpace(client, params.space, options);

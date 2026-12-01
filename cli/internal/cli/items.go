@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/apet97/plaky115-cli/internal/plakydx"
@@ -36,15 +37,19 @@ func newItemsCreateSimpleCommand(getClient clientFactory) *cobra.Command {
 				return err
 			}
 			dry, _ := cmd.Flags().GetBool("dry-run")
-			body := map[string]any{"title": title}
+			fields := map[string]any{"title": title}
 			for _, subscriber := range []struct{ flag, field string }{{"subscribed-user-id", "subscribedUserIds"}, {"subscribed-team-id", "subscribedTeamIds"}} {
 				if cmd.Flags().Changed(subscriber.flag) {
 					ids, err := idArrayFlag(cmd, subscriber.flag)
 					if err != nil {
 						return err
 					}
-					body[subscriber.field] = ids
+					fields[subscriber.field] = ids
 				}
+			}
+			body, err := plakysdk.CreateItemBody.Normalize(fields)
+			if err != nil {
+				return err
 			}
 			if dry {
 				return plakydx.EmitJSON(cmd, map[string]any{
@@ -78,10 +83,10 @@ func newItemsCreateSimpleCommand(getClient clientFactory) *cobra.Command {
 	return cmd
 }
 
-func newItemsBulkUpdateCommand(getClient clientFactory) *cobra.Command {
+func newItemsBulkUpdateCommand(getClient clientFactory, printer func() errorPrinter) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "items-bulk-update",
-		Short: "Update many items in one pass from a JSON file (dry-run aware).",
+		Short: "Update many items in one pass from a JSON array or JSON Lines (dry-run aware).",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			file, err := requiredFlagString(cmd, "file")
@@ -106,16 +111,17 @@ func newItemsBulkUpdateCommand(getClient clientFactory) *cobra.Command {
 			if !invalid && !dry && ctx.Err() == nil && len(updates) > 0 {
 				c, setupErr = getClient(cmd)
 			}
+			printer := printer()
 			results := make([]map[string]any, len(updates))
-			incomplete := 0
+			outcome := PartialBatchError{Total: len(updates)}
 			for i, u := range updates {
-				row := map[string]any{"itemId": u.ItemID, "attempted": false, "mayHaveCommitted": false}
+				row := map[string]any{"itemId": u.reportedItemID(printer.redactor), "attempted": false, "mayHaveCommitted": false}
 				results[i] = row
 				switch {
 				case validationErrors[i] != "":
-					row["status"], row["detail"] = "failed", validationErrors[i]
+					row["status"], row["detail"] = "failed", printer.redactor.SafeErrorText(validationErrors[i])
 				case setupErr != nil:
-					row["status"], row["detail"] = "failed", FormatError(setupErr)
+					row["status"], row["detail"] = "failed", printer.format(setupErr)
 				case ctx.Err() != nil:
 					row["status"], row["detail"] = "unattempted", ctx.Err().Error()
 				case invalid:
@@ -130,60 +136,96 @@ func newItemsBulkUpdateCommand(getClient clientFactory) *cobra.Command {
 						SpaceId: u.SpaceID, BoardId: u.BoardID, ItemId: u.ItemID, JSONBody: u.Body,
 					})
 					row["attempted"] = attempted
+					if attempted {
+						outcome.Attempted++
+					}
 					if err == nil {
 						row["status"] = "completed"
 						continue
 					}
-					row["status"], row["detail"] = "failed", FormatError(err)
-					var apiErr *plakysdk.APIError
-					rejected := errors.As(err, &apiErr) && apiErr.Status >= 400 && apiErr.Status < 500 && apiErr.Status != 408 && apiErr.Status != 429
-					if attempted && !rejected {
+					row["status"], row["detail"] = "failed", printer.format(err)
+					switch {
+					case attempted && !definiteRejection(err):
 						row["status"], row["mayHaveCommitted"] = "ambiguous", true
+						outcome.Unconfirmed++
+					case attempted:
+						outcome.Rejected++
+					case errors.Is(err, ctx.Err()):
+						row["status"] = "unattempted"
 					}
 				}
-				incomplete++
+				outcome.Incomplete++
 			}
-			if err := plakydx.EmitJSON(cmd, results); err != nil {
-				return err
+			outcome.ReportErr = plakydx.EmitJSON(cmd, results)
+			if outcome.Incomplete > 0 || outcome.Attempted > 0 && outcome.ReportErr != nil {
+				return &outcome
 			}
-			if incomplete > 0 {
-				return &PartialBatchError{Incomplete: incomplete, Total: len(results)}
+			if outcome.ReportErr != nil {
+				return outcome.ReportErr
 			}
 			return ctx.Err()
 		},
 	}
-	cmd.Flags().String("file", "", "Path to JSON file (required)")
+	cmd.Flags().String("file", "", "Path to a JSON array or to one JSON object per line; use - for stdin (required)")
 	cmd.Flags().Bool("dry-run", false, "Print per-item plan instead of writing")
 	markStdinConsumer(cmd, "file")
 	markRequired(cmd, "file")
 	return cmd
 }
 
-type PartialBatchError struct{ Incomplete, Total int }
+type PartialBatchError struct {
+	Incomplete, Total, Attempted, Rejected, Unconfirmed int
+	ReportErr                                           error
+}
 
 func (e *PartialBatchError) Error() string {
-	return fmt.Sprintf("bulk update: %d of %d entries incomplete", e.Incomplete, e.Total)
+	text := fmt.Sprintf("bulk update: %d of %d entries incomplete", e.Incomplete, e.Total)
+	if e.ReportErr != nil {
+		text += "; the report could not be written: " + e.ReportErr.Error()
+	}
+	return text
+}
+
+func (e *PartialBatchError) uncertain() bool {
+	return e.Unconfirmed > 0 || e.ReportErr != nil && e.Attempted > e.Rejected
 }
 
 type bulkUpdate struct {
-	SpaceID string
-	BoardID string
-	ItemID  string
-	Body    map[string]any
+	SpaceID     string
+	BoardID     string
+	ItemID      string
+	Body        any
+	givenItemID any
+}
+
+func (u bulkUpdate) reportedItemID(redactor plakysdk.Redactor) any {
+	if u.ItemID != "" {
+		return redactor.RedactToken(u.ItemID)
+	}
+	switch given := u.givenItemID.(type) {
+	case nil, bool:
+		return given
+	case json.Number:
+		if text := redactor.RedactToken(given.String()); text != given.String() {
+			return text
+		}
+		return given
+	case string:
+		return redactor.SafeErrorText(given)
+	default:
+		text, _ := canonicalJSON(given)
+		return redactor.SafeErrorText(text)
+	}
 }
 
 func parseBulkUpdates(cmd *cobra.Command, file string) ([]bulkUpdate, []string, error) {
-	raw := "@" + file
-	if file == "-" {
-		raw = "@-"
-	}
-	value, err := plakydx.ParseBody(cmd, raw)
+	value, err := plakydx.ParseBatchFile(cmd, file)
 	if err != nil {
 		return nil, nil, err
 	}
 	entries, ok := value.([]any)
 	if !ok {
-		return nil, nil, fmt.Errorf("bulk input must be a JSON array")
+		return nil, nil, fmt.Errorf("bulk input must be a JSON array or one JSON object per line")
 	}
 	updates := make([]bulkUpdate, len(entries))
 	validationErrors := make([]string, len(entries))
@@ -195,16 +237,23 @@ func parseBulkUpdates(cmd *cobra.Command, file string) ([]bulkUpdate, []string, 
 			continue
 		}
 		var details []string
+		for name := range record {
+			if !slices.Contains([]string{"spaceId", "boardId", "itemId", "body"}, name) {
+				details = append(details, path+"/"+name+": unknown property")
+			}
+		}
+		slices.Sort(details)
 		updates[index].SpaceID, details = bulkID(record, "spaceId", path, details)
 		updates[index].BoardID, details = bulkID(record, "boardId", path, details)
 		updates[index].ItemID, details = bulkID(record, "itemId", path, details)
+		updates[index].givenItemID = record["itemId"]
 		body, present := record["body"]
 		if !present {
 			details = append(details, path+"/body: required")
-		} else if typed, ok := body.(map[string]any); ok {
-			updates[index].Body = typed
-		} else {
+		} else if _, ok := body.(map[string]any); !ok {
 			details = append(details, path+"/body: expected JSON object")
+		} else if updates[index].Body, err = plakysdk.UpdateItemFieldsBody.Normalize(body); err != nil {
+			details = append(details, path+"/body: "+err.Error())
 		}
 		if len(details) > 0 {
 			validationErrors[index] = strings.Join(details, "; ")
@@ -284,11 +333,13 @@ func newItemsExportCommand(getClient clientFactory) *cobra.Command {
 	cmd.Flags().String("board-id", "", "Board ID (required)")
 	cmd.Flags().String("format", "jsonl", "Output format: jsonl | csv")
 	cmd.Flags().String("csv-safety", "spreadsheet", "CSV string safety: spreadsheet (safe) | raw")
-	cmd.Flags().Int("page", 1, "First API page or continuation page")
-	cmd.Flags().Int("page-index", 0, "Zero-based item index within the first continuation page")
-	cmd.Flags().Int("page-size", 200, "API page size")
-	cmd.Flags().Int64("max-items", 10_000, "Maximum items to emit")
-	cmd.Flags().Int64("max-bytes", 16*1024*1024, "Maximum UTF-8 output bytes")
+	plakydx.FlagValues(cmd, "format", "jsonl", "csv")
+	plakydx.FlagValues(cmd, "csv-safety", "spreadsheet", "raw")
+	cmd.Flags().Var(plakydx.DecimalIntDefault(1), "page", "First API page or continuation page")
+	cmd.Flags().Var(plakydx.DecimalInt(), "page-index", "Zero-based item index within the first continuation page")
+	cmd.Flags().Var(plakydx.DecimalIntDefault(200), "page-size", "API page size")
+	cmd.Flags().Var(plakydx.DecimalInt64Default(10_000), "max-items", "Maximum items to emit")
+	cmd.Flags().Var(plakydx.DecimalInt64Default(16*1024*1024), "max-bytes", "Maximum UTF-8 output bytes")
 	markRequired(cmd, "space-id", "board-id")
 	return cmd
 }
@@ -318,7 +369,7 @@ func streamItemsExport(cmd *cobra.Command, c *plakysdk.Client, spaceID, boardID,
 		}
 	}
 
-	for {
+	for pagesRead := 1; ; pagesRead++ {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
@@ -348,7 +399,8 @@ func streamItemsExport(cmd *cobra.Command, c *plakysdk.Client, spaceID, boardID,
 				return err
 			}
 			if int64(len(header)) > maxBytes {
-				return fmt.Errorf("items export truncated: max-bytes=%d next-page=%d next-index=%d", maxBytes, page, pageIndex)
+				return &exportTruncatedError{Page: page, Index: pageIndex,
+					message: fmt.Sprintf("items export truncated: max-bytes=%d next-page=%d next-index=%d", maxBytes, page, pageIndex)}
 			}
 			if _, err := out.Write(header); err != nil {
 				return err
@@ -394,12 +446,12 @@ func streamItemsExport(cmd *cobra.Command, c *plakysdk.Client, spaceID, boardID,
 			return nil
 		}
 		if len(batch) == 0 {
-			return fmt.Errorf("items export page %d was empty while hasMore was true", page)
+			return plakysdk.ResponseFailure("items export page %d was empty while hasMore was true", page)
 		}
 		if emitted >= maxItems {
 			return exportTruncated(maxItems, maxBytes, page+1, 0)
 		}
-		if page >= maxPaginationPages {
+		if pagesRead >= maxPaginationPages {
 			return fmt.Errorf("pagination aborted after %d pages", maxPaginationPages)
 		}
 		page++
@@ -419,8 +471,16 @@ func recordsFromBatch(batch []any, label string) ([]map[string]any, error) {
 	return records, nil
 }
 
+type exportTruncatedError struct {
+	Page, Index int
+	message     string
+}
+
+func (e *exportTruncatedError) Error() string { return e.message }
+
 func exportTruncated(maxItems, maxBytes int64, page, index int) error {
-	return fmt.Errorf("items export truncated: max-items=%d max-bytes=%d next-page=%d next-index=%d", maxItems, maxBytes, page, index)
+	return &exportTruncatedError{Page: page, Index: index,
+		message: fmt.Sprintf("items export truncated: max-items=%d max-bytes=%d next-page=%d next-index=%d", maxItems, maxBytes, page, index)}
 }
 
 const maxPaginationPages = 10_000
@@ -459,7 +519,7 @@ func itemLocation(cmd *cobra.Command) (plakysdk.GetSubscriptionsOptions, error) 
 	return ids, nil
 }
 
-func itemMutationPlan(cmd *cobra.Command, operation string, ids plakysdk.GetSubscriptionsOptions, body map[string]any) error {
+func itemMutationPlan(cmd *cobra.Command, operation string, ids plakysdk.GetSubscriptionsOptions, body any) error {
 	return plakydx.EmitJSON(cmd, map[string]any{"dryRun": true, "operation": operation, "payload": map[string]any{"spaceId": ids.SpaceId, "boardId": ids.BoardId, "itemId": ids.ItemId, "body": body}})
 }
 
@@ -467,7 +527,7 @@ func newItemsMoveToGroupCommand(getClient clientFactory) *cobra.Command {
 	cmd := &cobra.Command{Use: "items-move-to-group", Short: "Move an item to a group on its board.", Args: cobra.NoArgs}
 	addItemIDFlags(cmd, false)
 	group := cmd.Flags().String("item-group-id", "", "Destination item group ID")
-	key := cmd.Flags().String("idempotency-key", "", "Optional Idempotency-Key header")
+	key := cmd.Flags().String("idempotency-key", "", idempotencyKeyHelp)
 	dry := cmd.Flags().Bool("dry-run", false, "Print the plan without calling the API")
 	markRequired(cmd, "item-group-id")
 	cmd.RunE = func(cmd *cobra.Command, _ []string) error {
@@ -478,7 +538,10 @@ func newItemsMoveToGroupCommand(getClient clientFactory) *cobra.Command {
 		if _, err := canonicalInt64(*group); err != nil {
 			return fmt.Errorf("--item-group-id: %w", err)
 		}
-		body := map[string]any{"itemGroupId": json.Number(*group)}
+		body, err := plakysdk.MoveItemToGroupBody.Normalize(map[string]any{"itemGroupId": json.Number(*group)})
+		if err != nil {
+			return err
+		}
 		if *dry {
 			return itemMutationPlan(cmd, "moveItemToGroup", ids, body)
 		}
@@ -524,7 +587,7 @@ func newItemsOverrideSubscriptionsCommand(getClient clientFactory) *cobra.Comman
 	clear := cmd.Flags().Bool("clear", false, "Remove all subscribers")
 	confirm := cmd.Flags().Bool("confirm", false, "Confirm replacement of all subscriptions")
 	dry := cmd.Flags().Bool("dry-run", false, "Print the plan without calling the API")
-	key := cmd.Flags().String("idempotency-key", "", "Optional Idempotency-Key header")
+	key := cmd.Flags().String("idempotency-key", "", idempotencyKeyHelp)
 	cmd.RunE = func(cmd *cobra.Command, _ []string) error {
 		ids, err := itemLocation(cmd)
 		if err != nil {
@@ -544,7 +607,10 @@ func newItemsOverrideSubscriptionsCommand(getClient clientFactory) *cobra.Comman
 		if *clear && len(users)+len(teams) != 0 {
 			return fmt.Errorf("--clear cannot be combined with subscriber IDs")
 		}
-		body := map[string]any{"userIds": users, "teamIds": teams}
+		body, err := plakysdk.OverrideSubscriptionsBody.Normalize(map[string]any{"userIds": users, "teamIds": teams})
+		if err != nil {
+			return err
+		}
 		if *dry {
 			return itemMutationPlan(cmd, "overrideSubscriptions", ids, body)
 		}

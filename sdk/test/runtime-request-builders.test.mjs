@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { inspect } from "node:util";
 import { buildHeaders, buildUrl, mergeHeadersInto, serializeBody } from "../esm/runtime/internal/request-builders.js";
 
 test("buildUrl appends array query params without losing values", () => {
@@ -35,11 +36,8 @@ test("mergeHeadersInto deletes a default header when override value is empty", (
 });
 
 test("serializeBody leaves BodyInit values untouched", () => {
-  const headers = new Headers();
   const params = new URLSearchParams([["a", "1"]]);
-  const body = serializeBody(params, headers);
-  assert.equal(body, params);
-  assert.equal(headers.get("content-type"), null);
+  assert.equal(serializeBody(params), params);
 });
 
 test("buildHeaders resolves auth and custom header providers", async () => {
@@ -92,4 +90,19 @@ test("buildHeaders propagates provider rejection", async () => {
     ),
     (error) => error === providerError,
   );
+});
+
+test("buildHeaders rejects an API key that cannot be a header value without echoing it", async () => {
+  for (const apiKey of ["first-secret-marker\nsecond-secret-marker", "secret-marker\u0000", "secret-marker\u2028"]) {
+    for (const provided of [apiKey, async () => apiKey]) {
+      await assert.rejects(
+        buildHeaders({ method: "GET", path: "/v1/items" }, { apiKey: provided, serverURL: "https://example.test" }),
+        (error) => {
+          assert.match(error.message, /api key/i);
+          assert.doesNotMatch(inspect(error), /secret-marker/);
+          return true;
+        },
+      );
+    }
+  }
 });

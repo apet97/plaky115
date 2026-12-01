@@ -13,11 +13,32 @@ OUT = File.join(ROOT, "openapi/plaky115-operation-metadata.json")
 HTTP_METHODS = %w[get post put patch delete head options trace].freeze
 COMPACT_KINDS = %w[raw space board item comment itemGroup itemFile downloadLink].freeze
 CONFIRMATIONS = %w[none destructive].freeze
+MCP_SCOPES = %w[read write destructive].freeze
+
+EXTENSION_PREFIX = "x-plaky115-"
+OPERATION_EXTENSIONS = {
+  "x-plaky115-compact-kind" => nil,
+  "x-plaky115-confirmation" => nil,
+  "x-plaky115-file-name-properties" => nil,
+  "x-plaky115-filename-policy" => %w[maxUtf8Bytes evidence],
+  "x-plaky115-mcp" => %w[name title scopes readOnlyHint destructiveHint idempotentHint openWorldHint],
+  "x-plaky115-pagination" => %w[kind pageParameter sizeParameter resultsPointer hasMorePointer],
+  "x-plaky115-request-media-type" => nil,
+  "x-plaky115-sensitive-output" => nil,
+  "x-plaky115-success-status" => nil,
+  "x-plaky115-usage-example" => %w[title description position request response],
+}.freeze
+SCHEMA_EXTENSIONS = %w[x-plaky115-evidence x-plaky115-unknown-attribute-type].freeze
 
 PARAMETER_SCHEMA_KEYS = %w[
   type format enum default minimum maximum exclusiveMinimum exclusiveMaximum
   minLength maxLength pattern minItems maxItems uniqueItems multipleOf
 ].freeze
+
+DESCRIPTIVE_SCHEMA_KEYS = %w[title description example examples].freeze
+PARAMETER_KEYS = %w[name in required style explode schema description example examples].freeze
+
+INT32_BOUNDS = { "minimum" => -2_147_483_648, "maximum" => 2_147_483_647 }.freeze
 
 def load_yaml(path)
   YAML.safe_load(File.read(path), aliases: true)
@@ -29,6 +50,8 @@ def fetch_ref(schema, spec, seen = [])
   reference = schema.fetch("$ref")
   raise ArgumentError, "only local $ref values are supported: #{reference}" unless reference.start_with?("#/")
   raise ArgumentError, "cyclic local $ref: #{reference}" if seen.include?(reference)
+  siblings = schema.keys - ["$ref"] - DESCRIPTIVE_SCHEMA_KEYS
+  raise ArgumentError, "keyword #{siblings.first} beside $ref #{reference} is not supported" unless siblings.empty?
 
   pointer = reference.delete_prefix("#/").split("/").map do |part|
     part.gsub("~1", "/").gsub("~0", "~")
@@ -130,7 +153,36 @@ def list_operation?(operation, success, spec)
   !!(schema.is_a?(Hash) && schema.dig("properties", "hasMore"))
 end
 
-def operation_semantics(operation)
+def validate_method_semantics!(method, read_only, destructive_hint, scopes)
+  unknown = scopes - MCP_SCOPES
+  raise ArgumentError, "unknown MCP scope #{unknown.first}" unless unknown.empty?
+  raise ArgumentError, "MCP readOnlyHint must be true exactly for GET operations" if read_only != (method == "get")
+  if read_only && scopes != ["read"]
+    raise ArgumentError, "read-only operation requires exactly the read scope"
+  end
+  if !read_only && (!scopes.include?("write") || scopes.include?("read"))
+    raise ArgumentError, "mutation requires the write scope without the read scope"
+  end
+  raise ArgumentError, "destructiveHint must be false for a read-only operation" if read_only && destructive_hint
+  guarded = scopes.include?("destructive")
+  raise ArgumentError, "destructive scope requires destructiveHint" if guarded && !destructive_hint
+  raise ArgumentError, "DELETE operation must be destructive" if method == "delete" && !(destructive_hint && guarded)
+end
+
+def operation_description(operation)
+  mcp = operation["x-plaky115-mcp"]
+  return collapse_whitespace(operation["description"]) unless mcp.is_a?(Hash)
+
+  if mcp.key?("description")
+    raise ArgumentError, "x-plaky115-mcp.description is not supported; the operation description is the single source"
+  end
+  description = operation["description"]
+  raise ArgumentError, "operation description is required" unless description.is_a?(String) && !description.strip.empty?
+
+  collapse_whitespace(description)
+end
+
+def operation_semantics(operation, method)
   mcp = operation["x-plaky115-mcp"]
   return {
     "mcpName" => nil,
@@ -138,6 +190,7 @@ def operation_semantics(operation)
     "scopes" => [],
     "readOnly" => false,
     "destructive" => false,
+    "destructiveHint" => false,
     "idempotent" => false,
     "openWorld" => true,
     "confirmation" => nil,
@@ -168,12 +221,11 @@ def operation_semantics(operation)
     raise ArgumentError, "sensitive output must be boolean"
   end
 
-  destructive = mcp.fetch("destructiveHint")
-  if destructive && (!scopes.include?("destructive") || confirmation != "destructive")
-    raise ArgumentError, "destructive operation requires destructive scope and confirmation"
-  end
-  if !destructive && confirmation != "none"
-    raise ArgumentError, "non-destructive operation requires confirmation none"
+  destructive_hint = mcp.fetch("destructiveHint")
+  validate_method_semantics!(method, mcp.fetch("readOnlyHint"), destructive_hint, scopes)
+  destructive = scopes.include?("destructive")
+  if destructive != (confirmation == "destructive")
+    raise ArgumentError, "destructive scope and destructive confirmation must be declared together"
   end
 
   {
@@ -182,6 +234,7 @@ def operation_semantics(operation)
     "scopes" => scopes,
     "readOnly" => mcp.fetch("readOnlyHint"),
     "destructive" => destructive,
+    "destructiveHint" => destructive_hint,
     "idempotent" => mcp.fetch("idempotentHint"),
     "openWorld" => mcp.fetch("openWorldHint"),
     "confirmation" => confirmation,
@@ -210,12 +263,17 @@ def request_metadata(operation, spec)
     selected = supported.first
   end
   raise ArgumentError, "unsupported request media types: #{content.keys.join(', ')}" unless selected
+  unsupported = content.keys - supported
+  if operation["x-plaky115-request-media-type"].nil? && !unsupported.empty?
+    raise ArgumentError, "unsupported request media type #{unsupported.first} requires x-plaky115-request-media-type"
+  end
 
   raw_schema = content.dig(selected, "schema")
   raise ArgumentError, "request schema is required for #{selected}" unless raw_schema.is_a?(Hash)
 
   schema_ref = raw_schema["$ref"]
   schema = fetch_ref(raw_schema, spec)
+  check_body_schema(schema, spec, "#{selected} request")
   output = {
     "kind" => selected == "application/json" ? "json" : "multipart",
     "required" => request["required"] == true,
@@ -239,11 +297,29 @@ def request_metadata(operation, spec)
       end
       output["requiredScalarSchemas"] = scalar_schemas unless scalar_schemas.empty?
     end
-    target_ids = schema.fetch("properties", {}).select do |name, property|
+    target_ids = schema.fetch("properties", {}).select do |name, raw_property|
+      property = fetch_ref(raw_property, spec)
       name.end_with?("Id") && property["type"] == "integer" && property["format"] == "int64"
     end.keys
     output["targetIdProperties"] = target_ids unless target_ids.empty?
+    if selected == "application/json"
+      id_arrays = schema.fetch("properties", {}).select do |name, raw_property|
+        property = fetch_ref(raw_property, spec)
+        items = property["type"] == "array" && property["items"] ? fetch_ref(property["items"], spec) : nil
+        items && items["type"] == "integer" && items["format"] == "int64"
+      end.keys
+      output["idArrayProperties"] = id_arrays unless id_arrays.empty?
+    end
     output["allowEmptyObject"] = required.empty? && min_properties.zero?
+  end
+  if operation.key?("x-plaky115-file-name-properties")
+    names = operation["x-plaky115-file-name-properties"]
+    properties = selected == "application/json" && schema["type"] == "object" ? schema.fetch("properties", {}) : {}
+    unless names.is_a?(Array) && !names.empty? && names.uniq.length == names.length &&
+           names.all? { |name| properties[name] && fetch_ref(properties[name], spec)["type"] == "string" }
+      raise ArgumentError, "x-plaky115-file-name-properties must name distinct string properties of the JSON request body"
+    end
+    output["fileNameProperties"] = names
   end
   output["parts"] = multipart_parts(schema, spec) if selected == "multipart/form-data"
   if operation["x-plaky115-filename-policy"]
@@ -257,6 +333,48 @@ def request_metadata(operation, spec)
     }
   end
   output
+end
+
+BODY_KEYS = {
+  "object" => %w[type properties required minProperties additionalProperties],
+  "array" => %w[type items uniqueItems],
+  "string" => PARAMETER_SCHEMA_KEYS,
+  "integer" => PARAMETER_SCHEMA_KEYS,
+  "number" => PARAMETER_SCHEMA_KEYS,
+  "boolean" => PARAMETER_SCHEMA_KEYS,
+  nil => [],
+}.freeze
+ID_KEYS = %w[type format].freeze
+
+def check_body_schema(raw_schema, spec, label, place = :body, seen = [])
+  schema = fetch_ref(raw_schema, spec)
+  raise ArgumentError, "#{label} must be a schema object" unless schema.is_a?(Hash)
+  return if seen.any? { |visited_place, visited| visited_place == place && visited.equal?(schema) }
+
+  seen += [[place, schema]]
+  type = schema["type"]
+  raise ArgumentError, "#{label} has a list of types, which is not supported" if type.is_a?(Array)
+  raise ArgumentError, "#{label} has unsupported type #{type.inspect}" unless BODY_KEYS.key?(type)
+
+  id = type == "integer" && schema["format"] == "int64"
+  raise ArgumentError, "#{label} is an ID in a place no surface checks" if id && !%i[id element].include?(place)
+
+  allowed = id ? ID_KEYS : BODY_KEYS.fetch(type)
+  items = type == "array" ? fetch_ref(schema["items"], spec) : nil
+  allowed -= %w[uniqueItems] if items.is_a?(Hash) && items["format"] == "int64"
+  unknown = schema.keys - allowed - DESCRIPTIVE_SCHEMA_KEYS - SCHEMA_EXTENSIONS
+  raise ArgumentError, "#{label} has unsupported keyword #{unknown.first}" unless unknown.empty?
+  if schema["additionalProperties"] == false
+    raise ArgumentError, "#{label} has unsupported additionalProperties: false"
+  end
+
+  inner = ->(of_body) { place == :body ? of_body : :nested }
+  check_body_schema(schema["items"], spec, "#{label} items", %i[id property].include?(place) ? :element : :nested, seen) if type == "array"
+  schema.fetch("properties", {}).each do |name, property|
+    check_body_schema(property, spec, "#{label} property #{name}", inner.call(name.end_with?("Id") ? :id : :property), seen)
+  end
+  additional = schema.fetch("additionalProperties", true)
+  check_body_schema(additional, spec, "#{label} additionalProperties", :nested, seen) unless additional == true
 end
 
 def multipart_parts(schema, spec)
@@ -320,13 +438,18 @@ def parameter_schema(schema, spec, parameter_name)
   resolved = fetch_ref(schema || {}, spec)
   raise ArgumentError, "parameter #{parameter_name} schema must be an object" unless resolved.is_a?(Hash)
 
+  unknown = resolved.keys - PARAMETER_SCHEMA_KEYS - DESCRIPTIVE_SCHEMA_KEYS - SCHEMA_EXTENSIONS - %w[items]
+  raise ArgumentError, "parameter #{parameter_name} schema has unsupported keyword #{unknown.first}" unless unknown.empty?
+
   type = resolved["type"]
   supported = %w[string integer number boolean array]
   raise ArgumentError, "unsupported parameter #{parameter_name} schema type #{type.inspect}" unless supported.include?(type)
 
+  implied = type == "integer" && resolved["format"] == "int32" ? INT32_BOUNDS : {}
   output = {}
   PARAMETER_SCHEMA_KEYS.each do |key|
-    output[key] = resolved[key] if resolved.key?(key)
+    value = resolved.fetch(key) { implied[key] }
+    output[key] = value unless value.nil?
   end
   output["items"] = parameter_schema(resolved["items"], spec, parameter_name) if type == "array"
   output
@@ -335,6 +458,9 @@ end
 def parameter_metadata(parameter, spec)
   name = parameter.fetch("name")
   location = parameter.fetch("in")
+  unknown = parameter.keys - PARAMETER_KEYS
+  raise ArgumentError, "parameter #{name} has unsupported keyword #{unknown.first}" unless unknown.empty?
+
   style = parameter["style"] || (location == "query" ? "form" : "simple")
   resolved_schema = fetch_ref(parameter["schema"] || {}, spec)
   if location == "query" && (style == "deepObject" || resolved_schema["type"] == "object")
@@ -425,8 +551,70 @@ def validate_unique_metadata!(operations)
   end
 end
 
+def unknown_extension!(key, place)
+  raise ArgumentError, "unknown extension #{key} #{place}"
+end
+
+def validate_operation_extensions!(operation)
+  place = "on operation #{operation['operationId']}"
+  operation.each do |key, value|
+    next unless key.is_a?(String) && key.start_with?(EXTENSION_PREFIX)
+
+    unknown_extension!(key, place) unless OPERATION_EXTENSIONS.key?(key)
+    allowed = OPERATION_EXTENSIONS.fetch(key)
+    next unless allowed && value.is_a?(Hash)
+
+    unknown = value.keys.map(&:to_s) - allowed
+    unknown -= ["description"] if key == "x-plaky115-mcp"
+    raise ArgumentError, "unknown key #{unknown.first} in #{key} #{place}" unless unknown.empty?
+  end
+end
+
+def validate_nested_extensions!(node, pointer)
+  case node
+  when Hash
+    node.each do |key, value|
+      if key.is_a?(String) && key.start_with?(EXTENSION_PREFIX)
+        unknown_extension!(key, "at #{pointer}") unless SCHEMA_EXTENSIONS.include?(key)
+        next
+      end
+      validate_nested_extensions!(value, "#{pointer}/#{key.to_s.gsub('~', '~0').gsub('/', '~1')}")
+    end
+  when Array
+    node.each_with_index { |value, index| validate_nested_extensions!(value, "#{pointer}/#{index}") }
+  end
+end
+
+def validate_extensions!(spec)
+  spec.each do |key, value|
+    if key.is_a?(String) && key.start_with?(EXTENSION_PREFIX)
+      unknown_extension!(key, "at #") unless SCHEMA_EXTENSIONS.include?(key)
+    elsif key != "paths"
+      validate_nested_extensions!(value, "#/#{key}")
+    end
+  end
+  spec.fetch("paths").each do |path, path_item|
+    pointer = "#/paths/#{path.gsub('~', '~0').gsub('/', '~1')}"
+    next validate_nested_extensions!(path_item, pointer) unless path_item.is_a?(Hash)
+
+    path_item.each do |method, operation|
+      unless HTTP_METHODS.include?(method) && operation.is_a?(Hash)
+        validate_nested_extensions!({ method => operation }, pointer)
+        next
+      end
+      validate_operation_extensions!(operation)
+      operation.each do |key, value|
+        next if key.is_a?(String) && key.start_with?(EXTENSION_PREFIX)
+
+        validate_nested_extensions!(value, "#{pointer}/#{method}/#{key}")
+      end
+    end
+  end
+end
+
 def generate_metadata(source, source_label = nil)
   spec = load_yaml(source)
+  validate_extensions!(spec)
   operations = []
   examples = {}
 
@@ -436,7 +624,7 @@ def generate_metadata(source, source_label = nil)
 
       operation_id = operation.fetch("operationId")
       usage_example = operation["x-plaky115-usage-example"]
-      semantics = operation_semantics(operation)
+      semantics = operation_semantics(operation, method)
       parameters = operation_parameter_metadata(operation, path_item, spec)
       pagination = pagination_metadata(operation, parameters)
       success = success_metadata(operation.merge("method" => method), spec)
@@ -446,11 +634,13 @@ def generate_metadata(source, source_label = nil)
         "method" => method.upcase,
         "path" => path,
         "summary" => operation["summary"],
+        "description" => operation_description(operation),
         "mcpName" => semantics["mcpName"],
         "mcpTitle" => semantics["mcpTitle"],
         "scopes" => semantics.fetch("scopes"),
         "readOnly" => semantics.fetch("readOnly"),
         "destructive" => semantics.fetch("destructive"),
+        "destructiveHint" => semantics.fetch("destructiveHint"),
         "idempotent" => semantics.fetch("idempotent"),
         "openWorld" => semantics.fetch("openWorld"),
         "list" => list_operation?(operation, success, spec),

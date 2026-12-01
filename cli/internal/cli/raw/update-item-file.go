@@ -10,7 +10,8 @@ func newUpdateItemFileCmd(getClient ClientFactory) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:         "update-item-file",
 		Short:       "Update an item file",
-		Annotations: map[string]string{"plaky115.stdin-consumer": "body"},
+		Long:        "Rename one Plaky item file. Body: name, and optionally description.",
+		Annotations: map[string]string{"plaky115.operations": "updateItemFile", "plaky115.stdin-consumer": "body"},
 		Args:        cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ctx := cmd.Context()
@@ -22,6 +23,7 @@ func newUpdateItemFileCmd(getClient ClientFactory) *cobra.Command {
 	cmd.Flags().String("item-id", "", "Represents unique item identifier across the system. (required)")
 	cmd.Flags().String("item-file-id", "", "Represents unique item file identifier across the system. (required)")
 	cmd.Flags().String("body", "", "Request body JSON, @file.json, or @- for stdin (required)")
-	cmd.Flags().String("idempotency-key", "", "Optional Idempotency-Key header. This write is sent once.")
+	cmd.Flags().String("idempotency-key", "", "Forwarded as the Idempotency-Key header. Printable ASCII only (U+0020 to U+007E). Plaky was observed not to deduplicate on it (2026-11-29). The CLI never retries a write.")
+	plakydx.RequireFlags(cmd, "space-id", "board-id", "item-id", "item-file-id", "body")
 	return cmd
 }

@@ -244,6 +244,7 @@ test("listed tool input parameters include useful descriptions", async () => {
         const expected = params.map(p => p.name);
         if (op.request.kind === "json") expected.push("body");
         if (op.request.kind === "multipart") expected.push("fileBase64", "fileName", "contentType");
+        if (op.success.kind !== "void" && !op.sensitiveOutput && op.compactKind !== "raw") expected.push("includeRaw");
         assert.deepEqual(Object.keys(properties).sort(), [...new Set(expected)].sort(), tool.name);
       }
       if (properties.workflowId) {
@@ -535,7 +536,7 @@ test("curated create without a canonical ID returns an ambiguous receipt", async
 test("every generated mutation operation makes at most one transport attempt", async () => {
   const mutations = metadata.operations.filter(op => op.mutation);
   assert.equal(mutations.length, 17);
-  const fixtures = { title: "Group", ranking: "m", color: "#123456", name: "note.txt", text: "Note", reactions: [], itemGroupId: 4 };
+  const fixtures = { title: "Group", ranking: "m", color: "#123456", name: "note.txt", text: "Note", reactions: [], itemGroupId: 4, value: "Done", userIds: [], teamIds: [] };
   const mutationCases = mutations.map(op => {
     const args = Object.fromEntries(op.parameters.filter(p => p.in === "path").map(p => [p.name, p.name.endsWith("Id") ? 1 : "Status"]));
     if (op.request.kind === "json") args.body = Object.fromEntries(op.request.requiredProperties.map(key => [key, fixtures[key]]));
@@ -756,6 +757,12 @@ test("subscriber reads, destructive replacement plans, and PUT receipts use exac
   assert.deepEqual((await workflow(client, read, "items.getSubscriptions", item)).structuredContent, {
     users: [{ id: "7", name: "Ada" }, { id: exact }], teams: [{ id: "9", title: "Test team" }],
   });
+  const { tools } = await client.listTools();
+  const requirements = node => node === null || typeof node !== "object" ? []
+    : [...(node.properties?.userIds ? [node.required] : []), ...Object.values(node).flatMap(requirements)];
+  for (const tool of [plan, execute]) {
+    assert.deepEqual(requirements(tools.find(({ name }) => name === tool).inputSchema), [["userIds", "teamIds"]], tool);
+  }
   const desired = { ...item, userIds: [exact, 8], teamIds: [] };
   const preview = (await workflow(client, plan, "items.overrideSubscriptions", desired)).structuredContent;
   assert.equal(preview.destructive, true);
@@ -918,7 +925,6 @@ test("sensitive download errors omit signed capabilities from every field", asyn
   assert.ok(!JSON.stringify(response).includes("opaque-test"));
 });
 
-
 test("output validation, compaction and SDK size errors retain the completed mutation receipt", async t => {
   const tool = selectTools("generated").find(tool => tool.name === "plaky_create_item");
   const original = tool.handler;
@@ -1026,6 +1032,38 @@ test("upload plans bind execution to the original bytes without disclosing them"
   assert.deepEqual(writes, [["/v1/public/spaces/1/boards/2/items/3/files", "POST", "hi"]]);
 });
 
+test("an upload media type with a character outside printable ASCII is refused in preflight, never sent as octet-stream", async t => {
+  const sent = [];
+  const client = await session(t, async (_url, init) => {
+    sent.push(init.body.get("file").type);
+    return Response.json({ id: 7 }, { status: 201 });
+  });
+  const upload = { ...item, fileName: "note.txt", fileBase64: "aGk=" };
+  const refusal = ["validation", "invalid-media-type", "contentType", false, false, "preflight", ["failed"]];
+  const summary = ({ error }) => [error.category, error.code, error.path, error.attempted, error.mayHaveCommitted, error.phase,
+    error.receipts.map(receipt => receipt.status)];
+  for (const contentType of ['text/plain; name="café"', "téxt/plain", 'text/plain; name="a\ud800"', "text/plain\u0085", "\u00a0text/plain", "text/plain\ufeff", "text/plain;\u2003a=b"]) {
+    const label = JSON.stringify(contentType);
+    const raw = await client.callTool({ name: "plaky_upload_item_file", arguments: { ...upload, contentType } });
+    assert.deepEqual(summary(raw.structuredContent), refusal, label);
+    const planned = await workflow(client, plan, "itemFiles.upload", { ...upload, contentType });
+    assert.equal(planned.isError, true, label);
+    assert.deepEqual([planned.structuredContent.error.code, planned.structuredContent.error.path, planned.structuredContent.input],
+      ["invalid-media-type", "contentType", undefined], label);
+    for (const dryRun of [true, false]) {
+      assert.deepEqual(summary((await workflow(client, execute, "itemFiles.upload", { ...upload, contentType }, { dryRun })).structuredContent), refusal, label);
+    }
+  }
+  assert.deepEqual(sent, []);
+  const accepted = await client.callTool({ name: "plaky_upload_item_file", arguments: { ...upload, contentType: " Text/Plain; Charset=UTF-8 " } });
+  assert.equal(accepted.structuredContent.receipts[0].status, "completed");
+  assert.deepEqual(sent, ["text/plain;charset=utf-8"]);
+  const planned = (await workflow(client, plan, "itemFiles.upload", { ...upload, contentType: 'Text/Plain; Note="A b"' })).structuredContent;
+  assert.deepEqual([planned.input.contentType, planned.preview.mediaType], Array(2).fill('text/plain;note="a b"'));
+  await workflow(client, execute, "itemFiles.upload", { ...upload, contentType: 'Text/Plain; Note="A b"' }, { dryRun: false });
+  assert.equal(sent.at(-1), planned.preview.mediaType);
+});
+
 test("subscription reads and previews preserve absent arrays and reject invalid values", async t => {
   let payload;
   const client = await session(t, () => Response.json(payload));
@@ -1099,7 +1137,7 @@ test("find advertises and enforces search scopes and scans groups in pages of 10
   const find = (await client.listTools()).tools.find(tool => tool.name === "plaky_find");
   const validate = new AjvJsonSchemaValidator().getValidator(find.inputSchema);
   for (const [type, ids, valid] of [
-    ["space", {}, true], ["board", {}, false], ["board", { spaceId: 1 }, true],
+    ["space", {}, true], ["user", {}, true], ["team", {}, true], ["board", {}, false], ["board", { spaceId: 1 }, true],
     ["item", { spaceId: 1 }, false], ["group", { boardId: 2 }, false], ["group", { spaceId: 1 }, false],
     ["group", { spaceId: 1, boardId: 2 }, true],
   ]) {
@@ -1110,6 +1148,148 @@ test("find advertises and enforces search scopes and scans groups in pages of 10
   const result = await client.callTool({ name: find.name, arguments: { type: "group", query: "done", spaceId: 1, boardId: 2 } });
   assert.deepEqual(result.structuredContent.data, [{ id: 4, title: "Done", color: "#112233" }]);
   assert.deepEqual(paths, [["/v1/public/spaces/1/boards/2/item-groups", "100"]]);
+});
+
+test("boards.describe states the groups of a board and what each field accepts", async t => {
+  const paths = [];
+  const client = await session(t, url => {
+    const { pathname } = new URL(url);
+    paths.push(pathname);
+    if (pathname === "/v1/public/spaces") return Response.json({ data: [{ id: 1, title: "Ops" }], hasMore: false });
+    if (pathname === "/v1/public/spaces/1/boards") return Response.json({ data: [{ id: 2, title: "Roadmap" }], hasMore: false });
+    assert.equal(pathname, "/v1/public/spaces/1/boards/2");
+    return Response.json({
+      id: 2, title: "Roadmap", description: "omit",
+      groups: [{ id: "9223372036854775807", title: "Done", color: "#112233", ranking: "0|a" }],
+      fields: [
+        { id: 4, key: "status-1", name: "Status", type: "STATUS", configuration: { values: [{ key: "0", title: "Open", color: "red" }] } },
+        { id: 5, key: "dependency-1", name: "Blocked by", type: "DEPENDENCY", configuration: {} },
+      ],
+    });
+  });
+  const expected = {
+    id: 2, title: "Roadmap",
+    groups: [{ id: "9223372036854775807", title: "Done" }],
+    fields: [
+      { key: "status-1", name: "Status", type: "STATUS", writable: true, nullable: false, input: "One option, by key or title.", example: "Open", options: [{ key: "0", title: "Open" }] },
+      { key: "dependency-1", name: "Blocked by", type: "DEPENDENCY", writable: false, nullable: false, input: "The API accepts no value for this type." },
+    ],
+  };
+  for (const input of [{ spaceId: 1, boardId: 2 }, { space: "Ops", board: "Roadmap" }]) {
+    assert.deepEqual((await workflow(client, read, "boards.describe", input)).structuredContent, expected);
+  }
+  assert.deepEqual(paths.filter(path => path.endsWith("/boards/2")).length, 2);
+  for (const input of [{ spaceId: 1 }, { boardId: 2 }, { spaceId: 1, boardId: 2, itemId: 3 }]) {
+    assert.equal((await workflow(client, read, "boards.describe", input)).isError, true);
+  }
+});
+
+test("boards.describe reports a board whose lists break the contract as a response it cannot decode", async t => {
+  let stored;
+  const client = await session(t, () => Response.json({ id: 2, title: "Roadmap", ...stored }));
+  const describe = async lists => {
+    stored = lists;
+    return (await workflow(client, read, "boards.describe", { spaceId: 1, boardId: 2 })).structuredContent;
+  };
+  for (const lists of [{ groups: {} }, { groups: [null] }, { groups: [4] }, { fields: {} }, { fields: "none" }]) {
+    const { error } = await describe(lists);
+    assert.deepEqual([error.category, error.message], ["decode", "Invalid getBoard response at /."], JSON.stringify(lists));
+  }
+  for (const lists of [{}, { groups: null, fields: null }, { groups: [], fields: [null, {}] }]) {
+    assert.deepEqual(await describe(lists), { id: 2, title: "Roadmap", groups: [], fields: [] });
+  }
+});
+
+test("items.get returns one item with its field values and option labels", async t => {
+  const queries = [];
+  const stored = {
+    id: "9223372036854775807", title: "Invoice", group: { id: 4, title: "Open" }, commentCount: 1,
+    fields: [{ key: "status-1", title: "Status", type: "STATUS", value: { key: "3", label: "Done", color: "#2E7D32" } }, { key: "number-1", type: "NUMBER", value: null }],
+  };
+  const client = await session(t, url => {
+    const { pathname, searchParams } = new URL(url);
+    if (pathname === "/v1/public/spaces/1/boards/2/items") return Response.json({ data: [{ id: 3, title: "Invoice" }], hasMore: false });
+    assert.equal(pathname, "/v1/public/spaces/1/boards/2/items/3");
+    queries.push(searchParams.get("expand"));
+    return Response.json(stored);
+  });
+  assert.deepEqual((await workflow(client, read, "items.get", item)).structuredContent, stored);
+  assert.deepEqual((await workflow(client, read, "items.get", { spaceId: 1, boardId: 2, itemId: "Invoice" })).structuredContent, stored);
+  assert.deepEqual(queries, ["fields,group", "fields,group"]);
+  assert.equal((await workflow(client, read, "items.get", { spaceId: 1, boardId: 2 })).isError, true);
+});
+
+test("a cancelled read aborts the request it waits for", { timeout: 30_000 }, async t => {
+  const board = { spaceId: 1, boardId: 2 };
+  let asked;
+  const client = await session(t, (url, init) => new Promise((_resolve, reject) => {
+    init.signal.addEventListener("abort", () => reject(init.signal.reason), { once: true });
+    asked({ path: new URL(url).pathname, signal: init.signal });
+  }), { scopes: ["read"] });
+  const inputs = {
+    "workspace.map": {}, "items.search": { ...board, query: "x" }, "boards.describe": board, "items.get": item,
+    "items.getSubscriptions": item, "comments.thread": item, "export.items": { ...board, format: "jsonl" },
+  };
+  assert.deepEqual(Object.keys(inputs).sort(), [...READ_WORKFLOW_IDS].sort());
+  const calls = [
+    ...Object.entries(inputs).map(([workflowId, input]) => ({ name: read, arguments: { workflowId, input } })),
+    ...["space", "board", "item", "group", "user", "team"].map(type => ({ name: "plaky_find", arguments: { type, query: "x", ...board } })),
+  ];
+  for (const call of calls) {
+    const label = JSON.stringify(call.arguments);
+    const controller = new AbortController();
+    const request = new Promise(resolve => { asked = resolve; });
+    const answer = client.callTool(call, { signal: controller.signal }).catch(error => error);
+    const { signal } = await Promise.race([request, answer.then(result => assert.fail(`${label}: ${result.message ?? JSON.stringify(result)}`))]);
+    assert.equal(signal.aborted, false, label);
+    controller.abort();
+    await answer;
+    while (!signal.aborted) await new Promise(resolve => setTimeout(resolve, 5));
+  }
+});
+
+test("find searches users and teams without a space", async t => {
+  const pages = [];
+  const client = await session(t, url => {
+    const { pathname, searchParams } = new URL(url);
+    pages.push([pathname, searchParams.get("page"), searchParams.get("pageSize")]);
+    return pathname === "/v1/public/users"
+      ? Response.json({ data: [
+        { id: 7, name: "Ada", email: "ada@example.com", type: "MEMBER", status: "ACTIVE", photoUrl: "omit", timezone: "omit" },
+        { id: 8, name: "Grace", email: "hopper@example.com", type: "ADMIN", status: "PENDING" },
+      ], hasMore: false })
+      : Response.json({ data: [{ id: 9, title: "Everyone", allUsersTeam: true, members: [7, 8], iconUrl: "omit" }], hasMore: false });
+  });
+  const search = async (type, query, rest) => (await client.callTool({ name: "plaky_find", arguments: { type, query, ...rest } })).structuredContent;
+  const ada = { id: 7, name: "Ada", email: "ada@example.com", type: "MEMBER", status: "ACTIVE" };
+  assert.deepEqual(await search("user", "ADA@"), { data: [ada], scanned: 2, matched: 1, complete: true, truncated: false });
+  assert.deepEqual((await search("user", "ada")).data, [ada]);
+  assert.deepEqual((await search("user", "grace")).data.map(({ id }) => id), [8]);
+  assert.deepEqual((await search("user", "member")).data, []);
+  assert.deepEqual((await search("team", "every")).data, [{ id: 9, title: "Everyone", allUsersTeam: true }]);
+  assert.equal((await search("user", "ada", { includeRaw: true })).raw.data[0].timezone, "omit");
+  assert.deepEqual(pages, [...Array(4).fill(["/v1/public/users", "1", "100"]), ["/v1/public/teams", "1", "100"], ["/v1/public/users", "1", "100"]]);
+});
+
+test("find starts each type of search at its cursor and stops it at its limit", async t => {
+  const pages = [];
+  const client = await session(t, url => {
+    const { pathname, searchParams } = new URL(url);
+    pages.push([pathname, searchParams.get("page")]);
+    return Response.json({ data: [10, 11, 12].map(id => ({ id, title: "Match", name: "Match" })), hasMore: true });
+  });
+  const board = "/v1/public/spaces/1/boards/2";
+  for (const [type, scope, path] of [
+    ["space", {}, "/v1/public/spaces"], ["user", {}, "/v1/public/users"], ["team", {}, "/v1/public/teams"],
+    ["board", { spaceId: 1 }, "/v1/public/spaces/1/boards"],
+    ["group", { spaceId: 1, boardId: 2 }, `${board}/item-groups`], ["item", { spaceId: 1, boardId: 2 }, `${board}/items`],
+  ]) {
+    const { structuredContent: found } = await client.callTool({
+      name: "plaky_find", arguments: { type, query: "match", ...scope, limit: 1, cursor: { page: 3, index: 1 } },
+    });
+    assert.deepEqual([found.data.map(({ id }) => id), found.scanned, found.matched, found.continuation], [[11], 1, 1, { page: 3, index: 2 }], type);
+    assert.deepEqual(pages.splice(0), [[path, "3"]], type);
+  }
 });
 
 test("find stops title resolution at its record bound even when it has seen one match", async t => {

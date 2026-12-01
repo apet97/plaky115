@@ -6,6 +6,8 @@ export type WorkflowSchemaKey =
   | "itemsOverrideSubscriptions"
   | "itemsBulkUpdate"
   | "workspaceMap"
+  | "boardsDescribe"
+  | "itemsGet"
   | "itemsSearch"
   | "commentsThread"
   | "exportItems"
@@ -42,6 +44,17 @@ export const workflowRegistry = [
     docsText: "Returns a bounded compact workspace tree with space and board identifiers, titles, and counts.",
   },
   {
+    id: "boards.describe",
+    title: "Describe a Plaky board",
+    description: "Read the groups of one board, and for each field its key, type, options and what a write accepts.",
+    scopes: ["read"],
+    mutation: false,
+    destructive: false,
+    openWorld: true,
+    schemaKey: "boardsDescribe",
+    docsText: "Read it before items.create or items.updateFields. Each field states writable, nullable, input, example and, for a status or tag, its options.",
+  },
+  {
     id: "items.search",
     title: "Search Plaky items",
     description: "Search item titles and field values with exact continuation metadata.",
@@ -51,6 +64,17 @@ export const workflowRegistry = [
     openWorld: true,
     schemaKey: "itemsSearch",
     docsText: "Scans a bounded item window and reports matches, completeness, and a resumable page/index cursor.",
+  },
+  {
+    id: "items.get",
+    title: "Read a Plaky item",
+    description: "Read one item with its group, its field values and the labels of its options.",
+    scopes: ["read"],
+    mutation: false,
+    destructive: false,
+    openWorld: true,
+    schemaKey: "itemsGet",
+    docsText: "Read an item back with it after a write, because write results do not show stored field values.",
   },
   {
     id: "comments.thread",

@@ -13,10 +13,15 @@ import type {
 
 export type ExactId = number | string;
 
-export type DependencyConfiguration = components["schemas"]["DependencyConfiguration"];
-
 type Schemas = components["schemas"];
 type WithBrandedId<T, Id> = Omit<T, "id"> & { id?: Id | undefined };
+
+export type OptionalInput<T> = { [K in keyof T]: {} extends Pick<T, K> ? T[K] | undefined : T[K] };
+
+type OpenEnum<T extends string> = T | (string & {});
+type OpenEnums<T> = { [K in keyof T]: T[K] | (string extends T[K] ? never : [Extract<T[K], string>] extends [never] ? never : string & {}) };
+
+export type DependencyConfiguration = OpenEnums<Schemas["DependencyConfiguration"]>;
 
 export type PagedResult<T> = {
   data?: T[] | undefined;
@@ -36,18 +41,38 @@ type AttributeDefinition = Schemas["ItemAttributeDefinition"];
 type KnownFieldType<T> = T extends { readonly type: infer K extends string } ? string extends K ? never : K : never;
 type OtherFieldType = Exclude<KnownFieldType<AttributeDefinition>, "DEPENDENCY">;
 
-export type FieldShape = {
+type FieldBase = {
   id?: number | string | undefined;
   key?: string | undefined;
   name?: string | undefined;
   description?: string | null | undefined;
   title?: string | undefined;
   value?: unknown;
-} & (
+};
+
+export type FieldShape = FieldBase & (
   | { type: "DEPENDENCY"; configuration?: DependencyConfiguration | undefined }
   | { type: OtherFieldType; configuration?: Record<string, unknown> | undefined }
   | { type?: string | undefined; configuration?: (Record<string, unknown> & DependencyConfiguration) | undefined }
 );
+
+type DefinitionVariant<D> = D extends { readonly type: infer K; readonly configuration?: infer C }
+  ? { type: K; configuration?: (OpenEnums<C> & Record<string, unknown>) | undefined }
+  : never;
+
+type KnownConfiguration<D> = D extends { readonly configuration?: infer C } ? (unknown extends C ? never : OpenEnums<C>) : never;
+type Intersection<U> = (U extends unknown ? (member: U) => void : never) extends (member: infer I) => void ? I : never;
+
+type BoardFieldShape = FieldBase & (
+  | DefinitionVariant<AttributeDefinition>
+  | { type?: string | undefined; configuration?: (Record<string, unknown> & Intersection<KnownConfiguration<AttributeDefinition>>) | undefined }
+);
+
+type BoardDefaultValuesShape = Omit<Schemas["BoardDefaultValues"], "groupId" | "subscribedTeamIds" | "subscribedUserIds"> & {
+  readonly groupId?: ExactId;
+  readonly subscribedTeamIds?: readonly ExactId[];
+  readonly subscribedUserIds?: readonly ExactId[];
+};
 
 export type ItemFieldShape = FieldShape & {
   itemId?: ItemId | undefined;
@@ -74,13 +99,13 @@ export type BoardShape = {
   id?: BoardId | undefined;
   title?: string | undefined;
   description?: string | null | undefined;
-  fields?: FieldShape[] | undefined;
+  fields?: BoardFieldShape[] | undefined;
   groups?: ItemGroupShape[] | undefined;
   space?: SpaceId | SpaceShape | undefined;
   spaceId?: SpaceId | undefined;
   kind?: BoardKind | undefined;
   defaultBoard?: boolean | null | undefined;
-  defaultValues?: unknown;
+  defaultValues?: BoardDefaultValuesShape | null | undefined;
   editPermissionsMode?: string | undefined;
   folder?: FolderShape | ExactId | null | undefined;
   ranking?: string | undefined;
@@ -103,14 +128,14 @@ export type ShortUserShape = {
   id?: UserId | undefined;
   name?: string | undefined;
   email?: string | undefined;
-  type?: string | undefined;
+  type?: OpenEnum<NonNullable<Schemas["ShortUserResponse"]["type"]>> | undefined;
   avatarUrl?: string | null | undefined;
 };
 
 export type UserShape = ShortUserShape & {
   photoUrl?: string | null | undefined;
-  status?: string | undefined;
-  details?: Record<string, unknown> | undefined;
+  status?: OpenEnum<NonNullable<Schemas["UserResponse"]["status"]>> | undefined;
+  details?: (Schemas["UserDetails"] & Record<string, unknown>) | undefined;
   role?: string | undefined;
   timezone?: string | undefined;
   createdAt?: string | undefined;
@@ -159,7 +184,7 @@ export type ItemShape = {
   id?: ItemId | undefined;
   title?: string | undefined;
   archived?: boolean | undefined;
-  deleted?: boolean | undefined;
+  deleted?: boolean | null | undefined;
   deletedAt?: string | null | undefined;
   board?: BoardId | BoardShape | undefined;
   space?: SpaceId | SpaceShape | undefined;

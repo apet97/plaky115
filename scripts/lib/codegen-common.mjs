@@ -6,9 +6,60 @@ export function pathParams(path) {
   return [...path.matchAll(/\{([^}]+)\}/g)].map((m) => m[1]);
 }
 
+const mediaTypeByKind = { json: "application/json", multipart: "multipart/form-data" };
+export const requestDescriptorKeys = Object.freeze({
+  kind: { cli: "enforces", mcp: "enforces" },
+  required: { cli: "enforces", mcp: "enforces" },
+  requiredProperties: { cli: "enforces", mcp: "enforces" },
+  requiredScalarSchemas: { cli: "enforces", mcp: "enforces" },
+  targetIdProperties: { cli: "enforces", mcp: "enforces" },
+  idArrayProperties: { cli: "enforces", mcp: "enforces" },
+  fileNameProperties: { cli: "enforces", mcp: "enforces" },
+  parts: { cli: "enforces", mcp: "enforces" },
+  mediaType: {
+    cli: "ignores", mcp: "ignores",
+    why: "each client sets the content type from kind",
+    holds: (request) => request.mediaType === mediaTypeByKind[request.kind],
+  },
+  rootKind: {
+    cli: "ignores", mcp: "ignores",
+    why: "a JSON request body is generated as an object",
+    holds: (request) => request.rootKind === "object",
+  },
+  allowEmptyObject: {
+    cli: "ignores", mcp: "ignores",
+    why: "an empty object is refused exactly when a property is required",
+    holds: (request) => request.allowEmptyObject === ((request.requiredProperties ?? []).length === 0),
+  },
+  schemaRef: {
+    cli: "ignores", mcp: "ignores",
+    why: "it points into the OpenAPI document; its constraints arrive through the other keys",
+  },
+  filenamePolicy: {
+    cli: "ignores", mcp: "ignores",
+    why: "the byte limit is hand-written in the Go client and in the SDK upload rule, and each is tested against this value",
+  },
+});
+
+export function assertRequestDescriptorKeys(operation, generator, keys = requestDescriptorKeys) {
+  if (generator !== "cli" && generator !== "mcp") throw new Error(`unknown generator ${generator}`);
+  const request = operation.request ?? {};
+  for (const key of Object.keys(request)) {
+    const handling = keys[key];
+    if (handling?.[generator] !== "enforces" && handling?.[generator] !== "ignores") {
+      throw new Error(`${operation.operationId}: the ${generator} generator does not classify request.${key}; `
+        + "add it to requestDescriptorKeys in scripts/lib/codegen-common.mjs as enforced or ignored by each generator");
+    }
+    if (handling.holds && !handling.holds(request)) {
+      throw new Error(`${operation.operationId}: request.${key} states what neither generator produces: ${handling.why}`);
+    }
+  }
+}
+
 export function describeOperation(operation) {
   if (!operation?.operationId || !operation?.method || !operation?.path) throw new Error("operation metadata is incomplete");
   const parameters = operation.parameters ?? [];
+  for (const parameter of [...parameters, ...(operation.pagination?.inputs ?? [])]) assertSerialization(operation.operationId, parameter);
   const pathParameters = parameters.filter((parameter) => parameter.in === "path");
   const queryParameters = mergeParameters([
     ...parameters.filter((parameter) => parameter.in === "query"),
@@ -43,6 +94,21 @@ export function describeOperation(operation) {
     sensitiveLink: operation.success?.sensitiveLink === true,
     acceptsIdempotencyKey: operation.mutation === true && operation.request?.kind !== "none",
   });
+}
+
+const emittedStyle = { path: "simple", query: "form" };
+
+function assertSerialization(operationId, parameter) {
+  const style = emittedStyle[parameter.in];
+  if (!style) {
+    throw new Error(`${operationId}: parameter ${parameter.name} is in ${parameter.in}; the generators emit only path and query parameters`);
+  }
+  if (parameter.style !== undefined && parameter.style !== style) {
+    throw new Error(`${operationId}: ${parameter.in} parameter ${parameter.name} has style ${parameter.style}; the generators emit only ${style}`);
+  }
+  if (parameter.explode !== undefined && typeof parameter.explode !== "boolean") {
+    throw new Error(`${operationId}: ${parameter.in} parameter ${parameter.name} has an explode that is not a boolean`);
+  }
 }
 
 function mergeParameters(parameters, operationId) {

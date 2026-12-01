@@ -15,10 +15,17 @@ function sanitize(value) {
   return out;
 }
 
+export const SKIP_PREREQUISITE = "SKIP_PREREQUISITE";
+export const SKIP_UNSUPPORTED = "SKIP_UNSUPPORTED";
+const skipStatuses = new Set([SKIP_PREREQUISITE, SKIP_UNSUPPORTED]);
+
 export function serializeLiveSummary(entries, trackedArtifactCount) {
   return JSON.stringify({
     status: "ok",
-    operations: entries.map((entry) => ({ surface: String(entry.area), operation: String(entry.name), status: "ok", ...sanitize(entry.detail) })),
+    operations: entries.map((entry) => ({
+      surface: String(entry.area), operation: String(entry.name),
+      status: skipStatuses.has(entry.status) ? entry.status : "ok", ...sanitize(entry.detail),
+    })),
     trackedArtifactCount: Number.isFinite(trackedArtifactCount) ? trackedArtifactCount : 0,
   });
 }

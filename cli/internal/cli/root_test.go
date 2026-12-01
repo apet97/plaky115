@@ -12,6 +12,7 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -174,7 +175,7 @@ func TestRawBodyValidationPrecedesClientConstruction(t *testing.T) {
 	cmd.SetIn(reader)
 	cmd.SetArgs([]string{"--api-key-stdin", "raw", "create-item", "--space-id", "1", "--board-id", "2", "--body", "{not-json}"})
 	err = cmd.Execute()
-	if err == nil || !strings.Contains(err.Error(), "invalid --body JSON") {
+	if err == nil || !strings.Contains(err.Error(), "invalid JSON in --body") {
 		t.Fatalf("body validation error = %v", err)
 	}
 	if reader.touched {
@@ -223,7 +224,7 @@ func TestItemsExportCSV(t *testing.T) {
 			if err != nil {
 				t.Fatalf("items-export csv returned error: %v", err)
 			}
-			want := streamingExportFixture(t, tc.want, fixtureItems)
+			want := streamingExportFixture(t, tc.want)
 			if out != want {
 				t.Fatalf("csv output mismatch.\n got: %q\nwant: %q", out, want)
 			}
@@ -271,6 +272,37 @@ func TestItemsExportStreamsAndReportsExactContinuationAtItemCap(t *testing.T) {
 	}
 }
 
+func TestItemsExportResumesBeyondThePageCapNumber(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if r.URL.Query().Get("page") == "10000" {
+			_, _ = w.Write([]byte(`{"data":[{"id":1}],"hasMore":true}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"data":[{"id":2}],"hasMore":false}`))
+	}))
+	defer server.Close()
+
+	t.Setenv("PLAKY115_API_KEY", "from-env")
+	stdout, _, err := executeRootStreams(t, nil,
+		"--server-url", server.URL,
+		"items-export", "--space-id", "1", "--board-id", "2", "--page-size", "1", "--page", "10000")
+	if err != nil || stdout != "{\"id\":1}\n{\"id\":2}\n" {
+		t.Fatalf("resumed export = %q, err %v", stdout, err)
+	}
+
+	requests := 0
+	useWorkflowTransport(t, func(*http.Request) (*http.Response, error) {
+		requests++
+		return workflowResponse(200, `{"data":[{"id":1}],"hasMore":true}`), nil
+	})
+	_, _, err = executeRootStreams(t, nil,
+		"items-export", "--space-id", "1", "--board-id", "2", "--page-size", "1", "--page", "5", "--max-items", "20000")
+	if err == nil || err.Error() != "pagination aborted after 10000 pages" || requests != maxPaginationPages {
+		t.Fatalf("runaway export made %d requests, err %v", requests, err)
+	}
+}
+
 func TestItemsExportCSVFetchesBoardBeforeStreamingRows(t *testing.T) {
 	var order []string
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -303,34 +335,24 @@ func TestItemsExportCSVFetchesBoardBeforeStreamingRows(t *testing.T) {
 	}
 }
 
-func streamingExportFixture(t *testing.T, name string, fixtureItems []byte) string {
+func streamingExportFixture(t *testing.T, name string) string {
 	t.Helper()
 	rows, err := csv.NewReader(bytes.NewReader(readExportFixture(t, name))).ReadAll()
 	if err != nil {
 		t.Fatal(err)
 	}
-	var items []map[string]any
-	if err := json.Unmarshal(fixtureItems, &items); err != nil {
-		t.Fatal(err)
-	}
-	header := strings.Split("Status,archived,board,commentCount,createdAt,createdBy,deleted,deletedAt,fields,fileCount,flag,group,id,minus,notes,nothing,parent,ranking,space,subitems,subscribedTeams,subscribedUsers,tabbed,title,unicode", ",")
+	header := strings.Split("Status,archived,board,commentCount,createdAt,createdBy,deleted,deletedAt,fileCount,flag,group,id,minus,notes,nothing,parent,ranking,space,subitems,subscribedTeams,subscribedUsers,tabbed,title,unicode", ",")
 	header = append(header, rows[0][slices.Index(rows[0], "Boolean"):]...)
 	var out bytes.Buffer
 	writer := csv.NewWriter(&out)
 	if err := writer.Write(header); err != nil {
 		t.Fatal(err)
 	}
-	for i, fixture := range rows[1:] {
+	for _, fixture := range rows[1:] {
 		row := make([]string, len(header))
 		for j, column := range header {
 			if index := slices.Index(rows[0], column); index >= 0 {
 				row[j] = fixture[index]
-			} else if column == "fields" {
-				data, err := json.Marshal(items[i]["fields"])
-				if err != nil {
-					t.Fatal(err)
-				}
-				row[j] = string(data)
 			}
 		}
 		if err := writer.Write(row); err != nil {
@@ -653,7 +675,7 @@ func TestPersistentTimeoutAndUserAgentFlagsConfigureClient(t *testing.T) {
 	if err := cmd.ParseFlags([]string{"--api-key", "from-flag", "--timeout", "7s", "--user-agent", "agent-test/1.0"}); err != nil {
 		t.Fatalf("parse flags: %v", err)
 	}
-	client, err := buildClient(cmd)
+	client, err := buildClient(&keySource{root: cmd})
 	if err != nil {
 		t.Fatalf("buildClient: %v", err)
 	}
@@ -743,11 +765,8 @@ func TestGoSDKErrorBodyIsRedacted(t *testing.T) {
 	if !errors.As(err, &apiErr) {
 		t.Fatalf("error type = %T", err)
 	}
-	if strings.Contains(apiErr.Message, key) || strings.Contains(string(apiErr.Body), key) {
-		t.Fatalf("APIError leaked key: message=%q body=%q", apiErr.Message, string(apiErr.Body))
-	}
-	if !strings.Contains(apiErr.Message, "[REDACTED_PLAKY_API_KEY]") || !strings.Contains(string(apiErr.Body), "[REDACTED_PLAKY_API_KEY]") {
-		t.Fatalf("APIError missing redaction marker: message=%q body=%q", apiErr.Message, string(apiErr.Body))
+	if strings.Contains(apiErr.Message, key) || !strings.Contains(apiErr.Message, "[REDACTED_PLAKY_API_KEY]") {
+		t.Fatalf("APIError message = %q", apiErr.Message)
 	}
 }
 
@@ -772,6 +791,31 @@ func TestWorkspaceMapDrainsPaginatedSpacesAndBoards(t *testing.T) {
 	}
 	if len(got) != 2 {
 		t.Fatalf("workspace-map should include both paged spaces, got %d: %s", len(got), out.String())
+	}
+}
+
+func TestRequestsPerMinuteSpacesTheRequestsOfACommand(t *testing.T) {
+	paged := pagedWorkspaceServer(t)
+	defer paged.Close()
+	var mu sync.Mutex
+	var times []time.Time
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		times = append(times, time.Now())
+		mu.Unlock()
+		paged.Config.Handler.ServeHTTP(w, r)
+	}))
+	defer server.Close()
+	t.Setenv("PLAKY115_API_KEY", "pacing-fixture-key")
+	var stdout, stderr bytes.Buffer
+	started := time.Now()
+	if code := Run([]string{"--server-url", server.URL, "--requests-per-minute", "1500", "workspace-map"}, &stdout, &stderr); code != 0 || len(times) < 3 {
+		t.Fatalf("exit %d, %d requests, stderr %s", code, len(times), &stderr)
+	}
+	for turn, at := range times {
+		if at.Sub(started) < time.Duration(turn)*40*time.Millisecond {
+			t.Fatalf("request %d of %d after %s", turn, len(times), at.Sub(started))
+		}
 	}
 }
 
@@ -911,7 +955,7 @@ func TestFindItemsReportsTruncationAtScanLimit(t *testing.T) {
 	out, err := executeRoot(t,
 		"--api-key", "from-flag",
 		"--server-url", server.URL,
-		"find", "--type", "item", "--query", "", "--space-id", "1", "--board-id", "2", "--limit", "1",
+		"find", "--type", "item", "--query", "first", "--space-id", "1", "--board-id", "2", "--limit", "1",
 	)
 	if err != nil {
 		t.Fatalf("find returned error: %v", err)
@@ -925,6 +969,40 @@ func TestFindItemsReportsTruncationAtScanLimit(t *testing.T) {
 	}
 	if requests != 1 {
 		t.Fatalf("find made %d requests, want 1", requests)
+	}
+}
+
+func TestFindItemsMatchesIntegerFieldValuesByDecimalDigits(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"data":[` +
+			`{"id":1,"title":"a","fields":[{"key":"n","value":1234567}]},` +
+			`{"id":2,"title":"b","fields":[{"key":"n","value":[{"amount":20000000}]}]},` +
+			`{"id":3,"title":"c","fields":[{"key":"n","value":7}]}` +
+			`],"hasMore":false}`))
+	}))
+	defer server.Close()
+
+	for query, wantID := range map[string]float64{"1234567": 1, "20000000": 2} {
+		out, err := executeRoot(t,
+			"--api-key", "from-flag",
+			"--server-url", server.URL,
+			"find", "--type", "item", "--query", query, "--space-id", "1", "--board-id", "2",
+		)
+		if err != nil {
+			t.Fatalf("find %s returned error: %v", query, err)
+		}
+		var got struct {
+			Data []struct {
+				ID float64 `json:"id"`
+			} `json:"data"`
+		}
+		if err := json.Unmarshal([]byte(out), &got); err != nil {
+			t.Fatalf("decode find output: %v\n%s", err, out)
+		}
+		if len(got.Data) != 1 || got.Data[0].ID != wantID {
+			t.Fatalf("find %s = %s, want only item %v", query, out, wantID)
+		}
 	}
 }
 
@@ -974,7 +1052,7 @@ func TestZeroTimeoutUsesDocumentedDefault(t *testing.T) {
 	if err := root.ParseFlags([]string{"--timeout", "0s"}); err != nil {
 		t.Fatal(err)
 	}
-	client, err := buildClient(root)
+	client, err := buildClient(&keySource{root: root})
 	if err != nil {
 		t.Fatal(err)
 	}

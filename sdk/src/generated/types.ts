@@ -425,7 +425,7 @@ export interface components {
             readonly pinned?: boolean;
             readonly reactions?: readonly components["schemas"]["ReactionResponse"][];
             readonly replies?: readonly components["schemas"]["CommentResponse"][];
-            readonly updatedAt?: string;
+            readonly updatedAt?: string | null;
         };
         readonly DateTimeConfiguration: components["schemas"]["ItemAttributeConfiguration"] & {
             readonly alwaysKeepAddTimeOn?: boolean;
@@ -438,7 +438,7 @@ export interface components {
             readonly mode?: "NONE" | "FLEXIBLE" | "STRICT";
         };
         readonly FieldValueChangeRequest: {
-            readonly value?: unknown;
+            readonly value: unknown;
         };
         readonly FolderResponse: {
             readonly id?: number;
@@ -501,7 +501,7 @@ export interface components {
         readonly ItemFieldResponse: {
             readonly key?: string;
             readonly title?: string;
-            readonly type?: "STRING" | "NUMBER" | "DATE_TIME" | "STATUS" | "TAG" | "PERSON" | "RICH_TEXT" | "TIMELINE" | "LINK";
+            readonly type?: "STRING" | "NUMBER" | "DATE_TIME" | "STATUS" | "TAG" | "PERSON" | "RICH_TEXT" | "TIMELINE" | "LINK" | "DEPENDENCY";
             readonly value?: unknown;
         };
         readonly ItemFileDownloadResponse: {
@@ -510,7 +510,7 @@ export interface components {
         };
         readonly ItemFileResponse: {
             readonly createdAt?: string;
-            readonly description?: string;
+            readonly description?: string | null;
             readonly extension?: string;
             readonly fileType?: string;
             readonly id?: number;
@@ -562,8 +562,8 @@ export interface components {
             readonly title?: string;
         };
         readonly ItemSubscriptionRequest: {
-            readonly teamIds?: readonly number[];
-            readonly userIds?: readonly number[];
+            readonly teamIds: readonly number[];
+            readonly userIds: readonly number[];
         };
         readonly ItemSubscriptionResponse: {
             readonly teams?: readonly components["schemas"]["TeamShortResponse"][];

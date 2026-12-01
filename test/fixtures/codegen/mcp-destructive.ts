@@ -11,7 +11,7 @@ const output = z.object({ ok: z.boolean(), receipts: z.array(z.unknown()) });
 export const deleteWidgetTool: McpToolDefinition = {
   name: "plaky_delete_widget",
   title: "deleteWidget",
-  description: "deleteWidget fixture",
+  description: "deleteWidget fixture description.",
   scopes: ["write","destructive"],
   sensitiveOutput: false,
   annotations: {

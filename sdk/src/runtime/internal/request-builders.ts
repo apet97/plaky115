@@ -1,16 +1,29 @@
-import { idPathSegment } from "../../client/path.js";
+import { idPathSegment, unpairedSurrogate } from "../../client/path.js";
 import { buildUserAgent } from "../user-agent.js";
+import { rememberApiKey, type ApiKeyHold } from "./secrets.js";
+import { assertIdempotencyHeaderValue, assertIdempotencyKey } from "./validation.js";
 import type { PlakyRequestOptions, RawRequest } from "../http.js";
 import type { HeaderProvider, QueryParams } from "../types.js";
 
-export async function buildHeaders(req: RawRequest, opts: PlakyRequestOptions): Promise<Headers> {
+type HeadersInput = NonNullable<ConstructorParameters<typeof Headers>[0]>;
+type BodyInput = NonNullable<RequestInit["body"]>;
+
+export async function buildHeaders(req: RawRequest, opts: PlakyRequestOptions, keys?: ApiKeyHold): Promise<Headers> {
   const headers = new Headers();
   headers.set("Accept", "application/json");
-  headers.set("User-Agent", opts.userAgent ?? buildUserAgent());
+  try {
+    headers.set("User-Agent", opts.userAgent ?? buildUserAgent());
+  } catch {
+    throw invalidHeaders();
+  }
 
-  const apiKey = await resolveApiKey(opts.apiKey);
+  const apiKey = await resolveApiKey(opts.apiKey, keys);
   mergeHeadersInto(headers, await resolveHeaders(opts.headers));
-  headers.set("X-API-Key", apiKey);
+  try {
+    headers.set("X-API-Key", apiKey);
+  } catch {
+    throw new Error(INVALID_API_KEY);
+  }
 
   if (req.body !== undefined) {
     setContentTypeIfNeeded(req.body, headers);
@@ -26,15 +39,17 @@ export async function buildHeaders(req: RawRequest, opts: PlakyRequestOptions): 
 const defaultArrayFormat: NonNullable<RawRequest["queryArrayFormat"]> = { expand: "comma" };
 
 export function buildUrl(server: string, path: string, query?: QueryParams, arrayFormat?: RawRequest["queryArrayFormat"]): string {
+  if (!path.isWellFormed()) throw unpairedSurrogate("path contains");
   const base = server.endsWith("/") ? server : `${server}/`;
   const url = new URL(path.replace(/^\//, ""), base);
 
   if (query) {
     for (const [key, value] of Object.entries(query)) {
       if (value === undefined || value === null) continue;
+      if (isQueryArray(value) && value.length === 0) continue;
+      if (!key.isWellFormed()) throw unpairedSurrogate(QUERY_NAME_OR_VALUE);
 
       if (isQueryArray(value)) {
-        if (value.length === 0) continue;
         if ((arrayFormat?.[key] ?? defaultArrayFormat[key]) === "comma") {
           url.searchParams.set(key, value.map(formatQueryValue).join(","));
         } else {
@@ -49,30 +64,77 @@ export function buildUrl(server: string, path: string, query?: QueryParams, arra
   return url.toString();
 }
 
-export async function resolveHeaders(headers: HeaderProvider | undefined): Promise<HeadersInit | undefined> {
+export async function resolveHeaders(headers: HeaderProvider | undefined): Promise<HeadersInput | undefined> {
   if (!headers) return undefined;
   return typeof headers === "function" ? headers() : headers;
 }
 
-export function mergeHeadersInto(target: Headers, source?: HeadersInit): void {
+export function mergeHeadersInto(target: Headers, source?: HeadersInput): void {
   if (!source) return;
 
-  new Headers(source).forEach((value, key) => {
+  readHeaders(source, assertIdempotencyHeaderValue).forEach((value, key) => {
     if (value === "") target.delete(key);
     else target.set(key, value);
   });
 }
 
-export function serializeBody(body: unknown, headers: Headers, operationId?: string): BodyInit | undefined {
-  if (body === undefined || body === null) return undefined;
-  if (isBodyInit(body)) return body;
+export function assertDispatchableHeaders(init: RequestInit): void {
+  const source: unknown = init.headers;
+  if (source === undefined || source === null) return;
+  const headers = readHeaders(source, (value) => { if (value !== "") assertIdempotencyKey(value); });
+  headers.forEach((value, name) => {
+    if (/[^\t\x20-\x7e\x80-\u{10ffff}]/u.test(value)) {
+      throw new TypeError(`Request header ${name} contains a control character, which HTTP cannot carry`);
+    }
+  });
+  init.headers = headers;
+}
 
-  if (!headers.has("Content-Type")) {
-    headers.set("Content-Type", "application/json");
+function readHeaders(source: unknown, assertKey: (value: string) => void): Headers {
+  if (typeof source !== "object" || source === null) throw invalidHeaders();
+  const pairs = Symbol.iterator in source
+    ? Array.from(source as Iterable<unknown>, (pair) => {
+      if (typeof pair !== "object" || pair === null || !(Symbol.iterator in pair)) throw invalidHeaders();
+      return Array.from(pair as Iterable<unknown>, headerText);
+    })
+    : Reflect.ownKeys(source).map((name) => [headerText(name), headerText((source as Record<PropertyKey, unknown>)[name])]);
+  for (const [name, value] of pairs) {
+    if (name?.toLowerCase() === "idempotency-key" && value !== undefined) assertKey(value);
+  }
+  return platformHeaders(pairs as [string, string][]);
+}
+
+function headerText(value: unknown): string {
+  try {
+    return `${value as string}`;
+  } catch {
+    throw invalidHeaders();
+  }
+}
+
+function platformHeaders(source: HeadersInput): Headers {
+  try {
+    return new Headers(source);
+  } catch {
+    throw invalidHeaders();
+  }
+}
+
+function invalidHeaders(): TypeError {
+  return new TypeError("Request headers contain a name or a value that HTTP cannot carry");
+}
+
+export function serializeBody(body: unknown, operationId?: string): BodyInput | undefined {
+  if (body === undefined || body === null) return undefined;
+  if (isBodyInit(body)) {
+    if (typeof body === "string" && !body.isWellFormed()) throw unpairedSurrogate("body is a string with");
+    return body;
   }
 
+  if (ArrayBuffer.isView(body)) throw binaryBody();
   const idFields = operationId === undefined ? undefined : bodyIdFields.get(operationId);
-  if (!idFields || typeof body !== "object" || Array.isArray(body)) return JSON.stringify(body);
+  if (!idFields || typeof body !== "object" || Array.isArray(body) || isRawJson(body)) return stringifyJsonBody(body);
+  if (hasNoJsonForm(body)) throw noJsonForm();
   const entries: string[] = [];
   for (const [key, value] of Object.entries(body)) {
     if (value === undefined) continue;
@@ -85,11 +147,89 @@ export function serializeBody(body: unknown, headers: Headers, operationId?: str
         token = idPathSegment(value);
       }
     } else {
-      token = JSON.stringify(value);
+      token = stringifyJsonBody(value);
     }
-    if (token !== undefined) entries.push(`${JSON.stringify(key)}:${token}`);
+    if (token === undefined) continue;
+    if (!key.isWellFormed()) throw unpairedSurrogate(BODY_PROPERTY_NAME);
+    entries.push(`${JSON.stringify(key)}:${token}`);
   }
   return `{${entries.join(",")}}`;
+}
+
+export function stringifyJsonBody(value: unknown): string {
+  return JSON.stringify(value, refuseUnfaithfulValue);
+}
+
+function refuseUnfaithfulValue(this: unknown, key: string, value: unknown): unknown {
+  if (isRawJson(value)) {
+    const read: unknown = JSON.parse(value.rawJSON);
+    if (typeof read === "number" && !Number.isFinite(read)) {
+      throw new TypeError("Request body contains a JSON number outside the range of a double");
+    }
+    if (!key.isWellFormed()) throw unpairedSurrogate(BODY_PROPERTY_NAME);
+    if (typeof read === "string" && !read.isWellFormed()) throw unpairedSurrogate("body contains a string with");
+    return value;
+  }
+  const omitted = value === undefined || typeof value === "function" || typeof value === "symbol";
+  let found: string | undefined;
+  if ((typeof value === "number" || value instanceof Number) && !Number.isFinite(Number(value))) {
+    found = "NaN or Infinity";
+  } else if (value === null) {
+    const original = (this as Record<string, unknown>)[key];
+    if (original instanceof Date && Number.isNaN(original.getTime())) found = "an invalid Date";
+  } else if (omitted && Array.isArray(this)) {
+    found = `${value === undefined ? "undefined" : typeof value === "function" ? "a function" : "a symbol"} in an array`;
+  }
+  if (found !== undefined) {
+    throw new TypeError(`Request body contains ${found}, which JSON sends as null; pass null to clear a value`);
+  }
+  if (isBinary(value) || (isSerializedBuffer(value) && ArrayBuffer.isView((this as Record<string, unknown>)[key]))) throw binaryBody();
+  if (hasNoJsonForm(value)) throw noJsonForm();
+  if (!omitted && !key.isWellFormed()) throw unpairedSurrogate(BODY_PROPERTY_NAME);
+  if ((typeof value === "string" || value instanceof String) && !String(value).isWellFormed()) {
+    throw unpairedSurrogate("body contains a string with");
+  }
+  return value;
+}
+
+const BODY_PROPERTY_NAME = "body contains a property name with";
+
+type RawJson = { readonly rawJSON: string };
+const rawJson = JSON as { rawJSON?: (text: string) => RawJson; isRawJSON?: (value: unknown) => value is RawJson };
+
+export function isRawJson(value: unknown): value is RawJson {
+  return rawJson.isRawJSON?.(value) === true;
+}
+
+export function exactNumber(value: number, source: string | undefined): number | object {
+  return source === undefined || JSON.stringify(value) === source ? value : rawJson.rawJSON?.(source) ?? value;
+}
+
+function binaryBody(): TypeError {
+  return new TypeError("Request body contains binary data (an ArrayBuffer, a typed array, a Buffer, a Blob or a File), which JSON cannot carry");
+}
+
+function noJsonForm(): TypeError {
+  return new TypeError("Request body contains an object with no JSON form (such as a Map, a Set, a RegExp, an Error or a Promise), which JSON sends as {}");
+}
+
+function isBinary(value: unknown): boolean {
+  return ArrayBuffer.isView(value) || value instanceof ArrayBuffer ||
+    (typeof SharedArrayBuffer !== "undefined" && value instanceof SharedArrayBuffer) ||
+    (typeof Blob !== "undefined" && value instanceof Blob);
+}
+
+function hasNoJsonForm(value: unknown): boolean {
+  if (value === null || typeof value !== "object" || Array.isArray(value)) return false;
+  if (value instanceof Number || value instanceof String || value instanceof Boolean) return false;
+  const prototype: unknown = Object.getPrototypeOf(value);
+  return prototype !== null && Object.getPrototypeOf(prototype) !== null && Object.keys(value).length === 0;
+}
+
+function isSerializedBuffer(value: unknown): boolean {
+  if (value === null || typeof value !== "object") return false;
+  const { type, data } = value as { type?: unknown; data?: unknown };
+  return type === "Buffer" && Array.isArray(data);
 }
 
 const bodyIdFields = new Map<string, readonly string[]>([
@@ -100,29 +240,39 @@ const bodyIdFields = new Map<string, readonly string[]>([
   ["updateItemComment", ["repliesToId"]],
 ]);
 
-async function resolveApiKey(apiKey: PlakyRequestOptions["apiKey"]): Promise<string> {
+async function resolveApiKey(apiKey: PlakyRequestOptions["apiKey"], keys?: ApiKeyHold): Promise<string> {
   const resolved = await (typeof apiKey === "function" ? apiKey() : apiKey);
   if (typeof resolved !== "string" || resolved.trim() === "") {
-    throw new Error("PlakyClient: api key provider returned an invalid value");
+    throw new Error(INVALID_API_KEY);
   }
+  rememberApiKey(resolved);
+  keys?.add(resolved);
   return resolved;
 }
 
+const INVALID_API_KEY = "PlakyClient: api key provider returned an invalid value";
+
 function setContentTypeIfNeeded(body: unknown, headers: Headers): void {
-  if (!isBodyInit(body) && !headers.has("Content-Type")) {
+  if (typeof FormData !== "undefined" && body instanceof FormData) {
+    headers.delete("Content-Type");
+  } else if (!isBodyInit(body) && !headers.has("Content-Type")) {
     headers.set("Content-Type", "application/json");
   }
 }
 
+const QUERY_NAME_OR_VALUE = "query contains a name or value with";
+
 function formatQueryValue(value: string | number | boolean | Date): string {
-  return value instanceof Date ? value.toISOString() : String(value);
+  const text = value instanceof Date ? value.toISOString() : String(value);
+  if (!text.isWellFormed()) throw unpairedSurrogate(QUERY_NAME_OR_VALUE);
+  return text;
 }
 
 function isQueryArray(value: QueryParams[string]): value is readonly (string | number | boolean | Date)[] {
   return Array.isArray(value);
 }
 
-function isBodyInit(value: unknown): value is BodyInit {
+function isBodyInit(value: unknown): value is BodyInput {
   return (
     typeof value === "string" ||
     value instanceof URLSearchParams ||

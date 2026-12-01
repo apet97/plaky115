@@ -16,7 +16,7 @@ const output = rawOutput;
 export const getItemFileDownloadTool: McpToolDefinition = {
   name: "plaky_get_item_file_download",
   title: "Get item file download",
-  description: "Get an item file download link",
+  description: "Return a temporary download link for one Plaky item file.",
   scopes: ["read"],
   sensitiveOutput: true,
   annotations: {

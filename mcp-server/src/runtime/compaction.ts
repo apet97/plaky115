@@ -1,6 +1,10 @@
-import { PlakyResponseContractError, redact, utf8ByteLength } from "plaky115";
+import * as sdk from "plaky115";
+import { PlakyResponseContractError, redact, redactRecord, utf8ByteLength } from "plaky115";
 import { assertPagedResult } from "plaky115/runtime/pagination.js";
-import type { CompactKind, McpRespondOptions } from "./types.js";
+import type { MutationErrorSummary, MutationPhase, MutationReceipt, MutationReceiptStatus, UploadValidationCode } from "plaky115";
+import type {
+  CompactKind, McpRespondOptions, McpScope, McpToolError, McpToolErrorCategory, McpToolErrorEnvelope, McpToolErrorViolation,
+} from "./types.js";
 
 type Record_ = Record<string, unknown>;
 
@@ -31,14 +35,20 @@ function copyIfPresent(src: Record_, dst: Record_, key: string): void {
   if (src[key] !== undefined) dst[key] = src[key];
 }
 
-export function compactItem(value: unknown, options: McpRespondOptions = {}): Record_ {
-  const item = asRecord(value);
+const compactKeys = {
+  item: ["id", "title", "group", "archived", "deleted"],
+  comment: ["id", "content", "text", "createdAt", "createdBy", "author"],
+  itemGroup: ["id", "title", "color", "ranking"],
+  itemFile: ["id", "name", "description", "size", "extension", "fileType", "uploadedBy", "createdAt"],
+  downloadLink: ["url", "expiresInSeconds"],
+  user: ["id", "name", "email", "type", "status"],
+  team: ["id", "title", "allUsersTeam"],
+} as const;
+
+export function compactRecord(value: unknown, kind: keyof typeof compactKeys, options: McpRespondOptions = {}): Record_ {
+  const record = asRecord(value);
   const out: Record_ = {};
-  copyIfPresent(item, out, "id");
-  copyIfPresent(item, out, "title");
-  copyIfPresent(item, out, "group");
-  copyIfPresent(item, out, "archived");
-  copyIfPresent(item, out, "deleted");
+  for (const key of compactKeys[kind]) copyIfPresent(record, out, key);
   addBoundedRaw(out, value, options);
   return out;
 }
@@ -60,48 +70,6 @@ export function compactSpace(value: unknown, options: McpRespondOptions = {}): R
   copyIfPresent(space, out, "id");
   copyIfPresent(space, out, "title");
   out["boards"] = readArray(space, "boards").map((b) => compactBoard(b, withoutRaw(options)));
-  addBoundedRaw(out, value, options);
-  return out;
-}
-
-export function compactComment(value: unknown, options: McpRespondOptions = {}): Record_ {
-  const c = asRecord(value);
-  const out: Record_ = {};
-  copyIfPresent(c, out, "id");
-
-
-  copyIfPresent(c, out, "content");
-  copyIfPresent(c, out, "text");
-  copyIfPresent(c, out, "createdAt");
-  copyIfPresent(c, out, "createdBy");
-  copyIfPresent(c, out, "author");
-  addBoundedRaw(out, value, options);
-  return out;
-}
-
-export function compactItemGroup(value: unknown, options: McpRespondOptions = {}): Record_ {
-  const group = asRecord(value);
-  const out: Record_ = {};
-  for (const key of ["id", "title", "color", "ranking"]) copyIfPresent(group, out, key);
-  addBoundedRaw(out, value, options);
-  return out;
-}
-
-export function compactItemFile(value: unknown, options: McpRespondOptions = {}): Record_ {
-  const file = asRecord(value);
-  const out: Record_ = {};
-  for (const key of ["id", "name", "description", "size", "extension", "fileType", "uploadedBy", "createdAt"]) {
-    copyIfPresent(file, out, key);
-  }
-  addBoundedRaw(out, value, options);
-  return out;
-}
-
-export function compactDownloadLink(value: unknown, options: McpRespondOptions = {}): Record_ {
-  const link = asRecord(value);
-  const out: Record_ = {};
-  copyIfPresent(link, out, "url");
-  copyIfPresent(link, out, "expiresInSeconds");
   addBoundedRaw(out, value, options);
   return out;
 }
@@ -153,9 +121,6 @@ function compactDetailedList(value: Record_, kind: CompactKind, options: McpResp
 
 export function compactByKind(value: unknown, kind: CompactKind, options: McpRespondOptions = {}): unknown {
   if (kind === "workspace") return compactWorkspace(value, options);
-
-
-
   if (Array.isArray(value)) {
     return {
       data: value.map((it) => compactByKind(it, kind, withoutRaw(options))),
@@ -167,14 +132,9 @@ export function compactByKind(value: unknown, kind: CompactKind, options: McpRes
   if (isPageLike(value)) {
     return compactList(value, kind, options);
   }
-  if (kind === "item") return compactItem(value, options);
   if (kind === "board") return compactBoard(value, options);
   if (kind === "space") return compactSpace(value, options);
-  if (kind === "comment") return compactComment(value, options);
-  if (kind === "itemGroup") return compactItemGroup(value, options);
-  if (kind === "itemFile") return compactItemFile(value, options);
-  if (kind === "downloadLink") return compactDownloadLink(value, options);
-  return value;
+  return kind === "raw" ? value : compactRecord(value, kind, options);
 }
 
 function isPageLike(value: unknown): value is Record_ {
@@ -192,8 +152,72 @@ function withoutRaw(options: McpRespondOptions): McpRespondOptions {
   return options.includeRaw === true ? { ...options, includeRaw: false } : options;
 }
 
+const present = true;
+const errorEnvelope = { error: present } satisfies Record<keyof McpToolErrorEnvelope, true>;
+const toolError = {
+  category: present, name: present, message: present, retryable: present, status: present, code: present, label: present,
+  violations: present, path: present, requestId: present, retryAfterMs: present, attempted: present, mayHaveCommitted: present,
+  phase: present, receipts: present,
+} satisfies Record<keyof McpToolError, true>;
+const violation = { fieldName: present, message: present } satisfies Record<keyof McpToolErrorViolation, true>;
+const receipt = {
+  operation: present, index: present, status: present, attempted: present, mayHaveCommitted: present, phase: present,
+  targetIds: present, error: present,
+} satisfies Record<keyof MutationReceipt, true>;
+const errorSummary = { name: present, message: present } satisfies Record<keyof MutationErrorSummary, true>;
+const receiptStatus = {
+  planned: present, "request-started": present, completed: present, failed: present, ambiguous: present,
+} satisfies Record<MutationReceiptStatus, true>;
+const mutationPhase = { preflight: present, request: present, response: present, completed: present } satisfies Record<MutationPhase, true>;
+const errorCategory = {
+  api: present, timeout: present, connection: present, decode: present, abort: present, validation: present, usage: present, plaky: present,
+} satisfies Record<McpToolErrorCategory, true>;
+const scope = { read: present, write: present, destructive: present } satisfies Record<McpScope, true>;
+const uploadCode = {
+  "invalid-filename": present, "invalid-media-type": present, "invalid-base64": present, "upload-too-large": present,
+  "invalid-limit": present,
+} satisfies Record<UploadValidationCode, true>;
+const sdkErrorNames = Object.values(sdk).flatMap((member) =>
+  typeof member === "function" && member.prototype instanceof Error ? [member.name] : []);
+
+export const MCP_ENVELOPE_NAMES: ReadonlySet<string> = new Set([
+  ...[errorEnvelope, toolError, violation, receipt, errorSummary].flatMap((words) => Object.keys(words)),
+  "boards", "complete", "continuation", "data", "destructive", "dryRun", "expiresInSeconds", "fields", "groups", "hasMore", "hits",
+  "id", "input", "kind", "matched", "members", "nextPage", "note", "ok", "page", "preview", "raw", "rawOmitted", "reactions",
+  "replies", "requiredScopes", "result", "scanned", "score", "teams", "text", "title", "truncated", "url", "users", "workflowId",
+  "writeCount",
+  "spaceId", "boardId", "itemId", "itemGroupId", "itemCommentId", "itemFileId", "itemFieldKey", "teamId", "commentId", "groupId",
+  "parentId", "repliesToId",
+]);
+
+export const MCP_ENVELOPE_VALUES: ReadonlySet<string> = new Set([
+  ...[receiptStatus, mutationPhase, errorCategory, scope].flatMap((words) => Object.keys(words)),
+  "comments.add", "itemFiles.update", "itemFiles.upload", "itemGroups.create", "itemGroups.update", "items.bulkUpdate", "items.create",
+  "items.moveToGroup", "items.overrideSubscriptions", "items.updateFields",
+  "listSpaces", "getSpace", "listBoards", "getBoard", "listItemGroups", "createItemGroup", "deleteItemGroup", "getItemGroup",
+  "updateItemGroup", "archiveItemGroup", "listItems", "createItem", "deleteItem", "getItem", "listItemComments", "createItemComment",
+  "deleteItemComment", "updateItemComment", "replaceCommentReactions", "updateItemFields", "updateItemField", "listItemFiles",
+  "uploadItemFile", "deleteItemFile", "getItemFile", "updateItemFile", "getItemFileDownload", "moveItemToGroup", "listSubitems",
+  "getSubscriptions", "overrideSubscriptions", "listTeams", "getTeam", "listUsers", "getCurrentUser",
+  "executeMutationWorkflow",
+  ...sdkErrorNames, "McpMutationAttemptError", "McpResponseLimitError", "UsageError", "MutationError", "DownloadError", "ZodError",
+  "Error", "TypeError", "RangeError", "SyntaxError",
+  ...Object.keys(uploadCode), "response-too-large", "output-limit", "materialization-limit",
+  "fileName", "contentType", "fileBase64", "maxBytes", "file",
+]);
+
+export function redactEnvelopeName(text: string): string {
+  return MCP_ENVELOPE_NAMES.has(text) ? text : redact(text);
+}
+
+export function redactEnvelopeValue(text: string): string {
+  return MCP_ENVELOPE_VALUES.has(text) ? text : redact(text);
+}
+
+const ENVELOPE_WORDS = { keepNames: MCP_ENVELOPE_NAMES, keepValues: MCP_ENVELOPE_VALUES };
+
 export function serializeForMcp(value: unknown): string {
-  const serialized = redact(JSON.stringify(value ?? null));
+  const serialized = JSON.stringify(redactRecord(value ?? null, ENVELOPE_WORDS));
   if (utf8ByteLength(serialized) > MAX_MCP_STRUCTURED_BYTES) throw new McpResponseLimitError();
   return serialized;
 }

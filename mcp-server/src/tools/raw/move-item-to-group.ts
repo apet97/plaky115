@@ -1,6 +1,7 @@
 // AUTO-GENERATED. Source: openapi/plaky115-operation-metadata.json operationId=moveItemToGroup
 import { z } from "zod";
 import { request } from "plaky115/runtime/http.js";
+import { exactJson } from "../../runtime/exact-json.js";
 import { int64Id } from "../../runtime/ids.js";
 import type { McpToolDefinition } from "../../runtime/types.js";
 
@@ -8,20 +9,21 @@ const args = z.strictObject({
   spaceId: int64Id.describe("Represents unique space identifier across the system."),
   boardId: int64Id.describe("Represents unique board identifier across the system."),
   itemId: int64Id.describe("Represents unique item identifier across the system."),
-  body: z.looseObject({ itemGroupId: z.union([z.string(), z.number()]).refine(value => int64Id.safeParse(value).success) }).describe("JSON request body for Move item to group."),
+  body: exactJson(z.looseObject({ itemGroupId: z.union([z.string(), z.number()]).refine(value => int64Id.safeParse(value).success) })).describe("JSON request body for Move item to group."),
+  includeRaw: z.boolean().describe("Also return the original API payload as raw. When it exceeds the raw size bound, rawOmitted: true is returned instead.").optional(),
 });
-const rawOutput = z.looseObject({ fields: z.array(z.unknown()).optional() });
+const rawOutput = z.looseObject({ fields: z.array(z.unknown()).nullish() });
 const output = rawOutput.extend({ receipts: z.array(z.unknown()) });
 
 export const moveItemToGroupTool: McpToolDefinition = {
   name: "plaky_move_item_to_group",
   title: "Move item to group",
-  description: "Move item to group",
+  description: "Move an item to the group named by itemGroupId. Each call repositions the item: its ranking changes even when it is already in the destination group. Compact by default; includeRaw: true adds the full API payload, including field values.",
   scopes: ["write"],
   sensitiveOutput: false,
   annotations: {
     readOnlyHint: false,
-    destructiveHint: false,
+    destructiveHint: true,
     idempotentHint: false,
     openWorldHint: true,
   },
@@ -44,6 +46,6 @@ export const moveItemToGroupTool: McpToolDefinition = {
         return result;
       },
     });
-    return ctx.respond(result, { compactKind: "item", includeReceipts: true });
+    return ctx.respond(result, { compactKind: "item", includeReceipts: true, includeRaw: parsed.includeRaw === true });
   },
 };

@@ -8,9 +8,11 @@ import (
 
 func newGetItemFileDownloadCmd(getClient ClientFactory) *cobra.Command {
 	cmd := &cobra.Command{
-		Use:   "get-item-file-download",
-		Short: "Get an item file download link",
-		Args:  cobra.NoArgs,
+		Use:         "get-item-file-download",
+		Short:       "Get an item file download link",
+		Long:        "Return a temporary download link for one Plaky item file.",
+		Annotations: map[string]string{"plaky115.operations": "getItemFileDownload"},
+		Args:        cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ctx := cmd.Context()
 			return plakydx.RunGetItemFileDownload(ctx, cmd, getClient)
@@ -20,5 +22,6 @@ func newGetItemFileDownloadCmd(getClient ClientFactory) *cobra.Command {
 	cmd.Flags().String("board-id", "", "Represents unique board identifier across the system. (required)")
 	cmd.Flags().String("item-id", "", "Represents unique item identifier across the system. (required)")
 	cmd.Flags().String("item-file-id", "", "Represents unique item file identifier across the system. (required)")
+	plakydx.RequireFlags(cmd, "space-id", "board-id", "item-id", "item-file-id")
 	return cmd
 }

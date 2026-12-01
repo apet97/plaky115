@@ -6,7 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"mime"
+	"math"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -27,10 +27,12 @@ type openedUpload struct {
 
 const (
 	MaxUploadBytes         int64 = 25 * 1024 * 1024
-	MaxUploadFilenameBytes       = 255
+	MaxUploadFilenameBytes       = plakysdk.MaxFileNameBytes
 	MaxJSONBytes                 = 16 * 1024 * 1024
 	MaxJSONDepth                 = 128
 )
+
+const EmptyValueAllowed = "plaky115.empty-value-allowed"
 
 func (upload *openedUpload) Close() error {
 	if upload.close == nil {
@@ -61,6 +63,41 @@ func requiredInt64IDFlag(cmd *cobra.Command, name string) (string, error) {
 	return value, nil
 }
 
+type decimalValue struct {
+	text     string
+	typeName string
+}
+
+func (v *decimalValue) String() string { return v.text }
+func (v *decimalValue) Type() string   { return v.typeName }
+
+func (v *decimalValue) Set(text string) error {
+	parsed, err := strconv.ParseInt(text, 10, 64)
+	canonical := err == nil && strconv.FormatInt(parsed, 10) == text
+	if v.typeName == "int64" {
+		canonical = canonical && parsed >= 0
+	} else {
+		canonical = canonical && parsed >= -plakysdk.MaxSafeInteger && parsed <= plakysdk.MaxSafeInteger
+	}
+	if !canonical {
+		return fmt.Errorf("must be a canonical decimal integer")
+	}
+	v.text = text
+	return nil
+}
+
+func DecimalInt() *decimalValue { return &decimalValue{text: "0", typeName: "int"} }
+
+func DecimalInt64() *decimalValue { return &decimalValue{text: "0", typeName: "int64"} }
+
+func DecimalIntDefault(value int) *decimalValue {
+	return &decimalValue{text: strconv.Itoa(value), typeName: "int"}
+}
+
+func DecimalInt64Default(value int64) *decimalValue {
+	return &decimalValue{text: strconv.FormatInt(value, 10), typeName: "int64"}
+}
+
 func optionalStringFlag(cmd *cobra.Command, name string) (string, error) {
 	return cmd.Flags().GetString(name)
 }
@@ -84,6 +121,22 @@ func optionalIntFlag(cmd *cobra.Command, name string, bounds ...int) (int, error
 		return 0, fmt.Errorf("--%s must be at most %d", name, bounds[1])
 	}
 	return value, nil
+}
+
+func optionalStringPointerFlag(cmd *cobra.Command, name string) (*string, error) {
+	if !cmd.Flags().Changed(name) {
+		return nil, nil
+	}
+	value, err := cmd.Flags().GetString(name)
+	return &value, err
+}
+
+func optionalIntPointerFlag(cmd *cobra.Command, name string, bounds ...int) (*int, error) {
+	if !cmd.Flags().Changed(name) {
+		return nil, nil
+	}
+	value, err := optionalIntFlag(cmd, name, bounds...)
+	return &value, err
 }
 
 func optionalInt64Flag(cmd *cobra.Command, name string) (*int64, error) {
@@ -113,64 +166,80 @@ func optionalBoolFlag(cmd *cobra.Command, name string) (*bool, error) {
 	return &value, err
 }
 
-func jsonBodyFlag(cmd *cobra.Command, required bool, requiredProperties ...string) (any, error) {
+func jsonBodyFlag(cmd *cobra.Command, schema plakysdk.BodySchema) (any, error) {
 	raw, err := optionalStringFlag(cmd, "body")
 	if err != nil {
 		return nil, err
 	}
 	if raw == "" {
-		if required {
+		if schema.Required {
 			return nil, fmt.Errorf("--body is required")
 		}
 		return nil, nil
 	}
-	return ParseJSONBody(cmd, raw, required, requiredProperties...)
+	return ParseJSONBody(cmd, raw, schema)
 }
 
 func ParseBody(cmd *cobra.Command, raw string) (any, error) {
-	var (
-		body   []byte
-		source = "--body"
-	)
-	if raw == "@-" {
-		var err error
-		body, err = ReadBoundedStdin(cmd, MaxJSONBytes, "read --body @-")
-		if err != nil {
-			return nil, err
-		}
-		source = "--body @-"
-	} else if file, ok := strings.CutPrefix(raw, "@"); ok {
-		handle, err := os.Open(file)
-		if err != nil {
-			return nil, fmt.Errorf("read --body file: %w", err)
-		}
-		defer handle.Close()
-		body, err = readBounded(handle, MaxJSONBytes, "read --body file")
-		if err != nil {
-			return nil, err
-		}
-		source = "--body @" + file
-	} else {
-		if len([]byte(raw)) > MaxJSONBytes {
+	path, isFile := strings.CutPrefix(raw, "@")
+	if !isFile {
+		if len(raw) > MaxJSONBytes {
 			return nil, fmt.Errorf("--body exceeds the %d-byte limit", MaxJSONBytes)
 		}
-		body = []byte(raw)
+		return decodeStrictJSON([]byte(raw), "--body")
+	}
+	source := "--body " + raw
+	body, err := readInput(cmd, path, source)
+	if err != nil {
+		return nil, err
 	}
 	return decodeStrictJSON(body, source)
 }
 
-func ParseJSONBody(cmd *cobra.Command, raw string, required bool, requiredProperties ...string) (any, error) {
+func ParseBatchFile(cmd *cobra.Command, path string) (any, error) {
+	source := "--file " + path
+	body, err := readInput(cmd, path, source)
+	if err != nil {
+		return nil, err
+	}
+	if !bytes.HasPrefix(bytes.TrimLeft(body, " \t\r\n"), []byte("{")) {
+		return decodeStrictJSON(body, source)
+	}
+	var entries []any
+	for index, line := range bytes.Split(body, []byte("\n")) {
+		if len(bytes.TrimSpace(line)) == 0 {
+			continue
+		}
+		entry, err := decodeStrictJSON(line, fmt.Sprintf("%s line %d", source, index+1))
+		if err != nil {
+			return nil, err
+		}
+		entries = append(entries, entry)
+	}
+	return entries, nil
+}
+
+func readInput(cmd *cobra.Command, path, source string) ([]byte, error) {
+	if path == "-" {
+		return ReadBoundedStdin(cmd, MaxJSONBytes, "read "+source)
+	}
+	handle, err := os.Open(path)
+	if err != nil {
+		return nil, fmt.Errorf("read %s: %w", source, err)
+	}
+	defer handle.Close()
+	return readBounded(handle, MaxJSONBytes, "read "+source)
+}
+
+func ParseJSONBody(cmd *cobra.Command, raw string, schema plakysdk.BodySchema) (any, error) {
 	value, err := ParseBody(cmd, raw)
 	if err != nil {
 		return nil, err
 	}
-	if value == nil && required {
+	if value == nil && schema.Required {
 		return nil, fmt.Errorf("JSON body must be a JSON object")
 	}
-	if err := plakysdk.ValidateJSONBody(value, required, requiredProperties...); err != nil {
-		return nil, err
-	}
-	return value, nil
+	return schema.Normalize(value)
 }
 
 func ReadBoundedStdin(cmd *cobra.Command, limit int, source string) ([]byte, error) {
@@ -273,7 +342,8 @@ func readBounded(input io.Reader, max int, source string) ([]byte, error) {
 func decodeStrictJSON(body []byte, source string) (any, error) {
 	decoder := json.NewDecoder(bytes.NewReader(body))
 	decoder.UseNumber()
-	value, err := decodeJSONValue(decoder, "$", 0, source)
+	strict := strictJSON{decoder: decoder, body: body, source: source}
+	value, err := strict.value("$", 0)
 	if err != nil {
 		return nil, err
 	}
@@ -286,83 +356,134 @@ func decodeStrictJSON(body []byte, source string) (any, error) {
 	return value, nil
 }
 
-func decodeJSONValue(decoder *json.Decoder, pointer string, depth int, source string) (any, error) {
-	token, err := decoder.Token()
+// encoding/json replaces ill-formed Unicode, so strictJSON judges each literal as written.
+type strictJSON struct {
+	decoder *json.Decoder
+	body    []byte
+	source  string
+}
+
+func (s strictJSON) token(pointer, what string) (json.Token, error) {
+	start := s.decoder.InputOffset()
+	token, err := s.decoder.Token()
 	if err != nil {
-		return nil, strictJSONError(source, pointer, err)
+		return nil, strictJSONError(s.source, pointer, err)
+	}
+	if _, isString := token.(string); isString {
+		literal := s.body[start:s.decoder.InputOffset()]
+		if problem := jsonStringProblem(literal[bytes.IndexByte(literal, '"'):]); problem != "" {
+			return nil, fmt.Errorf("invalid --body JSON in %s: %s at %s %s", s.source, what, pointer, problem)
+		}
+	}
+	if number, isNumber := token.(json.Number); isNumber {
+		if value, _ := strconv.ParseFloat(string(number), 64); math.IsInf(value, 0) {
+			return nil, fmt.Errorf("invalid --body JSON in %s: number at %s is outside the range of a double", s.source, pointer)
+		}
+	}
+	return token, nil
+}
+
+func jsonStringProblem(literal []byte) string {
+	if !utf8.Valid(literal) {
+		return "is not valid UTF-8"
+	}
+	surrogate := func(at int) (high, low bool) {
+		if at+6 > len(literal) || literal[at] != '\\' || literal[at+1] != 'u' {
+			return false, false
+		}
+		unit, err := strconv.ParseUint(string(literal[at+2:at+6]), 16, 16)
+		return err == nil && unit >= 0xd800 && unit <= 0xdbff, err == nil && unit >= 0xdc00 && unit <= 0xdfff
+	}
+	for at := 1; at < len(literal)-1; at++ {
+		if literal[at] != '\\' {
+			continue
+		}
+		high, low := surrogate(at)
+		switch {
+		case high:
+			if _, paired := surrogate(at + 6); !paired {
+				return "has an unpaired surrogate escape"
+			}
+			at += 11
+		case low:
+			return "has an unpaired surrogate escape"
+		default:
+			at++
+		}
+	}
+	return ""
+}
+
+func (s strictJSON) value(pointer string, depth int) (any, error) {
+	token, err := s.token(pointer, "string")
+	if err != nil {
+		return nil, err
 	}
 	delim, isDelim := token.(json.Delim)
 	if !isDelim {
 		return token, nil
 	}
 	if depth >= MaxJSONDepth {
-		return nil, strictJSONError(source, pointer, fmt.Sprintf("maximum nesting depth %d exceeded", MaxJSONDepth))
+		return nil, strictJSONError(s.source, pointer, fmt.Sprintf("maximum nesting depth %d exceeded", MaxJSONDepth))
 	}
 
 	switch delim {
 	case '{':
 		object := make(map[string]any)
-		for decoder.More() {
-			keyToken, err := decoder.Token()
+		for s.decoder.More() {
+			keyToken, err := s.token(pointer, "property name")
 			if err != nil {
-				return nil, strictJSONError(source, pointer, err)
+				return nil, err
 			}
 			key, ok := keyToken.(string)
 			if !ok {
-				return nil, strictJSONError(source, pointer, "object key must be a string")
+				return nil, strictJSONError(s.source, pointer, "object key must be a string")
 			}
-			childPointer := joinJSONPointer(pointer, key)
+			childPointer := plakysdk.JoinJSONPointer(pointer, key)
 			if _, exists := object[key]; exists {
-				return nil, strictJSONError(source, childPointer, "duplicate object key")
+				return nil, strictJSONError(s.source, childPointer, "duplicate object key")
 			}
-			value, err := decodeJSONValue(decoder, childPointer, depth+1, source)
+			value, err := s.value(childPointer, depth+1)
 			if err != nil {
 				return nil, err
 			}
 			object[key] = value
 		}
-		if err := consumeJSONDelimiter(decoder, '}', source, pointer); err != nil {
+		if err := s.delimiter('}', pointer); err != nil {
 			return nil, err
 		}
 		return object, nil
 	case '[':
 		array := make([]any, 0)
-		for decoder.More() {
-			childPointer := joinJSONPointer(pointer, strconv.Itoa(len(array)))
-			value, err := decodeJSONValue(decoder, childPointer, depth+1, source)
+		for s.decoder.More() {
+			value, err := s.value(plakysdk.JoinJSONPointer(pointer, strconv.Itoa(len(array))), depth+1)
 			if err != nil {
 				return nil, err
 			}
 			array = append(array, value)
 		}
-		if err := consumeJSONDelimiter(decoder, ']', source, pointer); err != nil {
+		if err := s.delimiter(']', pointer); err != nil {
 			return nil, err
 		}
 		return array, nil
 	default:
-		return nil, strictJSONError(source, pointer, "unexpected delimiter")
+		return nil, strictJSONError(s.source, pointer, "unexpected delimiter")
 	}
 }
 
-func consumeJSONDelimiter(decoder *json.Decoder, want json.Delim, source, pointer string) error {
-	token, err := decoder.Token()
+func (s strictJSON) delimiter(want json.Delim, pointer string) error {
+	token, err := s.decoder.Token()
 	if err != nil {
-		return strictJSONError(source, pointer, err)
+		return strictJSONError(s.source, pointer, err)
 	}
 	if token != want {
-		return strictJSONError(source, pointer, fmt.Sprintf("expected %q", want))
+		return strictJSONError(s.source, pointer, fmt.Sprintf("expected %q", want))
 	}
 	return nil
 }
 
-func joinJSONPointer(pointer, token string) string {
-	token = strings.ReplaceAll(token, "~", "~0")
-	token = strings.ReplaceAll(token, "/", "~1")
-	return pointer + "/" + token
-}
-
 func strictJSONError(source, pointer string, detail any) error {
-	return fmt.Errorf("invalid --body JSON in %s at %s: %v", source, pointer, detail)
+	return fmt.Errorf("invalid JSON in %s at %s: %v", source, pointer, detail)
 }
 
 func openUploadFlag(cmd *cobra.Command) (*openedUpload, error) {
@@ -394,12 +515,9 @@ func OpenUpload(cmd *cobra.Command) (*openedUpload, error) {
 		if err != nil {
 			return nil, err
 		}
-		data, err := io.ReadAll(io.LimitReader(cmd.InOrStdin(), MaxUploadBytes+1))
+		data, err := ReadBoundedStdin(cmd, int(MaxUploadBytes), "read --file -")
 		if err != nil {
-			return nil, fmt.Errorf("read --file -: %w", err)
-		}
-		if int64(len(data)) > MaxUploadBytes {
-			return nil, fmt.Errorf("upload exceeds the %d-byte limit", MaxUploadBytes)
+			return nil, err
 		}
 		return &openedUpload{Reader: bytes.NewReader(data), FileName: fileName, ContentType: contentType}, nil
 	}
@@ -410,6 +528,10 @@ func OpenUpload(cmd *cobra.Command) (*openedUpload, error) {
 	contentType, err = ValidateUploadMetadata(fileName, contentType)
 	if err != nil {
 		return nil, err
+	}
+	// Opening a FIFO that has no writer blocks and cannot be cancelled.
+	if info, err := os.Stat(source); err == nil && !info.Mode().IsRegular() {
+		return nil, fmt.Errorf("--file must name a regular file")
 	}
 	file, err := os.Open(source)
 	if err != nil {
@@ -437,27 +559,85 @@ func OpenUpload(cmd *cobra.Command) (*openedUpload, error) {
 }
 
 func ValidateUploadMetadata(fileName, contentType string) (string, error) {
-	if fileName == "" {
-		return "", fmt.Errorf("upload filename must be non-empty")
-	}
-	if strings.ContainsAny(fileName, `/\\`) || !utf8.ValidString(fileName) || len([]byte(fileName)) > MaxUploadFilenameBytes {
-		return "", fmt.Errorf("upload filename must be a safe UTF-8 name of at most %d bytes", MaxUploadFilenameBytes)
-	}
-	for _, r := range fileName {
-		if r < 0x20 || (r >= 0x7f && r <= 0x9f) {
-			return "", fmt.Errorf("upload filename must not contain control characters")
-		}
+	if problem := plakysdk.FileNameProblem(fileName); problem != "" {
+		return "", fmt.Errorf("upload filename %s", problem)
 	}
 	for _, r := range contentType {
 		if r < 0x20 || (r >= 0x7f && r <= 0x9f) {
 			return "", fmt.Errorf("upload content type must not contain control characters")
 		}
 	}
-	mediaType, params, err := mime.ParseMediaType(contentType)
-	if err != nil || mediaType == "" {
+	if !plakysdk.IsPrintableASCII(contentType) {
+		return "", fmt.Errorf("upload content type must use printable ASCII only")
+	}
+	mediaType, ok := normalizeMediaType(contentType)
+	if !ok {
 		return "", fmt.Errorf("upload content type must be a valid media type")
 	}
-	return mime.FormatMediaType(mediaType, params), nil
+	return mediaType, nil
+}
+
+func normalizeMediaType(contentType string) (string, bool) {
+	segments, ok := splitMediaType(strings.TrimSpace(contentType))
+	if !ok {
+		return "", false
+	}
+	head := strings.TrimRight(segments[0], " ")
+	kind, subtype, found := strings.Cut(head, "/")
+	if !found || !isMediaToken(kind) || !isMediaToken(subtype) {
+		return "", false
+	}
+	var normalized strings.Builder
+	normalized.WriteString(strings.ToLower(head))
+	for _, segment := range segments[1:] {
+		name, value, found := strings.Cut(segment, "=")
+		name, value = strings.TrimSpace(name), strings.TrimSpace(value)
+		if !found || !isMediaToken(name) || !isMediaParameterValue(value) {
+			return "", false
+		}
+		normalized.WriteString(";" + strings.ToLower(name) + "=" + value)
+	}
+	return normalized.String(), true
+}
+
+func splitMediaType(value string) ([]string, bool) {
+	var segments []string
+	start, quoted, escaped := 0, false, false
+	for index := 0; index < len(value); index++ {
+		switch character := value[index]; {
+		case escaped:
+			escaped = false
+		case character == '\\' && quoted:
+			escaped = true
+		case character == '"':
+			quoted = !quoted
+		case character == ';' && !quoted:
+			segments = append(segments, value[start:index])
+			start = index + 1
+		}
+	}
+	return append(segments, value[start:]), !quoted && !escaped
+}
+
+func isMediaToken(value string) bool {
+	return value != "" && !strings.ContainsFunc(value, func(r rune) bool {
+		return r <= ' ' || r >= 0x7f || strings.ContainsRune(`"(),/:;<=>?@[\]{}`, r)
+	})
+}
+
+func isMediaParameterValue(value string) bool {
+	if isMediaToken(value) {
+		return true
+	}
+	if len(value) < 2 || value[0] != '"' || value[len(value)-1] != '"' {
+		return false
+	}
+	for index := 1; index < len(value)-1; index++ {
+		if value[index] == '"' && value[index-1] != '\\' {
+			return false
+		}
+	}
+	return true
 }
 
 func confirmationFlag(cmd *cobra.Command) error {

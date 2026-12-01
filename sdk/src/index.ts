@@ -203,6 +203,8 @@ export { fieldLabel } from "./client/shapes.js";
 
 export type { DryRunPlan } from "./client/items.js";
 
+export { describeFields } from "./fields/describe.js";
+export type { FieldDescription, FieldOption } from "./fields/describe.js";
 export { fieldValues, omitUndefined } from "./fields/values.js";
 export type { FieldValues } from "./fields/values.js";
 export {

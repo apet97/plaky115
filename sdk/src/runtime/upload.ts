@@ -57,11 +57,21 @@ export function validateUploadFileName(fileName: unknown): string {
   if (typeof fileName !== "string" || fileName.length === 0) {
     throw new UploadValidationError("invalid-filename", "fileName", "fileName must be non-empty.");
   }
+  if (fileName === "." || fileName === "..") {
+    throw new UploadValidationError("invalid-filename", "fileName", "fileName must not be a dot segment.");
+  }
   if (fileName.includes("/") || fileName.includes("\\") || hasControlCharacter(fileName)) {
     throw new UploadValidationError(
       "invalid-filename",
       "fileName",
       "fileName must not contain slash or control characters.",
+    );
+  }
+  if (!fileName.isWellFormed()) {
+    throw new UploadValidationError(
+      "invalid-filename",
+      "fileName",
+      "fileName must be well-formed Unicode; it contains an unpaired surrogate.",
     );
   }
   if (new TextEncoder().encode(fileName).byteLength > MAX_UPLOAD_FILENAME_BYTES) {
@@ -76,12 +86,15 @@ export function validateUploadFileName(fileName: unknown): string {
 
 export function normalizeUploadMediaType(contentType: unknown): string {
   if (contentType === undefined) return DEFAULT_CONTENT_TYPE;
-  if (typeof contentType !== "string" || contentType.length === 0 || hasControlCharacter(contentType)) {
+  if (typeof contentType !== "string" || !/^[\x20-\x7e]+$/.test(contentType)) {
     throw new UploadValidationError("invalid-media-type", "contentType", "contentType must be a valid media type.");
   }
   const segments = splitMediaType(contentType.trim());
-  const head = segments.shift();
-  if (head === undefined) throw invalidMediaType();
+  const type = segments.shift();
+  if (type === undefined) throw invalidMediaType();
+  let end = type.length;
+  while (end > 0 && type[end - 1] === " ") end--;
+  const head = type.slice(0, end);
   const slash = head.indexOf("/");
   if (slash <= 0 || slash !== head.lastIndexOf("/") || !TOKEN.test(head.slice(0, slash)) || !TOKEN.test(head.slice(slash + 1))) {
     throw invalidMediaType();
@@ -98,10 +111,14 @@ export function normalizeUploadMediaType(contentType: unknown): string {
   return `${head.slice(0, slash).toLowerCase()}/${head.slice(slash + 1).toLowerCase()}${parameters.length > 0 ? `;${parameters.join(";")}` : ""}`;
 }
 
+function sentMediaType(contentType: unknown): string {
+  return normalizeUploadMediaType(contentType).toLowerCase();
+}
+
 export function normalizeUploadMetadata(input: UploadInput, maxBytes = MAX_UPLOAD_BYTES_HARD_CEILING): UploadMetadata {
   const limit = validateUploadLimit(maxBytes);
   const fileName = validateUploadFileName(input.fileName);
-  const mediaType = normalizeUploadMediaType(input.contentType);
+  const mediaType = sentMediaType(input.contentType);
   const decodedBytes = estimateBase64DecodedBytes(input.fileBase64);
   if (decodedBytes > limit) {
     throw new UploadValidationError("upload-too-large", "fileBase64", `Decoded upload exceeds the configured limit of ${limit} bytes.`);
@@ -140,7 +157,7 @@ export function validateBlobUpload(file: Blob, fileName: string | undefined, con
     throw new UploadValidationError("invalid-filename", "file", "file must be a Blob.");
   }
   const name = validateUploadFileName(fileName === undefined ? ("name" in file ? file.name : "blob") : fileName);
-  const mediaType = normalizeUploadMediaType(contentType ?? (file.type || undefined));
+  const mediaType = sentMediaType(contentType === undefined ? file.type || undefined : contentType);
   if (file.size > MAX_UPLOAD_BYTES_HARD_CEILING) {
     throw new UploadValidationError("upload-too-large", "file", `Decoded upload exceeds the configured limit of ${MAX_UPLOAD_BYTES_HARD_CEILING} bytes.`);
   }
@@ -188,7 +205,7 @@ function validParameterValue(value: string): boolean {
   if (value.length < 2 || value[0] !== '"' || value[value.length - 1] !== '"') return false;
   for (let index = 1; index < value.length - 1; index++) {
     const code = value.charCodeAt(index);
-    if (code < 0x20 || (code >= 0x7f && code <= 0x9f)) {
+    if (code < 0x20 || code >= 0x7f) {
       if (code !== 0x09) return false;
     }
     if (value[index] === '"' && value[index - 1] !== "\\") return false;

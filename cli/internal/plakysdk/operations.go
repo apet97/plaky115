@@ -8,7 +8,54 @@ import (
 	"strings"
 )
 
+var Operations = map[string]Operation{
+	"listSpaces":              {Method: "GET", Path: "/v1/public/spaces", Effect: "read"},
+	"getSpace":                {Method: "GET", Path: "/v1/public/spaces/{spaceId}", Effect: "read"},
+	"listBoards":              {Method: "GET", Path: "/v1/public/spaces/{spaceId}/boards", Effect: "read"},
+	"getBoard":                {Method: "GET", Path: "/v1/public/spaces/{spaceId}/boards/{boardId}", Effect: "read"},
+	"listItemGroups":          {Method: "GET", Path: "/v1/public/spaces/{spaceId}/boards/{boardId}/item-groups", Effect: "read"},
+	"createItemGroup":         {Method: "POST", Path: "/v1/public/spaces/{spaceId}/boards/{boardId}/item-groups", Effect: "write"},
+	"deleteItemGroup":         {Method: "DELETE", Path: "/v1/public/spaces/{spaceId}/boards/{boardId}/item-groups/{itemGroupId}", Effect: "destructive"},
+	"getItemGroup":            {Method: "GET", Path: "/v1/public/spaces/{spaceId}/boards/{boardId}/item-groups/{itemGroupId}", Effect: "read"},
+	"updateItemGroup":         {Method: "PUT", Path: "/v1/public/spaces/{spaceId}/boards/{boardId}/item-groups/{itemGroupId}", Effect: "write"},
+	"archiveItemGroup":        {Method: "PUT", Path: "/v1/public/spaces/{spaceId}/boards/{boardId}/item-groups/{itemGroupId}/archive", Effect: "destructive"},
+	"listItems":               {Method: "GET", Path: "/v1/public/spaces/{spaceId}/boards/{boardId}/items", Effect: "read"},
+	"createItem":              {Method: "POST", Path: "/v1/public/spaces/{spaceId}/boards/{boardId}/items", Effect: "write"},
+	"deleteItem":              {Method: "DELETE", Path: "/v1/public/spaces/{spaceId}/boards/{boardId}/items/{itemId}", Effect: "destructive"},
+	"getItem":                 {Method: "GET", Path: "/v1/public/spaces/{spaceId}/boards/{boardId}/items/{itemId}", Effect: "read"},
+	"listItemComments":        {Method: "GET", Path: "/v1/public/spaces/{spaceId}/boards/{boardId}/items/{itemId}/comments", Effect: "read"},
+	"createItemComment":       {Method: "POST", Path: "/v1/public/spaces/{spaceId}/boards/{boardId}/items/{itemId}/comments", Effect: "write"},
+	"deleteItemComment":       {Method: "DELETE", Path: "/v1/public/spaces/{spaceId}/boards/{boardId}/items/{itemId}/comments/{itemCommentId}", Effect: "destructive"},
+	"updateItemComment":       {Method: "PUT", Path: "/v1/public/spaces/{spaceId}/boards/{boardId}/items/{itemId}/comments/{itemCommentId}", Effect: "write"},
+	"replaceCommentReactions": {Method: "PUT", Path: "/v1/public/spaces/{spaceId}/boards/{boardId}/items/{itemId}/comments/{itemCommentId}/reactions", Effect: "write"},
+	"updateItemFields":        {Method: "PATCH", Path: "/v1/public/spaces/{spaceId}/boards/{boardId}/items/{itemId}/fields", Effect: "write"},
+	"updateItemField":         {Method: "PATCH", Path: "/v1/public/spaces/{spaceId}/boards/{boardId}/items/{itemId}/fields/{itemFieldKey}", Effect: "write"},
+	"listItemFiles":           {Method: "GET", Path: "/v1/public/spaces/{spaceId}/boards/{boardId}/items/{itemId}/files", Effect: "read"},
+	"uploadItemFile":          {Method: "POST", Path: "/v1/public/spaces/{spaceId}/boards/{boardId}/items/{itemId}/files", Effect: "write"},
+	"deleteItemFile":          {Method: "DELETE", Path: "/v1/public/spaces/{spaceId}/boards/{boardId}/items/{itemId}/files/{itemFileId}", Effect: "destructive"},
+	"getItemFile":             {Method: "GET", Path: "/v1/public/spaces/{spaceId}/boards/{boardId}/items/{itemId}/files/{itemFileId}", Effect: "read"},
+	"updateItemFile":          {Method: "PUT", Path: "/v1/public/spaces/{spaceId}/boards/{boardId}/items/{itemId}/files/{itemFileId}", Effect: "write"},
+	"getItemFileDownload":     {Method: "GET", Path: "/v1/public/spaces/{spaceId}/boards/{boardId}/items/{itemId}/files/{itemFileId}/download", Effect: "read"},
+	"moveItemToGroup":         {Method: "PATCH", Path: "/v1/public/spaces/{spaceId}/boards/{boardId}/items/{itemId}/group", Effect: "write"},
+	"listSubitems":            {Method: "GET", Path: "/v1/public/spaces/{spaceId}/boards/{boardId}/items/{itemId}/sub-items", Effect: "read"},
+	"getSubscriptions":        {Method: "GET", Path: "/v1/public/spaces/{spaceId}/boards/{boardId}/items/{itemId}/subscriptions", Effect: "read"},
+	"overrideSubscriptions":   {Method: "PUT", Path: "/v1/public/spaces/{spaceId}/boards/{boardId}/items/{itemId}/subscriptions", Effect: "destructive"},
+	"listTeams":               {Method: "GET", Path: "/v1/public/teams", Effect: "read"},
+	"getTeam":                 {Method: "GET", Path: "/v1/public/teams/{teamId}", Effect: "read"},
+	"listUsers":               {Method: "GET", Path: "/v1/public/users", Effect: "read"},
+	"getCurrentUser":          {Method: "GET", Path: "/v1/public/users/me", Effect: "read"},
+}
+
 func (c *Client) ListSpaces(ctx context.Context, opts ListSpacesOptions) (any, error) {
+	for _, value := range opts.Expand {
+		for _, entry := range strings.Split(value, ",") {
+			switch entry {
+			case "board":
+			default:
+				return nil, fmt.Errorf("invalid expand")
+			}
+		}
+	}
 	if opts.Page != 0 && opts.Page < 1 {
 		return nil, fmt.Errorf("listSpaces: page must be at least 1")
 	}
@@ -17,6 +64,9 @@ func (c *Client) ListSpaces(ctx context.Context, opts ListSpacesOptions) (any, e
 	}
 	if opts.PageSize != 0 && opts.PageSize < 1 {
 		return nil, fmt.Errorf("listSpaces: pageSize must be at least 1")
+	}
+	if opts.PageSize > 2147483647 {
+		return nil, fmt.Errorf("listSpaces: pageSize must be at most 2147483647")
 	}
 	path := "/v1/public/spaces"
 	query := url.Values{}
@@ -51,6 +101,15 @@ func (c *Client) GetSpace(ctx context.Context, opts GetSpaceOptions) (any, error
 	if _, err := CanonicalInt64ID(opts.SpaceId); err != nil {
 		return nil, err
 	}
+	for _, value := range opts.Expand {
+		for _, entry := range strings.Split(value, ",") {
+			switch entry {
+			case "board":
+			default:
+				return nil, fmt.Errorf("invalid expand")
+			}
+		}
+	}
 	path := strings.ReplaceAll("/v1/public/spaces/{spaceId}", "{spaceId}", url.PathEscape(opts.SpaceId))
 	query := url.Values{}
 	if len(opts.Expand) > 0 {
@@ -65,12 +124,8 @@ func (c *Client) GetSpace(ctx context.Context, opts GetSpaceOptions) (any, error
 	if err := ValidateResponseShape("getSpace", "json-object", out, []string{}, false, false); err != nil {
 		return nil, err
 	}
-	for _, key := range []string{"boards"} {
-		if value, present := out.(map[string]any)[key]; present {
-			if _, ok := value.([]any); !ok {
-				return nil, fmt.Errorf("getSpace: %s must be an array", key)
-			}
-		}
+	if err := ValidateOptionalArrays("getSpace", out, "boards"); err != nil {
+		return nil, err
 	}
 	return out, nil
 }
@@ -92,6 +147,9 @@ func (c *Client) ListBoards(ctx context.Context, opts ListBoardsOptions) (any, e
 	}
 	if opts.PageSize != 0 && opts.PageSize < 1 {
 		return nil, fmt.Errorf("listBoards: pageSize must be at least 1")
+	}
+	if opts.PageSize > 2147483647 {
+		return nil, fmt.Errorf("listBoards: pageSize must be at most 2147483647")
 	}
 	path := strings.ReplaceAll("/v1/public/spaces/{spaceId}/boards", "{spaceId}", url.PathEscape(opts.SpaceId))
 	query := url.Values{}
@@ -135,12 +193,8 @@ func (c *Client) GetBoard(ctx context.Context, opts GetBoardOptions) (any, error
 	if err := ValidateResponseShape("getBoard", "json-object", out, []string{}, false, false); err != nil {
 		return nil, err
 	}
-	for _, key := range []string{"fields", "groups"} {
-		if value, present := out.(map[string]any)[key]; present {
-			if _, ok := value.([]any); !ok {
-				return nil, fmt.Errorf("getBoard: %s must be an array", key)
-			}
-		}
+	if err := ValidateOptionalArrays("getBoard", out, "fields", "groups"); err != nil {
+		return nil, err
 	}
 	return out, nil
 }
@@ -165,6 +219,9 @@ func (c *Client) ListItemGroups(ctx context.Context, opts ListItemGroupsOptions)
 	}
 	if opts.PageSize != 0 && opts.PageSize < 1 {
 		return nil, fmt.Errorf("listItemGroups: pageSize must be at least 1")
+	}
+	if opts.PageSize > 2147483647 {
+		return nil, fmt.Errorf("listItemGroups: pageSize must be at most 2147483647")
 	}
 	path := strings.ReplaceAll(strings.ReplaceAll("/v1/public/spaces/{spaceId}/boards/{boardId}/item-groups", "{spaceId}", url.PathEscape(opts.SpaceId)), "{boardId}", url.PathEscape(opts.BoardId))
 	query := url.Values{}
@@ -193,6 +250,11 @@ type ListItemGroupsOptions struct {
 	PageSize int
 }
 
+var CreateItemGroupBody = BodySchema{Required: true, Fields: []BodyField{
+	{Name: "title", Required: true, Kind: BodyString, MinLength: 1, MaxLength: 255},
+	{Name: "color", Required: true, Kind: BodyString},
+}}
+
 func (c *Client) CreateItemGroup(ctx context.Context, opts CreateItemGroupOptions) (any, error) {
 	if _, err := CanonicalInt64ID(opts.SpaceId); err != nil {
 		return nil, err
@@ -202,8 +264,8 @@ func (c *Client) CreateItemGroup(ctx context.Context, opts CreateItemGroupOption
 	}
 	path := strings.ReplaceAll(strings.ReplaceAll("/v1/public/spaces/{spaceId}/boards/{boardId}/item-groups", "{spaceId}", url.PathEscape(opts.SpaceId)), "{boardId}", url.PathEscape(opts.BoardId))
 	req := Request{Method: "POST", Path: path, ExpectedStatuses: []int{201}}
-	jsonBody := opts.JSONBody
-	if err := ValidateJSONBody(jsonBody, true, "title", "color"); err != nil {
+	jsonBody, err := CreateItemGroupBody.Normalize(opts.JSONBody)
+	if err != nil {
 		return nil, err
 	}
 	req.JSONBody = jsonBody
@@ -274,6 +336,12 @@ type GetItemGroupOptions struct {
 	ItemGroupId string
 }
 
+var UpdateItemGroupBody = BodySchema{Required: true, Fields: []BodyField{
+	{Name: "title", Required: true, Kind: BodyString, MinLength: 1, MaxLength: 255},
+	{Name: "ranking", Required: true, Kind: BodyString, MinLength: 1},
+	{Name: "color", Required: true, Kind: BodyString},
+}}
+
 func (c *Client) UpdateItemGroup(ctx context.Context, opts UpdateItemGroupOptions) (any, error) {
 	if _, err := CanonicalInt64ID(opts.SpaceId); err != nil {
 		return nil, err
@@ -286,8 +354,8 @@ func (c *Client) UpdateItemGroup(ctx context.Context, opts UpdateItemGroupOption
 	}
 	path := strings.ReplaceAll(strings.ReplaceAll(strings.ReplaceAll("/v1/public/spaces/{spaceId}/boards/{boardId}/item-groups/{itemGroupId}", "{spaceId}", url.PathEscape(opts.SpaceId)), "{boardId}", url.PathEscape(opts.BoardId)), "{itemGroupId}", url.PathEscape(opts.ItemGroupId))
 	req := Request{Method: "PUT", Path: path, ExpectedStatuses: []int{200}}
-	jsonBody := opts.JSONBody
-	if err := ValidateJSONBody(jsonBody, true, "title", "ranking", "color"); err != nil {
+	jsonBody, err := UpdateItemGroupBody.Normalize(opts.JSONBody)
+	if err != nil {
 		return nil, err
 	}
 	req.JSONBody = jsonBody
@@ -343,6 +411,15 @@ func (c *Client) ListItems(ctx context.Context, opts ListItemsOptions) (any, err
 	default:
 		return nil, fmt.Errorf("invalid subitemsBehaviour")
 	}
+	for _, value := range opts.Expand {
+		for _, entry := range strings.Split(value, ",") {
+			switch entry {
+			case "space", "board", "group", "createdBy", "parent", "subscriptions", "fields":
+			default:
+				return nil, fmt.Errorf("invalid expand")
+			}
+		}
+	}
 	if opts.Page != 0 && opts.Page < 1 {
 		return nil, fmt.Errorf("listItems: page must be at least 1")
 	}
@@ -351,6 +428,9 @@ func (c *Client) ListItems(ctx context.Context, opts ListItemsOptions) (any, err
 	}
 	if opts.PageSize != 0 && opts.PageSize < 1 {
 		return nil, fmt.Errorf("listItems: pageSize must be at least 1")
+	}
+	if opts.PageSize > 2147483647 {
+		return nil, fmt.Errorf("listItems: pageSize must be at most 2147483647")
 	}
 	path := strings.ReplaceAll(strings.ReplaceAll("/v1/public/spaces/{spaceId}/boards/{boardId}/items", "{spaceId}", url.PathEscape(opts.SpaceId)), "{boardId}", url.PathEscape(opts.BoardId))
 	query := url.Values{}
@@ -395,6 +475,13 @@ type ListItemsOptions struct {
 	PageSize          int
 }
 
+var CreateItemBody = BodySchema{Required: true, Fields: []BodyField{
+	{Name: "groupId", Kind: BodyID},
+	{Name: "parentId", Kind: BodyID},
+	{Name: "subscribedTeamIds", Kind: BodyIDArray},
+	{Name: "subscribedUserIds", Kind: BodyIDArray},
+}}
+
 func (c *Client) CreateItem(ctx context.Context, opts CreateItemOptions) (any, error) {
 	if _, err := CanonicalInt64ID(opts.SpaceId); err != nil {
 		return nil, err
@@ -404,8 +491,8 @@ func (c *Client) CreateItem(ctx context.Context, opts CreateItemOptions) (any, e
 	}
 	path := strings.ReplaceAll(strings.ReplaceAll("/v1/public/spaces/{spaceId}/boards/{boardId}/items", "{spaceId}", url.PathEscape(opts.SpaceId)), "{boardId}", url.PathEscape(opts.BoardId))
 	req := Request{Method: "POST", Path: path, ExpectedStatuses: []int{201}}
-	jsonBody := opts.JSONBody
-	if err := ValidateJSONBody(jsonBody, true); err != nil {
+	jsonBody, err := CreateItemBody.Normalize(opts.JSONBody)
+	if err != nil {
 		return nil, err
 	}
 	req.JSONBody = jsonBody
@@ -417,12 +504,8 @@ func (c *Client) CreateItem(ctx context.Context, opts CreateItemOptions) (any, e
 	if err := ValidateResponseShape("createItem", "json-object", out, []string{}, true, false); err != nil {
 		return nil, err
 	}
-	for _, key := range []string{"fields"} {
-		if value, present := out.(map[string]any)[key]; present {
-			if _, ok := value.([]any); !ok {
-				return nil, fmt.Errorf("createItem: %s must be an array", key)
-			}
-		}
+	if err := ValidateOptionalArrays("createItem", out, "fields"); err != nil {
+		return nil, err
 	}
 	return out, nil
 }
@@ -465,6 +548,15 @@ func (c *Client) GetItem(ctx context.Context, opts GetItemOptions) (any, error) 
 	if _, err := CanonicalInt64ID(opts.ItemId); err != nil {
 		return nil, err
 	}
+	for _, value := range opts.Expand {
+		for _, entry := range strings.Split(value, ",") {
+			switch entry {
+			case "space", "board", "group", "createdBy", "parent", "subscriptions", "fields":
+			default:
+				return nil, fmt.Errorf("invalid expand")
+			}
+		}
+	}
 	path := strings.ReplaceAll(strings.ReplaceAll(strings.ReplaceAll("/v1/public/spaces/{spaceId}/boards/{boardId}/items/{itemId}", "{spaceId}", url.PathEscape(opts.SpaceId)), "{boardId}", url.PathEscape(opts.BoardId)), "{itemId}", url.PathEscape(opts.ItemId))
 	query := url.Values{}
 	if len(opts.Expand) > 0 {
@@ -479,12 +571,8 @@ func (c *Client) GetItem(ctx context.Context, opts GetItemOptions) (any, error) 
 	if err := ValidateResponseShape("getItem", "json-object", out, []string{}, false, false); err != nil {
 		return nil, err
 	}
-	for _, key := range []string{"fields"} {
-		if value, present := out.(map[string]any)[key]; present {
-			if _, ok := value.([]any); !ok {
-				return nil, fmt.Errorf("getItem: %s must be an array", key)
-			}
-		}
+	if err := ValidateOptionalArrays("getItem", out, "fields"); err != nil {
+		return nil, err
 	}
 	return out, nil
 }
@@ -524,6 +612,11 @@ type ListItemCommentsOptions struct {
 	ItemId  string
 }
 
+var CreateItemCommentBody = BodySchema{Required: true, Fields: []BodyField{
+	{Name: "text", Required: true, Kind: BodyString, MinLength: 1},
+	{Name: "repliesToId", Kind: BodyID},
+}}
+
 func (c *Client) CreateItemComment(ctx context.Context, opts CreateItemCommentOptions) (any, error) {
 	if _, err := CanonicalInt64ID(opts.SpaceId); err != nil {
 		return nil, err
@@ -536,8 +629,8 @@ func (c *Client) CreateItemComment(ctx context.Context, opts CreateItemCommentOp
 	}
 	path := strings.ReplaceAll(strings.ReplaceAll(strings.ReplaceAll("/v1/public/spaces/{spaceId}/boards/{boardId}/items/{itemId}/comments", "{spaceId}", url.PathEscape(opts.SpaceId)), "{boardId}", url.PathEscape(opts.BoardId)), "{itemId}", url.PathEscape(opts.ItemId))
 	req := Request{Method: "POST", Path: path, ExpectedStatuses: []int{200}}
-	jsonBody := opts.JSONBody
-	if err := ValidateJSONBody(jsonBody, true, "text"); err != nil {
+	jsonBody, err := CreateItemCommentBody.Normalize(opts.JSONBody)
+	if err != nil {
 		return nil, err
 	}
 	req.JSONBody = jsonBody
@@ -549,12 +642,8 @@ func (c *Client) CreateItemComment(ctx context.Context, opts CreateItemCommentOp
 	if err := ValidateResponseShape("createItemComment", "json-object", out, []string{}, true, false); err != nil {
 		return nil, err
 	}
-	for _, key := range []string{"reactions", "replies"} {
-		if value, present := out.(map[string]any)[key]; present {
-			if _, ok := value.([]any); !ok {
-				return nil, fmt.Errorf("createItemComment: %s must be an array", key)
-			}
-		}
+	if err := ValidateOptionalArrays("createItemComment", out, "reactions", "replies"); err != nil {
+		return nil, err
 	}
 	return out, nil
 }
@@ -592,6 +681,11 @@ type DeleteItemCommentOptions struct {
 	ItemCommentId string
 }
 
+var UpdateItemCommentBody = BodySchema{Required: true, Fields: []BodyField{
+	{Name: "text", Required: true, Kind: BodyString, MinLength: 1},
+	{Name: "repliesToId", Kind: BodyID},
+}}
+
 func (c *Client) UpdateItemComment(ctx context.Context, opts UpdateItemCommentOptions) (any, error) {
 	if _, err := CanonicalInt64ID(opts.SpaceId); err != nil {
 		return nil, err
@@ -607,8 +701,8 @@ func (c *Client) UpdateItemComment(ctx context.Context, opts UpdateItemCommentOp
 	}
 	path := strings.ReplaceAll(strings.ReplaceAll(strings.ReplaceAll(strings.ReplaceAll("/v1/public/spaces/{spaceId}/boards/{boardId}/items/{itemId}/comments/{itemCommentId}", "{spaceId}", url.PathEscape(opts.SpaceId)), "{boardId}", url.PathEscape(opts.BoardId)), "{itemId}", url.PathEscape(opts.ItemId)), "{itemCommentId}", url.PathEscape(opts.ItemCommentId))
 	req := Request{Method: "PUT", Path: path, ExpectedStatuses: []int{200}}
-	jsonBody := opts.JSONBody
-	if err := ValidateJSONBody(jsonBody, true, "text"); err != nil {
+	jsonBody, err := UpdateItemCommentBody.Normalize(opts.JSONBody)
+	if err != nil {
 		return nil, err
 	}
 	req.JSONBody = jsonBody
@@ -620,12 +714,8 @@ func (c *Client) UpdateItemComment(ctx context.Context, opts UpdateItemCommentOp
 	if err := ValidateResponseShape("updateItemComment", "json-object", out, []string{}, false, false); err != nil {
 		return nil, err
 	}
-	for _, key := range []string{"reactions", "replies"} {
-		if value, present := out.(map[string]any)[key]; present {
-			if _, ok := value.([]any); !ok {
-				return nil, fmt.Errorf("updateItemComment: %s must be an array", key)
-			}
-		}
+	if err := ValidateOptionalArrays("updateItemComment", out, "reactions", "replies"); err != nil {
+		return nil, err
 	}
 	return out, nil
 }
@@ -638,6 +728,10 @@ type UpdateItemCommentOptions struct {
 	JSONBody       any
 	IdempotencyKey string
 }
+
+var ReplaceCommentReactionsBody = BodySchema{Required: true, Fields: []BodyField{
+	{Name: "reactions", Required: true},
+}}
 
 func (c *Client) ReplaceCommentReactions(ctx context.Context, opts ReplaceCommentReactionsOptions) (any, error) {
 	if _, err := CanonicalInt64ID(opts.SpaceId); err != nil {
@@ -654,8 +748,8 @@ func (c *Client) ReplaceCommentReactions(ctx context.Context, opts ReplaceCommen
 	}
 	path := strings.ReplaceAll(strings.ReplaceAll(strings.ReplaceAll(strings.ReplaceAll("/v1/public/spaces/{spaceId}/boards/{boardId}/items/{itemId}/comments/{itemCommentId}/reactions", "{spaceId}", url.PathEscape(opts.SpaceId)), "{boardId}", url.PathEscape(opts.BoardId)), "{itemId}", url.PathEscape(opts.ItemId)), "{itemCommentId}", url.PathEscape(opts.ItemCommentId))
 	req := Request{Method: "PUT", Path: path, ExpectedStatuses: []int{200}}
-	jsonBody := opts.JSONBody
-	if err := ValidateJSONBody(jsonBody, true, "reactions"); err != nil {
+	jsonBody, err := ReplaceCommentReactionsBody.Normalize(opts.JSONBody)
+	if err != nil {
 		return nil, err
 	}
 	req.JSONBody = jsonBody
@@ -679,6 +773,8 @@ type ReplaceCommentReactionsOptions struct {
 	IdempotencyKey string
 }
 
+var UpdateItemFieldsBody = BodySchema{Required: true}
+
 func (c *Client) UpdateItemFields(ctx context.Context, opts UpdateItemFieldsOptions) (any, error) {
 	if _, err := CanonicalInt64ID(opts.SpaceId); err != nil {
 		return nil, err
@@ -691,8 +787,8 @@ func (c *Client) UpdateItemFields(ctx context.Context, opts UpdateItemFieldsOpti
 	}
 	path := strings.ReplaceAll(strings.ReplaceAll(strings.ReplaceAll("/v1/public/spaces/{spaceId}/boards/{boardId}/items/{itemId}/fields", "{spaceId}", url.PathEscape(opts.SpaceId)), "{boardId}", url.PathEscape(opts.BoardId)), "{itemId}", url.PathEscape(opts.ItemId))
 	req := Request{Method: "PATCH", Path: path, ExpectedStatuses: []int{200}}
-	jsonBody := opts.JSONBody
-	if err := ValidateJSONBody(jsonBody, true); err != nil {
+	jsonBody, err := UpdateItemFieldsBody.Normalize(opts.JSONBody)
+	if err != nil {
 		return nil, err
 	}
 	req.JSONBody = jsonBody
@@ -704,12 +800,8 @@ func (c *Client) UpdateItemFields(ctx context.Context, opts UpdateItemFieldsOpti
 	if err := ValidateResponseShape("updateItemFields", "json-object", out, []string{}, false, false); err != nil {
 		return nil, err
 	}
-	for _, key := range []string{"fields"} {
-		if value, present := out.(map[string]any)[key]; present {
-			if _, ok := value.([]any); !ok {
-				return nil, fmt.Errorf("updateItemFields: %s must be an array", key)
-			}
-		}
+	if err := ValidateOptionalArrays("updateItemFields", out, "fields"); err != nil {
+		return nil, err
 	}
 	return out, nil
 }
@@ -721,6 +813,10 @@ type UpdateItemFieldsOptions struct {
 	JSONBody       any
 	IdempotencyKey string
 }
+
+var UpdateItemFieldBody = BodySchema{Required: true, Fields: []BodyField{
+	{Name: "value", Required: true},
+}}
 
 func (c *Client) UpdateItemField(ctx context.Context, opts UpdateItemFieldOptions) (any, error) {
 	if _, err := CanonicalInt64ID(opts.SpaceId); err != nil {
@@ -738,8 +834,8 @@ func (c *Client) UpdateItemField(ctx context.Context, opts UpdateItemFieldOption
 	}
 	path := strings.ReplaceAll(strings.ReplaceAll(strings.ReplaceAll(strings.ReplaceAll("/v1/public/spaces/{spaceId}/boards/{boardId}/items/{itemId}/fields/{itemFieldKey}", "{spaceId}", url.PathEscape(opts.SpaceId)), "{boardId}", url.PathEscape(opts.BoardId)), "{itemId}", url.PathEscape(opts.ItemId)), "{itemFieldKey}", url.PathEscape(opts.ItemFieldKey))
 	req := Request{Method: "PATCH", Path: path, ExpectedStatuses: []int{200}}
-	jsonBody := opts.JSONBody
-	if err := ValidateJSONBody(jsonBody, true); err != nil {
+	jsonBody, err := UpdateItemFieldBody.Normalize(opts.JSONBody)
+	if err != nil {
 		return nil, err
 	}
 	req.JSONBody = jsonBody
@@ -751,12 +847,8 @@ func (c *Client) UpdateItemField(ctx context.Context, opts UpdateItemFieldOption
 	if err := ValidateResponseShape("updateItemField", "json-object", out, []string{}, false, false); err != nil {
 		return nil, err
 	}
-	for _, key := range []string{"fields"} {
-		if value, present := out.(map[string]any)[key]; present {
-			if _, ok := value.([]any); !ok {
-				return nil, fmt.Errorf("updateItemField: %s must be an array", key)
-			}
-		}
+	if err := ValidateOptionalArrays("updateItemField", out, "fields"); err != nil {
+		return nil, err
 	}
 	return out, nil
 }
@@ -887,6 +979,10 @@ type GetItemFileOptions struct {
 	ItemFileId string
 }
 
+var UpdateItemFileBody = BodySchema{Required: true, Fields: []BodyField{
+	{Name: "name", Required: true, Kind: BodyString, MinLength: 1, MaxLength: 255, FileName: true},
+}}
+
 func (c *Client) UpdateItemFile(ctx context.Context, opts UpdateItemFileOptions) (any, error) {
 	if _, err := CanonicalInt64ID(opts.SpaceId); err != nil {
 		return nil, err
@@ -902,8 +998,8 @@ func (c *Client) UpdateItemFile(ctx context.Context, opts UpdateItemFileOptions)
 	}
 	path := strings.ReplaceAll(strings.ReplaceAll(strings.ReplaceAll(strings.ReplaceAll("/v1/public/spaces/{spaceId}/boards/{boardId}/items/{itemId}/files/{itemFileId}", "{spaceId}", url.PathEscape(opts.SpaceId)), "{boardId}", url.PathEscape(opts.BoardId)), "{itemId}", url.PathEscape(opts.ItemId)), "{itemFileId}", url.PathEscape(opts.ItemFileId))
 	req := Request{Method: "PUT", Path: path, ExpectedStatuses: []int{200}}
-	jsonBody := opts.JSONBody
-	if err := ValidateJSONBody(jsonBody, true, "name"); err != nil {
+	jsonBody, err := UpdateItemFileBody.Normalize(opts.JSONBody)
+	if err != nil {
 		return nil, err
 	}
 	req.JSONBody = jsonBody
@@ -959,6 +1055,10 @@ type GetItemFileDownloadOptions struct {
 	ItemFileId string
 }
 
+var MoveItemToGroupBody = BodySchema{Required: true, Fields: []BodyField{
+	{Name: "itemGroupId", Required: true, Kind: BodyID},
+}}
+
 func (c *Client) MoveItemToGroup(ctx context.Context, opts MoveItemToGroupOptions) (any, error) {
 	if _, err := CanonicalInt64ID(opts.SpaceId); err != nil {
 		return nil, err
@@ -971,8 +1071,8 @@ func (c *Client) MoveItemToGroup(ctx context.Context, opts MoveItemToGroupOption
 	}
 	path := strings.ReplaceAll(strings.ReplaceAll(strings.ReplaceAll("/v1/public/spaces/{spaceId}/boards/{boardId}/items/{itemId}/group", "{spaceId}", url.PathEscape(opts.SpaceId)), "{boardId}", url.PathEscape(opts.BoardId)), "{itemId}", url.PathEscape(opts.ItemId))
 	req := Request{Method: "PATCH", Path: path, ExpectedStatuses: []int{200}}
-	jsonBody := opts.JSONBody
-	if err := ValidateJSONBody(jsonBody, true, "itemGroupId"); err != nil {
+	jsonBody, err := MoveItemToGroupBody.Normalize(opts.JSONBody)
+	if err != nil {
 		return nil, err
 	}
 	req.JSONBody = jsonBody
@@ -984,12 +1084,8 @@ func (c *Client) MoveItemToGroup(ctx context.Context, opts MoveItemToGroupOption
 	if err := ValidateResponseShape("moveItemToGroup", "json-object", out, []string{}, false, false); err != nil {
 		return nil, err
 	}
-	for _, key := range []string{"fields"} {
-		if value, present := out.(map[string]any)[key]; present {
-			if _, ok := value.([]any); !ok {
-				return nil, fmt.Errorf("moveItemToGroup: %s must be an array", key)
-			}
-		}
+	if err := ValidateOptionalArrays("moveItemToGroup", out, "fields"); err != nil {
+		return nil, err
 	}
 	return out, nil
 }
@@ -1012,6 +1108,15 @@ func (c *Client) ListSubitems(ctx context.Context, opts ListSubitemsOptions) (an
 	if _, err := CanonicalInt64ID(opts.ItemId); err != nil {
 		return nil, err
 	}
+	for _, value := range opts.Expand {
+		for _, entry := range strings.Split(value, ",") {
+			switch entry {
+			case "space", "board", "group", "createdBy", "parent", "subscriptions", "fields":
+			default:
+				return nil, fmt.Errorf("invalid expand")
+			}
+		}
+	}
 	if opts.Page != 0 && opts.Page < 1 {
 		return nil, fmt.Errorf("listSubitems: page must be at least 1")
 	}
@@ -1020,6 +1125,9 @@ func (c *Client) ListSubitems(ctx context.Context, opts ListSubitemsOptions) (an
 	}
 	if opts.PageSize != 0 && opts.PageSize < 1 {
 		return nil, fmt.Errorf("listSubitems: pageSize must be at least 1")
+	}
+	if opts.PageSize > 2147483647 {
+		return nil, fmt.Errorf("listSubitems: pageSize must be at most 2147483647")
 	}
 	path := strings.ReplaceAll(strings.ReplaceAll(strings.ReplaceAll("/v1/public/spaces/{spaceId}/boards/{boardId}/items/{itemId}/sub-items", "{spaceId}", url.PathEscape(opts.SpaceId)), "{boardId}", url.PathEscape(opts.BoardId)), "{itemId}", url.PathEscape(opts.ItemId))
 	query := url.Values{}
@@ -1072,12 +1180,8 @@ func (c *Client) GetSubscriptions(ctx context.Context, opts GetSubscriptionsOpti
 	if err := ValidateResponseShape("getSubscriptions", "json-object", out, []string{}, false, false); err != nil {
 		return nil, err
 	}
-	for _, key := range []string{"teams", "users"} {
-		if value, present := out.(map[string]any)[key]; present {
-			if _, ok := value.([]any); !ok {
-				return nil, fmt.Errorf("getSubscriptions: %s must be an array", key)
-			}
-		}
+	if err := ValidateOptionalArrays("getSubscriptions", out, "teams", "users"); err != nil {
+		return nil, err
 	}
 	return out, nil
 }
@@ -1087,6 +1191,11 @@ type GetSubscriptionsOptions struct {
 	BoardId string
 	ItemId  string
 }
+
+var OverrideSubscriptionsBody = BodySchema{Required: true, Fields: []BodyField{
+	{Name: "userIds", Required: true, Kind: BodyIDArray},
+	{Name: "teamIds", Required: true, Kind: BodyIDArray},
+}}
 
 func (c *Client) OverrideSubscriptions(ctx context.Context, opts OverrideSubscriptionsOptions) error {
 	if _, err := CanonicalInt64ID(opts.SpaceId); err != nil {
@@ -1100,8 +1209,8 @@ func (c *Client) OverrideSubscriptions(ctx context.Context, opts OverrideSubscri
 	}
 	path := strings.ReplaceAll(strings.ReplaceAll(strings.ReplaceAll("/v1/public/spaces/{spaceId}/boards/{boardId}/items/{itemId}/subscriptions", "{spaceId}", url.PathEscape(opts.SpaceId)), "{boardId}", url.PathEscape(opts.BoardId)), "{itemId}", url.PathEscape(opts.ItemId))
 	req := Request{Method: "PUT", Path: path, ExpectedStatuses: []int{200}}
-	jsonBody := opts.JSONBody
-	if err := ValidateJSONBody(jsonBody, true); err != nil {
+	jsonBody, err := OverrideSubscriptionsBody.Normalize(opts.JSONBody)
+	if err != nil {
 		return err
 	}
 	req.JSONBody = jsonBody
@@ -1126,6 +1235,9 @@ func (c *Client) ListTeams(ctx context.Context, opts ListTeamsOptions) (any, err
 	}
 	if opts.PageSize != 0 && opts.PageSize < 1 {
 		return nil, fmt.Errorf("listTeams: pageSize must be at least 1")
+	}
+	if opts.PageSize > 2147483647 {
+		return nil, fmt.Errorf("listTeams: pageSize must be at most 2147483647")
 	}
 	path := "/v1/public/teams"
 	query := url.Values{}
@@ -1165,12 +1277,8 @@ func (c *Client) GetTeam(ctx context.Context, opts GetTeamOptions) (any, error) 
 	if err := ValidateResponseShape("getTeam", "json-object", out, []string{}, false, false); err != nil {
 		return nil, err
 	}
-	for _, key := range []string{"members"} {
-		if value, present := out.(map[string]any)[key]; present {
-			if _, ok := value.([]any); !ok {
-				return nil, fmt.Errorf("getTeam: %s must be an array", key)
-			}
-		}
+	if err := ValidateOptionalArrays("getTeam", out, "members"); err != nil {
+		return nil, err
 	}
 	return out, nil
 }
@@ -1205,6 +1313,9 @@ func (c *Client) ListUsers(ctx context.Context, opts ListUsersOptions) (any, err
 	}
 	if opts.PageSize != 0 && opts.PageSize < 1 {
 		return nil, fmt.Errorf("listUsers: pageSize must be at least 1")
+	}
+	if opts.PageSize > 2147483647 {
+		return nil, fmt.Errorf("listUsers: pageSize must be at most 2147483647")
 	}
 	path := "/v1/public/users"
 	query := url.Values{}

@@ -4,6 +4,7 @@ import {
   PlakyClient,
   UploadValidationError,
   normalizeBase64UploadPlan,
+  normalizeBlobUploadPlan,
   normalizeItemCreatePlan,
   normalizeItemGroupCreatePlan,
   normalizeItemGroupUpdatePlan,
@@ -40,6 +41,26 @@ test("base64 upload plans hash decoded bytes without retaining base64", async ()
   assert.equal(normalized.plan.upload?.decodedBytes, 5);
   assert.equal(normalized.plan.upload?.sha256, "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824");
   assert.equal("fileBase64" in normalized.plan.body, false);
+});
+
+test("an upload plan states the media type that is sent, which a Blob carries in lower case", async () => {
+  const ids = { spaceId: 1, boardId: 2, itemId: 3 };
+  const contentType = 'Text/Plain; Note="A b"';
+  const sent = 'text/plain;note="a b"';
+  const base64 = await normalizeBase64UploadPlan({ ...ids, upload: { fileBase64: "aGVsbG8=", fileName: "a.txt", contentType } });
+  assert.deepEqual([base64.plan.upload?.mediaType, base64.upload.mediaType], [sent, sent]);
+  const parts = [];
+  const client = new PlakyClient({
+    apiKey: "test-key",
+    fetch: async (_url, init) => {
+      parts.push(/^content-type: (.*)\r$/im.exec(await new Response(init.body).text())?.[1]);
+      return Response.json({ id: 7 }, { status: 201 });
+    },
+  });
+  const file = new Blob(["hello"]);
+  const plan = await normalizeBlobUploadPlan({ ...ids, file, fileName: "a.txt", contentType });
+  await client.itemFiles.upload({ ...ids, file, fileName: "a.txt", contentType });
+  assert.deepEqual([plan.upload?.mediaType, parts], [sent, [sent]]);
 });
 
 test("plans expose stable typed validation failures", async () => {

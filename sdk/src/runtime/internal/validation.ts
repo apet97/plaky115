@@ -42,6 +42,18 @@ export function normalizeServerURL(serverURL: string): string {
   return url.toString().replace(/\/$/, "");
 }
 
+const IDEMPOTENCY_KEY = "idempotencyKey must be printable ASCII (U+0020 to U+007E), and must not be blank or have spaces around it";
+
+export function assertIdempotencyKey(value: unknown): asserts value is string {
+  if (typeof value !== "string" || value.trim() === "") throw new TypeError(IDEMPOTENCY_KEY);
+  assertIdempotencyHeaderValue(value);
+}
+
+export function assertIdempotencyHeaderValue(value: string): void {
+  const text = value.trim();
+  if (!/^[\x20-\x7e]*$/.test(value) || (text !== "" && text !== value)) throw new TypeError(IDEMPOTENCY_KEY);
+}
+
 export function validateRequestOptions(opts: PlakyRequestOptions): {
   serverURL: string;
   timeoutMs: number;
@@ -54,6 +66,7 @@ export function validateRequestOptions(opts: PlakyRequestOptions): {
   validateTimeout(timeoutMs);
   validateRetries(maxRetries);
   validateResponseLimit(maxResponseBytes);
+  if (opts.idempotencyKey !== undefined && opts.idempotencyKey !== null) assertIdempotencyKey(opts.idempotencyKey);
   return { serverURL: normalizeServerURL(opts.serverURL), timeoutMs, maxRetries, maxResponseBytes };
 }
 

@@ -1,4 +1,5 @@
 import { PlakyResponseContractError } from "../runtime/errors.js";
+import { createPace, type Pace } from "../runtime/internal/pacing.js";
 import { RateLimitSink } from "../runtime/rate-limit.js";
 import type { Interceptors } from "../runtime/interceptors.js";
 import { request as runtimeRequest, requestWithResponse as runtimeRequestWithResponse, resolveHeaders, mergeHeadersInto } from "../runtime/http.js";
@@ -17,6 +18,7 @@ import {
   validateRetries,
   validateTimeout,
 } from "../runtime/internal/validation.js";
+import { rememberApiKey } from "../runtime/internal/secrets.js";
 import { SpacesResource } from "./spaces.js";
 import { BoardsResource } from "./boards.js";
 import { ItemsResource } from "./items.js";
@@ -33,6 +35,7 @@ export type PlakyClientOptions = {
   timeoutMs?: number | undefined;
   maxRetries?: number | undefined;
   maxResponseBytes?: number | undefined;
+  requestsPerMinute?: number | undefined;
   headers?: HeaderProvider | undefined;
   fetch?: FetchLike | undefined;
   interceptors?: Interceptors | undefined;
@@ -47,15 +50,21 @@ type Resolved = {
   timeoutMs: number;
   maxRetries: number;
   maxResponseBytes: number;
+  requestsPerMinute?: number | undefined;
   headers?: HeaderProvider | undefined;
   fetch?: FetchLike | undefined;
   interceptors?: Interceptors | undefined;
   userAgent?: string | undefined;
 };
 
+function keyProvider(apiKey: ApiKeyProvider): Exclude<ApiKeyProvider, string> {
+  return typeof apiKey === "string" ? () => apiKey : apiKey;
+}
+
 export class PlakyClient {
   readonly options: Resolved;
   readonly rateLimit = new RateLimitSink();
+  private pace: Pace | undefined;
   readonly spaces: SpacesResource;
   readonly boards: BoardsResource;
   readonly items: ItemsResource;
@@ -67,9 +76,12 @@ export class PlakyClient {
   readonly itemFiles: ItemFilesResource;
 
   constructor(opts: PlakyClientOptions) {
-    if (typeof opts.apiKey === "string") assertApiKey(opts.apiKey);
+    if (typeof opts.apiKey === "string") {
+      assertApiKey(opts.apiKey);
+      rememberApiKey(opts.apiKey);
+    }
     const resolved: Resolved = {
-      apiKey: opts.apiKey,
+      apiKey: keyProvider(opts.apiKey),
       serverURL: normalizeServerURL(opts.serverURL ?? DEFAULT_SERVER_URL),
       timeoutMs: opts.timeoutMs ?? 30_000,
       maxRetries: opts.maxRetries ?? 2,
@@ -78,10 +90,20 @@ export class PlakyClient {
     validateTimeout(resolved.timeoutMs);
     validateRetries(resolved.maxRetries);
     validateResponseLimit(resolved.maxResponseBytes);
+    if (opts.requestsPerMinute !== undefined) {
+      resolved.requestsPerMinute = opts.requestsPerMinute;
+      this.pace = createPace(opts.requestsPerMinute);
+    }
     if (opts.headers !== undefined) resolved.headers = opts.headers;
     if (opts.fetch !== undefined) resolved.fetch = opts.fetch;
     if (opts.interceptors !== undefined) resolved.interceptors = opts.interceptors;
     if (opts.userAgent !== undefined) resolved.userAgent = opts.userAgent;
+    let provider = resolved.apiKey;
+    Object.defineProperty(resolved, "apiKey", {
+      enumerable: true,
+      get: () => provider,
+      set: (apiKey: ApiKeyProvider) => { provider = keyProvider(apiKey); },
+    });
     this.options = resolved;
     this.spaces = new SpacesResource(this);
     this.boards = new BoardsResource(this);
@@ -96,30 +118,34 @@ export class PlakyClient {
 
   withOptions(overrides: Partial<PlakyClientOptions>): PlakyClient {
     const headers = mergeHeaderProviders(this.options.headers, overrides.headers);
-    return new PlakyClient({
+    const requestsPerMinute = overrides.requestsPerMinute ?? this.options.requestsPerMinute;
+    const client = new PlakyClient({
       apiKey: overrides.apiKey ?? this.options.apiKey,
       serverURL: overrides.serverURL ?? this.options.serverURL,
       timeoutMs: overrides.timeoutMs ?? this.options.timeoutMs,
       maxRetries: overrides.maxRetries ?? this.options.maxRetries,
       maxResponseBytes: overrides.maxResponseBytes ?? this.options.maxResponseBytes,
+      ...(requestsPerMinute !== undefined ? { requestsPerMinute } : {}),
       ...(headers !== undefined ? { headers } : {}),
       ...(overrides.fetch !== undefined ? { fetch: overrides.fetch } : this.options.fetch !== undefined ? { fetch: this.options.fetch } : {}),
       ...(overrides.interceptors !== undefined ? { interceptors: overrides.interceptors } : this.options.interceptors !== undefined ? { interceptors: this.options.interceptors } : {}),
       ...(overrides.userAgent !== undefined ? { userAgent: overrides.userAgent } : this.options.userAgent !== undefined ? { userAgent: this.options.userAgent } : {}),
     });
+    if (overrides.requestsPerMinute === undefined) client.pace = this.pace;
+    return client;
   }
 
-  request<T>(req: RawRequest, options?: PlakyRequestOverrides): Promise<T> {
+  async request<T>(req: RawRequest, options?: PlakyRequestOverrides): Promise<T> {
     return runtimeRequest<T>(req, this.requestOptions(options));
   }
 
-  requestWithResponse<T>(req: RawRequest, options?: PlakyRequestOverrides): Promise<PlakyApiResponse<T>> {
+  async requestWithResponse<T>(req: RawRequest, options?: PlakyRequestOverrides): Promise<PlakyApiResponse<T>> {
     return runtimeRequestWithResponse<T>(req, this.requestOptions(options));
   }
 
   requestOptions(extra?: PlakyRequestOverrides): PlakyRequestOptions {
     const base: PlakyRequestOptions = {
-      apiKey: this.options.apiKey,
+      apiKey: keyProvider(this.options.apiKey),
       serverURL: this.options.serverURL,
       timeoutMs: this.options.timeoutMs,
       maxRetries: this.options.maxRetries,
@@ -128,6 +154,7 @@ export class PlakyClient {
     };
     const headers = mergeHeaderProviders(this.options.headers, extra?.headers);
     if (headers !== undefined) base.headers = headers;
+    if (this.pace !== undefined) base.pace = this.pace;
     if (this.options.fetch !== undefined) base.fetch = this.options.fetch;
     if (this.options.interceptors !== undefined) base.interceptors = this.options.interceptors;
     if (this.options.userAgent !== undefined) base.userAgent = this.options.userAgent;

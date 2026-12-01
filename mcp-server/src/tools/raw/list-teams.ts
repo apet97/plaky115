@@ -5,7 +5,7 @@ import type { McpToolDefinition } from "../../runtime/types.js";
 
 const args = z.strictObject({
   page: z.number().int().min(1).max(2147483647).describe("Page number.").optional(),
-  pageSize: z.number().int().min(1).describe("Page size.").optional(),
+  pageSize: z.number().int().min(1).max(2147483647).describe("Page size.").optional(),
 });
 const rawOutput = z.looseObject({ data: z.array(z.unknown()), hasMore: z.boolean() });
 const output = rawOutput;
@@ -13,7 +13,7 @@ const output = rawOutput;
 export const listTeamsTool: McpToolDefinition = {
   name: "plaky_list_teams",
   title: "List teams",
-  description: "List workspace teams",
+  description: "List Plaky teams visible to the API key. The API rejected pageSize above 1000 on 2026-11-29.",
   scopes: ["read"],
   sensitiveOutput: false,
   annotations: {

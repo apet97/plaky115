@@ -12,6 +12,6 @@ export type ResponseInterceptorContext = {
 };
 
 export type Interceptors = {
-  request?: (ctx: RequestInterceptorContext) => Promise<{ url: string; init: RequestInit }> | { url: string; init: RequestInit };
-  response?: (ctx: ResponseInterceptorContext) => Promise<void> | void;
+  request?: ((ctx: RequestInterceptorContext) => Promise<{ url: string; init: RequestInit }> | { url: string; init: RequestInit }) | undefined;
+  response?: ((ctx: ResponseInterceptorContext) => Promise<void> | void) | undefined;
 };

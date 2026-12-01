@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { createHash } from "node:crypto";
+import { crc32 } from "node:zlib";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const installer = join(root, "cli/scripts/install.sh");
@@ -180,6 +181,40 @@ test("PowerShell replacement preserves a recoverable executable and reports only
   } finally { await rm(dir, { recursive: true, force: true }); }
 });
 
+test("PowerShell installer refuses an entry name that contains NUL and installs beside one that only spells a backslash and a zero", async t => {
+  const probe = spawnSync("pwsh", ["-NoProfile", "-Command", "exit 0"]);
+  if (probe.error?.code === "ENOENT") return t.skip("pwsh unavailable");
+  assert.equal(probe.status, 0);
+  const dir = await mkdtemp(join(tmpdir(), "plaky115-ps-names-test-"));
+  try {
+    const version = "v0.2.1";
+    const name = "plaky115_Windows_x86_64.zip";
+    const attempt = async (label, extraName) => {
+      const release = join(dir, label, version);
+      const install = join(dir, label, "install");
+      await mkdir(release, { recursive: true });
+      await mkdir(install);
+      const archive = storedZip([["plaky115.exe", "new"], [extraName, "extra"]]);
+      await writeFile(join(release, name), archive);
+      await writeFile(join(release, "checksums.txt"), createHash("sha256").update(archive).digest("hex") + "  " + name + "\n");
+      const result = spawnSync("pwsh", ["-NoProfile", "-Command",
+        "try { & $env:INSTALLER_SCRIPT } catch { [Console]::Error.WriteLine($_.Exception.Message); exit 1 }"], {
+        encoding: "utf8",
+        env: { ...process.env, INSTALLER_SCRIPT: join(root, "cli/scripts/install.ps1"), PROCESSOR_ARCHITECTURE: "AMD64", PLAKY115_INSTALL_TESTING: "1",
+          PLAKY115_VERSION: version, PLAKY115_INSTALL_DIR: install, PLAKY115_INSTALL_TEST_BASE_URL: pathToFileURL(join(dir, label)).href },
+      });
+      return { status: result.status, stderr: result.stderr.trim(), installed: await readdir(install), target: join(install, "plaky115.exe") };
+    };
+
+    const refused = await attempt("nul", "unsafe\0name.txt");
+    assert.deepEqual([refused.status, refused.stderr, refused.installed], [1, "archive contains an unsafe path", []]);
+
+    const accepted = await attempt("backslash-zero", "notes\\0.9.txt");
+    assert.deepEqual([accepted.status, accepted.stderr, accepted.installed], [0, "", ["plaky115.exe"]]);
+    assert.equal(await readFile(accepted.target, "utf8"), "new");
+  } finally { await rm(dir, { recursive: true, force: true }); }
+});
+
 test("both installers fail closed on checksum, archive path, and test-URL boundaries", async () => {
   const shell = await readFile(installer, "utf8");
   const powershell = await readFile(join(root, "cli/scripts/install.ps1"), "utf8");
@@ -203,6 +238,17 @@ test("both installers fail closed on checksum, archive path, and test-URL bounda
   assert.match(powershell, /^#Requires -Version 7\.2$/m);
   assert.ok(powershell.includes("$PSVersionTable.PSVersion -lt [version]'7.2'"));
   assert.doesNotMatch(powershell, /::Replace\s*\(/i);
+  assert.ok(powershell.includes("$entry.FullName.Contains([char]0)"), "archive entry names must be tested for a NUL character");
+  assert.ok(!powershell.includes("'\\0'"), "'\\0' is not a NUL character in PowerShell");
+  assert.deepEqual(powershell.match(/\$matches\b(?!\[\d+\])/gi), null, "the automatic $Matches variable must not be assigned or used as a local");
+  assert.equal(powershell.match(/\$Matches\[\d+\]/gi).length, 3);
+  assert.ok(powershell.includes("$expectedHashes = @(Get-Content -LiteralPath $checksumsPath | ForEach-Object {"));
+  assert.ok(powershell.includes('if ($expectedHashes.Count -ne 1) { throw "checksums.txt must contain exactly one entry for $archiveName" }'));
+  assert.ok(powershell.includes('if ($actual -ine $expectedHashes[0]) { throw "checksum mismatch" }'));
+  const gate = powershell.indexOf("$PSVersionTable.PSVersion -lt [version]'7.2'");
+  for (const later of ["New-Item -ItemType Directory", 'Copy-BoundedUrl "$releaseBase/$archiveName"', "$expectedHashes = @(", "$entry.FullName.Contains([char]0)", "[System.IO.File]::Move($staged, $target, $true)"]) {
+    assert.ok(gate !== -1 && powershell.indexOf(later) > gate, `the PowerShell version gate must precede: ${later}`);
+  }
   const replacement = [
     '$originalHash = (Get-FileHash -Algorithm SHA256 -LiteralPath $target).Hash',
     '[System.IO.File]::Copy($target, $backup)',
@@ -293,6 +339,40 @@ async function createFixture({ checksum, mode } = {}) {
   const line = `${checksum ?? actual}  ${archiveName()}\n`;
   await writeFile(join(release, "checksums.txt"), mode === "duplicate" ? line + line : line);
   return { root: rootDir, releaseRoot: join(rootDir, "releases"), install };
+}
+
+function storedZip(entries) {
+  const locals = [];
+  const records = [];
+  let offset = 0;
+  for (const [name, text] of entries) {
+    const file = Buffer.from(name, "latin1");
+    const data = Buffer.from(text);
+    const local = Buffer.alloc(30);
+    local.writeUInt32LE(0x04034b50, 0);
+    local.writeUInt16LE(20, 4);
+    local.writeUInt16LE(33, 12);
+    local.writeUInt32LE(crc32(data), 14);
+    local.writeUInt32LE(data.length, 18);
+    local.writeUInt32LE(data.length, 22);
+    local.writeUInt16LE(file.length, 26);
+    const record = Buffer.alloc(46);
+    record.writeUInt32LE(0x02014b50, 0);
+    record.writeUInt16LE(20, 4);
+    local.copy(record, 6, 4, 30);
+    record.writeUInt32LE(offset, 42);
+    locals.push(local, file, data);
+    records.push(record, file);
+    offset += local.length + file.length + data.length;
+  }
+  const directory = Buffer.concat(records);
+  const end = Buffer.alloc(22);
+  end.writeUInt32LE(0x06054b50, 0);
+  end.writeUInt16LE(entries.length, 8);
+  end.writeUInt16LE(entries.length, 10);
+  end.writeUInt32LE(directory.length, 12);
+  end.writeUInt32LE(offset, 16);
+  return Buffer.concat([...locals, directory, end]);
 }
 
 function runInstaller(fixture, extraEnv = {}) {

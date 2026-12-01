@@ -27,6 +27,12 @@ Key paths:
 - `openapi/plaky115-operation-metadata.json` — generated operation semantics.
 - `verification/tla/` & `.agents/skills/verify-plaky-safety/SKILL.md` — TLA+
   safety models (`MutationReceipts`, `InstallerReplacement`) and TLC verifier.
+  `.claude/skills/verify-plaky-safety` symlinks to the skill; invoke it before
+  changing a covered path and follow "Formal verification and skill
+  maintenance" in `AGENTS.md` afterwards.
+- `.claude/agents/` — `plaky-implementer`, `plaky-formal-verifier`, and
+  `plaky-reviewer` subagent definitions (pinned model and effort, worktree
+  isolation, skill preloaded).
 
 ## Choose the smallest gate
 
@@ -109,6 +115,53 @@ change it, regenerate, and review the complete drift.
   aliases fail before network access; file plans never echo base64.
 - CLI credentials prefer the environment or `--api-key-stdin`; `--api-key` is
   deprecated and must never be copied into examples.
+- `updateItemField` requires `value` and `overrideSubscriptions` requires both
+  arrays on every surface, because the live API clears data when they are
+  omitted. The SDK body encoder also refuses `NaN`, `Infinity`, an invalid
+  `Date` and array holes, which JSON would send as `null`.
+- Raw MCP and the raw CLI make the same accept or reject decision for a body;
+  `scripts/test-cross-surface-parity.mjs` declares every difference as a class
+  with a reason and a pinned row list, fails on an undeclared one, and holds
+  `cli/README.md` to the same list.
+- SDK response-position enums are open (known values or any string); the
+  generated `PlakyOpenApiComponents` types stay closed like the contract.
+- `destructiveHint` (13 of 17 writes) is separate from the destructive scope
+  (six operations). `idempotentHint` is `false` for `moveItemToGroup` and
+  `updateItemComment`: a live repeat changed `ranking` and `updatedAt`.
+- The configured API key is redacted by exact value as well as by pattern;
+  structured data goes through `redactRecord` so IDs and numbers stay exact.
+- CLI exit status `3` is a failed API request with no write in doubt, `4` a
+  started write with an unconfirmed outcome. `items-bulk-update` reports the
+  worst report row (`4` ambiguous, `3` rejected, `1` nothing sent).
+- A value the caller gave is sent as given or refused, never dropped: every
+  surface refuses `1e400`, MCP tools refuse an own `__proto__` key and an
+  integer outside the safe range (a fraction arrives at MCP as the nearest
+  double, which the tool cannot tell from the digits given), the SDK refuses binary data, an object JSON
+  would send as `{}` although it holds something, and a header HTTP cannot
+  carry (an object property that is `undefined`, a function or a symbol is left
+  out, as JSON leaves it out), and the CLI refuses an empty value of a text
+  flag and an empty entry of a repeated flag.
+- `client.options.apiKey` is a provider function, and SDK pre-network refusals
+  arrive as rejections. Each write body is serialized once; that copy is
+  judged and sent.
+- A mode and scope selection that mounts no MCP tool is a usage error.
+- `plaky115 commands` prints the command list as JSON without a key or a request;
+  exit status `4` means a write in doubt, not a missing key.
+- Request pacing is off unless the caller gives a rate, and waits before dispatch.
+- The size of `tools/list` has a budget per mode (`tool-selection.test.mjs`).
+- The MCP HTTP listener lets an admitted caller read a `413`, `415` or `405`
+  sent mid-upload by discarding at most 64 MiB for at most 30 seconds; a
+  request refused before admission gets no discard and no body read.
+- A key equal to a word of the MCP result envelope, or to a word the SDK or the
+  server writes into a receipt or an API problem itself, is not redacted there
+  (`MCP_ENVELOPE_NAMES`/`MCP_ENVELOPE_VALUES` in `compaction.ts`, `keeping` in
+  `mutations.ts`, `PROBLEM_NAMES` in `errors.ts`). Values are always searched.
+- The MCP HTTP listener serves one request per connection at a time, refuses a
+  pipelined request with HTTP 400 before dispatch, and drains in-flight
+  requests for up to 10 seconds on shutdown. Skills follow `--mode`, not
+  `--scope`.
+- `docs/api-behavior.md` tags each statement with its evidence class; keep a
+  live observation dated and do not promote an inference to an observation.
 
 ## Live and release work
 

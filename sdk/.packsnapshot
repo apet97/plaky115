@@ -52,6 +52,10 @@ esm/fields/builders.d.ts
 esm/fields/builders.d.ts.map
 esm/fields/builders.js
 esm/fields/builders.js.map
+esm/fields/describe.d.ts
+esm/fields/describe.d.ts.map
+esm/fields/describe.js
+esm/fields/describe.js.map
 esm/fields/values.d.ts
 esm/fields/values.d.ts.map
 esm/fields/values.js
@@ -96,6 +100,10 @@ esm/runtime/internal/fetcher.d.ts
 esm/runtime/internal/fetcher.d.ts.map
 esm/runtime/internal/fetcher.js
 esm/runtime/internal/fetcher.js.map
+esm/runtime/internal/pacing.d.ts
+esm/runtime/internal/pacing.d.ts.map
+esm/runtime/internal/pacing.js
+esm/runtime/internal/pacing.js.map
 esm/runtime/internal/request-builders.d.ts
 esm/runtime/internal/request-builders.d.ts.map
 esm/runtime/internal/request-builders.js
@@ -108,6 +116,10 @@ esm/runtime/internal/retry-policy.d.ts
 esm/runtime/internal/retry-policy.d.ts.map
 esm/runtime/internal/retry-policy.js
 esm/runtime/internal/retry-policy.js.map
+esm/runtime/internal/secrets.d.ts
+esm/runtime/internal/secrets.d.ts.map
+esm/runtime/internal/secrets.js
+esm/runtime/internal/secrets.js.map
 esm/runtime/internal/validation.d.ts
 esm/runtime/internal/validation.d.ts.map
 esm/runtime/internal/validation.js

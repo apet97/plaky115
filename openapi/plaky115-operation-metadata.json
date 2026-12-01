@@ -8,6 +8,7 @@
       "method": "GET",
       "path": "/v1/public/spaces",
       "summary": "List workspace spaces",
+      "description": "List Plaky spaces visible to the API key, optionally embedding boards. The API rejected pageSize above 1000 on 2026-11-29.",
       "mcpName": "plaky_list_spaces",
       "mcpTitle": "List spaces",
       "scopes": [
@@ -15,6 +16,7 @@
       ],
       "readOnly": true,
       "destructive": false,
+      "destructiveHint": false,
       "idempotent": true,
       "openWorld": true,
       "list": true,
@@ -87,7 +89,8 @@
               "type": "integer",
               "format": "int32",
               "default": 50,
-              "minimum": 1
+              "minimum": 1,
+              "maximum": 2147483647
             },
             "style": "form",
             "explode": true
@@ -119,6 +122,7 @@
       "method": "GET",
       "path": "/v1/public/spaces/{spaceId}",
       "summary": "Retrieve a space",
+      "description": "Retrieve one Plaky space by ID.",
       "mcpName": "plaky_get_space",
       "mcpTitle": "Get space",
       "scopes": [
@@ -126,6 +130,7 @@
       ],
       "readOnly": true,
       "destructive": false,
+      "destructiveHint": false,
       "idempotent": true,
       "openWorld": true,
       "list": false,
@@ -204,6 +209,7 @@
       "method": "GET",
       "path": "/v1/public/spaces/{spaceId}/boards",
       "summary": "List space boards",
+      "description": "List boards in a Plaky space. The API rejected pageSize above 1000 on 2026-11-29.",
       "mcpName": "plaky_list_boards",
       "mcpTitle": "List boards",
       "scopes": [
@@ -211,6 +217,7 @@
       ],
       "readOnly": true,
       "destructive": false,
+      "destructiveHint": false,
       "idempotent": true,
       "openWorld": true,
       "list": true,
@@ -278,7 +285,8 @@
               "type": "integer",
               "format": "int32",
               "default": 50,
-              "minimum": 1
+              "minimum": 1,
+              "maximum": 2147483647
             },
             "style": "form",
             "explode": true
@@ -291,6 +299,7 @@
       "method": "GET",
       "path": "/v1/public/spaces/{spaceId}/boards/{boardId}",
       "summary": "Retrieve a board",
+      "description": "Retrieve one Plaky board by space ID and board ID.",
       "mcpName": "plaky_get_board",
       "mcpTitle": "Get board",
       "scopes": [
@@ -298,6 +307,7 @@
       ],
       "readOnly": true,
       "destructive": false,
+      "destructiveHint": false,
       "idempotent": true,
       "openWorld": true,
       "list": false,
@@ -353,6 +363,7 @@
       "method": "GET",
       "path": "/v1/public/spaces/{spaceId}/boards/{boardId}/item-groups",
       "summary": "List board item groups",
+      "description": "List item groups on one Plaky board. The API rejected pageSize above 1000 on 2026-11-29.",
       "mcpName": "plaky_list_item_groups",
       "mcpTitle": "List item groups",
       "scopes": [
@@ -360,6 +371,7 @@
       ],
       "readOnly": true,
       "destructive": false,
+      "destructiveHint": false,
       "idempotent": true,
       "openWorld": true,
       "list": true,
@@ -439,7 +451,8 @@
               "type": "integer",
               "format": "int32",
               "default": 50,
-              "minimum": 1
+              "minimum": 1,
+              "maximum": 2147483647
             },
             "style": "form",
             "explode": true
@@ -452,6 +465,7 @@
       "method": "POST",
       "path": "/v1/public/spaces/{spaceId}/boards/{boardId}/item-groups",
       "summary": "Create an item group",
+      "description": "Create an item group on one Plaky board. Body: title, color (#RRGGBB), and optionally ranking. color is required because the API answers HTTP 500 without it.",
       "mcpName": "plaky_create_item_group",
       "mcpTitle": "Create item group",
       "scopes": [
@@ -459,6 +473,7 @@
       ],
       "readOnly": false,
       "destructive": false,
+      "destructiveHint": false,
       "idempotent": false,
       "openWorld": true,
       "list": false,
@@ -529,6 +544,7 @@
       "method": "DELETE",
       "path": "/v1/public/spaces/{spaceId}/boards/{boardId}/item-groups/{itemGroupId}",
       "summary": "Delete an item group",
+      "description": "Delete one Plaky item group and every item in it.",
       "mcpName": "plaky_delete_item_group",
       "mcpTitle": "Delete item group",
       "scopes": [
@@ -537,6 +553,7 @@
       ],
       "readOnly": false,
       "destructive": true,
+      "destructiveHint": true,
       "idempotent": true,
       "openWorld": true,
       "list": false,
@@ -596,6 +613,7 @@
       "method": "GET",
       "path": "/v1/public/spaces/{spaceId}/boards/{boardId}/item-groups/{itemGroupId}",
       "summary": "Retrieve an item group",
+      "description": "Retrieve one Plaky item group by ID.",
       "mcpName": "plaky_get_item_group",
       "mcpTitle": "Get item group",
       "scopes": [
@@ -603,6 +621,7 @@
       ],
       "readOnly": true,
       "destructive": false,
+      "destructiveHint": false,
       "idempotent": true,
       "openWorld": true,
       "list": false,
@@ -666,6 +685,7 @@
       "method": "PUT",
       "path": "/v1/public/spaces/{spaceId}/boards/{boardId}/item-groups/{itemGroupId}",
       "summary": "Update an item group",
+      "description": "Replace the title, color and ranking of one Plaky item group. color is required because the API answers HTTP 500 without it.",
       "mcpName": "plaky_update_item_group",
       "mcpTitle": "Update item group",
       "scopes": [
@@ -673,6 +693,7 @@
       ],
       "readOnly": false,
       "destructive": false,
+      "destructiveHint": true,
       "idempotent": true,
       "openWorld": true,
       "list": false,
@@ -759,6 +780,7 @@
       "method": "PUT",
       "path": "/v1/public/spaces/{spaceId}/boards/{boardId}/item-groups/{itemGroupId}/archive",
       "summary": "Archive an item group",
+      "description": "Archive one Plaky item group. There is no public unarchive: an archived group is no longer listed or readable (404) and cannot be updated (403), but can still be deleted.",
       "mcpName": "plaky_archive_item_group",
       "mcpTitle": "Archive item group",
       "scopes": [
@@ -767,6 +789,7 @@
       ],
       "readOnly": false,
       "destructive": true,
+      "destructiveHint": true,
       "idempotent": true,
       "openWorld": true,
       "list": false,
@@ -826,6 +849,7 @@
       "method": "GET",
       "path": "/v1/public/spaces/{spaceId}/boards/{boardId}/items",
       "summary": "List board items",
+      "description": "List items on a Plaky board with optional view, parent, and expansion filters. The API rejected pageSize above 1000 on 2026-11-29.",
       "mcpName": "plaky_list_items",
       "mcpTitle": "List board items",
       "scopes": [
@@ -833,6 +857,7 @@
       ],
       "readOnly": true,
       "destructive": false,
+      "destructiveHint": false,
       "idempotent": true,
       "openWorld": true,
       "list": true,
@@ -976,7 +1001,8 @@
               "type": "integer",
               "format": "int32",
               "default": 50,
-              "minimum": 1
+              "minimum": 1,
+              "maximum": 2147483647
             },
             "style": "form",
             "explode": true
@@ -1052,6 +1078,7 @@
       "method": "POST",
       "path": "/v1/public/spaces/{spaceId}/boards/{boardId}/items",
       "summary": "Create an item",
+      "description": "Create a Plaky item. Body, all optional: title, groupId or groupTitle, parentId (for a subitem), fields (values by field key or title), subscribedUserIds and subscribedTeamIds. DEPENDENCY field values are read-only (HTTP 400 ILLEGAL_ATTRIBUTE_VALUE).",
       "mcpName": "plaky_create_item",
       "mcpTitle": "Create item",
       "scopes": [
@@ -1059,6 +1086,7 @@
       ],
       "readOnly": false,
       "destructive": false,
+      "destructiveHint": false,
       "idempotent": false,
       "openWorld": true,
       "list": false,
@@ -1073,6 +1101,10 @@
         "targetIdProperties": [
           "groupId",
           "parentId"
+        ],
+        "idArrayProperties": [
+          "subscribedTeamIds",
+          "subscribedUserIds"
         ],
         "allowEmptyObject": true
       },
@@ -1123,6 +1155,7 @@
       "method": "DELETE",
       "path": "/v1/public/spaces/{spaceId}/boards/{boardId}/items/{itemId}",
       "summary": "Delete an item",
+      "description": "Delete one Plaky item by ID.",
       "mcpName": "plaky_delete_item",
       "mcpTitle": "Delete item",
       "scopes": [
@@ -1131,6 +1164,7 @@
       ],
       "readOnly": false,
       "destructive": true,
+      "destructiveHint": true,
       "idempotent": true,
       "openWorld": true,
       "list": false,
@@ -1190,6 +1224,7 @@
       "method": "GET",
       "path": "/v1/public/spaces/{spaceId}/boards/{boardId}/items/{itemId}",
       "summary": "Retrieve an item",
+      "description": "Retrieve one Plaky item by ID.",
       "mcpName": "plaky_get_item",
       "mcpTitle": "Get item",
       "scopes": [
@@ -1197,6 +1232,7 @@
       ],
       "readOnly": true,
       "destructive": false,
+      "destructiveHint": false,
       "idempotent": true,
       "openWorld": true,
       "list": false,
@@ -1311,6 +1347,7 @@
       "method": "GET",
       "path": "/v1/public/spaces/{spaceId}/boards/{boardId}/items/{itemId}/comments",
       "summary": "List item comments",
+      "description": "List comments on one Plaky item.",
       "mcpName": "plaky_list_item_comments",
       "mcpTitle": "List item comments",
       "scopes": [
@@ -1318,6 +1355,7 @@
       ],
       "readOnly": true,
       "destructive": false,
+      "destructiveHint": false,
       "idempotent": true,
       "openWorld": true,
       "list": true,
@@ -1379,6 +1417,7 @@
       "method": "POST",
       "path": "/v1/public/spaces/{spaceId}/boards/{boardId}/items/{itemId}/comments",
       "summary": "Create item comment",
+      "description": "Add a comment to one Plaky item. Body: text, and repliesToId to reply to a comment.",
       "mcpName": "plaky_create_item_comment",
       "mcpTitle": "Create item comment",
       "scopes": [
@@ -1386,6 +1425,7 @@
       ],
       "readOnly": false,
       "destructive": false,
+      "destructiveHint": false,
       "idempotent": false,
       "openWorld": true,
       "list": false,
@@ -1470,6 +1510,7 @@
       "method": "DELETE",
       "path": "/v1/public/spaces/{spaceId}/boards/{boardId}/items/{itemId}/comments/{itemCommentId}",
       "summary": "Delete item comment",
+      "description": "Delete one Plaky item comment by ID.",
       "mcpName": "plaky_delete_item_comment",
       "mcpTitle": "Delete item comment",
       "scopes": [
@@ -1478,6 +1519,7 @@
       ],
       "readOnly": false,
       "destructive": true,
+      "destructiveHint": true,
       "idempotent": true,
       "openWorld": true,
       "list": false,
@@ -1549,6 +1591,7 @@
       "method": "PUT",
       "path": "/v1/public/spaces/{spaceId}/boards/{boardId}/items/{itemId}/comments/{itemCommentId}",
       "summary": "Update item comment",
+      "description": "Replace the text of one Plaky item comment. Body: text, and optionally repliesToId. A repeat with the same text still moves updatedAt.",
       "mcpName": "plaky_update_item_comment",
       "mcpTitle": "Update item comment",
       "scopes": [
@@ -1556,7 +1599,8 @@
       ],
       "readOnly": false,
       "destructive": false,
-      "idempotent": true,
+      "destructiveHint": true,
+      "idempotent": false,
       "openWorld": true,
       "list": false,
       "mutation": true,
@@ -1651,6 +1695,7 @@
       "method": "PUT",
       "path": "/v1/public/spaces/{spaceId}/boards/{boardId}/items/{itemId}/comments/{itemCommentId}/reactions",
       "summary": "Replace comment reactions",
+      "description": "Replace the current user's reactions on one Plaky item comment. Body: reactions, an array of {\"value\": \"1f44d\"} with the code point of an emoji. An empty array removes them.",
       "mcpName": "plaky_replace_comment_reactions",
       "mcpTitle": "Replace comment reactions",
       "scopes": [
@@ -1658,6 +1703,7 @@
       ],
       "readOnly": false,
       "destructive": false,
+      "destructiveHint": true,
       "idempotent": true,
       "openWorld": true,
       "list": false,
@@ -1740,6 +1786,7 @@
       "method": "PATCH",
       "path": "/v1/public/spaces/{spaceId}/boards/{boardId}/items/{itemId}/fields",
       "summary": "Update item fields",
+      "description": "Update several field values on one Plaky item, keyed by field key or title. The update is atomic: one unknown field rejects the whole request. DEPENDENCY field values are read-only (HTTP 400 ILLEGAL_ATTRIBUTE_VALUE).",
       "mcpName": "plaky_update_item_fields",
       "mcpTitle": "Update item fields",
       "scopes": [
@@ -1747,6 +1794,7 @@
       ],
       "readOnly": false,
       "destructive": false,
+      "destructiveHint": true,
       "idempotent": true,
       "openWorld": true,
       "list": false,
@@ -1817,6 +1865,7 @@
       "method": "PATCH",
       "path": "/v1/public/spaces/{spaceId}/boards/{boardId}/items/{itemId}/fields/{itemFieldKey}",
       "summary": "Update one item field",
+      "description": "Replace the stored value of one field on one Plaky item. {\"value\": null} clears it, except that STATUS, LINK and TIMELINE fields reject null (HTTP 400). DEPENDENCY field values are read-only (HTTP 400 ILLEGAL_ATTRIBUTE_VALUE).",
       "mcpName": "plaky_update_item_field",
       "mcpTitle": "Update item field",
       "scopes": [
@@ -1824,6 +1873,7 @@
       ],
       "readOnly": false,
       "destructive": false,
+      "destructiveHint": true,
       "idempotent": true,
       "openWorld": true,
       "list": false,
@@ -1834,8 +1884,10 @@
         "mediaType": "application/json",
         "schemaRef": "#/components/schemas/FieldValueChangeRequest",
         "rootKind": "object",
-        "requiredProperties": [],
-        "allowEmptyObject": true
+        "requiredProperties": [
+          "value"
+        ],
+        "allowEmptyObject": false
       },
       "success": {
         "status": 200,
@@ -1906,6 +1958,7 @@
       "method": "GET",
       "path": "/v1/public/spaces/{spaceId}/boards/{boardId}/items/{itemId}/files",
       "summary": "List item files",
+      "description": "List file attachments on one Plaky item.",
       "mcpName": "plaky_list_item_files",
       "mcpTitle": "List item files",
       "scopes": [
@@ -1913,6 +1966,7 @@
       ],
       "readOnly": true,
       "destructive": false,
+      "destructiveHint": false,
       "idempotent": true,
       "openWorld": true,
       "list": true,
@@ -1974,6 +2028,7 @@
       "method": "POST",
       "path": "/v1/public/spaces/{spaceId}/boards/{boardId}/items/{itemId}/files",
       "summary": "Upload an item file",
+      "description": "Upload one file attachment to a Plaky item.",
       "mcpName": "plaky_upload_item_file",
       "mcpTitle": "Upload item file",
       "scopes": [
@@ -1981,6 +2036,7 @@
       ],
       "readOnly": false,
       "destructive": false,
+      "destructiveHint": false,
       "idempotent": false,
       "openWorld": true,
       "list": false,
@@ -2064,6 +2120,7 @@
       "method": "DELETE",
       "path": "/v1/public/spaces/{spaceId}/boards/{boardId}/items/{itemId}/files/{itemFileId}",
       "summary": "Delete an item file",
+      "description": "Delete one Plaky item file by ID.",
       "mcpName": "plaky_delete_item_file",
       "mcpTitle": "Delete item file",
       "scopes": [
@@ -2072,6 +2129,7 @@
       ],
       "readOnly": false,
       "destructive": true,
+      "destructiveHint": true,
       "idempotent": true,
       "openWorld": true,
       "list": false,
@@ -2143,6 +2201,7 @@
       "method": "GET",
       "path": "/v1/public/spaces/{spaceId}/boards/{boardId}/items/{itemId}/files/{itemFileId}",
       "summary": "Retrieve an item file",
+      "description": "Retrieve metadata for one Plaky item file.",
       "mcpName": "plaky_get_item_file",
       "mcpTitle": "Get item file",
       "scopes": [
@@ -2150,6 +2209,7 @@
       ],
       "readOnly": true,
       "destructive": false,
+      "destructiveHint": false,
       "idempotent": true,
       "openWorld": true,
       "list": false,
@@ -2225,6 +2285,7 @@
       "method": "PUT",
       "path": "/v1/public/spaces/{spaceId}/boards/{boardId}/items/{itemId}/files/{itemFileId}",
       "summary": "Update an item file",
+      "description": "Rename one Plaky item file. Body: name, and optionally description.",
       "mcpName": "plaky_update_item_file",
       "mcpTitle": "Update item file",
       "scopes": [
@@ -2232,6 +2293,7 @@
       ],
       "readOnly": false,
       "destructive": false,
+      "destructiveHint": true,
       "idempotent": true,
       "openWorld": true,
       "list": false,
@@ -2252,7 +2314,10 @@
             "maxLength": 255
           }
         },
-        "allowEmptyObject": false
+        "allowEmptyObject": false,
+        "fileNameProperties": [
+          "name"
+        ]
       },
       "success": {
         "status": 200,
@@ -2321,6 +2386,7 @@
       "method": "GET",
       "path": "/v1/public/spaces/{spaceId}/boards/{boardId}/items/{itemId}/files/{itemFileId}/download",
       "summary": "Get an item file download link",
+      "description": "Return a temporary download link for one Plaky item file.",
       "mcpName": "plaky_get_item_file_download",
       "mcpTitle": "Get item file download",
       "scopes": [
@@ -2328,6 +2394,7 @@
       ],
       "readOnly": true,
       "destructive": false,
+      "destructiveHint": false,
       "idempotent": true,
       "openWorld": true,
       "list": false,
@@ -2404,6 +2471,7 @@
       "method": "PATCH",
       "path": "/v1/public/spaces/{spaceId}/boards/{boardId}/items/{itemId}/group",
       "summary": "Move item to group",
+      "description": "Move an item to the group named by itemGroupId. Each call repositions the item: its ranking changes even when it is already in the destination group.",
       "mcpName": "plaky_move_item_to_group",
       "mcpTitle": "Move item to group",
       "scopes": [
@@ -2411,6 +2479,7 @@
       ],
       "readOnly": false,
       "destructive": false,
+      "destructiveHint": true,
       "idempotent": false,
       "openWorld": true,
       "list": false,
@@ -2493,6 +2562,7 @@
       "method": "GET",
       "path": "/v1/public/spaces/{spaceId}/boards/{boardId}/items/{itemId}/sub-items",
       "summary": "List subitems",
+      "description": "List subitems under one Plaky item. The API rejected pageSize above 1000 on 2026-11-29.",
       "mcpName": "plaky_list_subitems",
       "mcpTitle": "List subitems",
       "scopes": [
@@ -2500,6 +2570,7 @@
       ],
       "readOnly": true,
       "destructive": false,
+      "destructiveHint": false,
       "idempotent": true,
       "openWorld": true,
       "list": true,
@@ -2614,7 +2685,8 @@
               "type": "integer",
               "format": "int32",
               "default": 50,
-              "minimum": 1
+              "minimum": 1,
+              "maximum": 2147483647
             },
             "style": "form",
             "explode": true
@@ -2652,6 +2724,7 @@
       "method": "GET",
       "path": "/v1/public/spaces/{spaceId}/boards/{boardId}/items/{itemId}/subscriptions",
       "summary": "List item subscribers",
+      "description": "Retrieve the users and teams subscribed to an item.",
       "mcpName": "plaky_get_subscriptions",
       "mcpTitle": "List item subscribers",
       "scopes": [
@@ -2659,6 +2732,7 @@
       ],
       "readOnly": true,
       "destructive": false,
+      "destructiveHint": false,
       "idempotent": true,
       "openWorld": true,
       "list": false,
@@ -2726,6 +2800,7 @@
       "method": "PUT",
       "path": "/v1/public/spaces/{spaceId}/boards/{boardId}/items/{itemId}/subscriptions",
       "summary": "Override item subscriptions",
+      "description": "Replace all subscribers of one Plaky item with the users in userIds and the teams in teamIds. Empty arrays remove everyone.",
       "mcpName": "plaky_override_subscriptions",
       "mcpTitle": "Override item subscriptions",
       "scopes": [
@@ -2734,6 +2809,7 @@
       ],
       "readOnly": false,
       "destructive": true,
+      "destructiveHint": true,
       "idempotent": true,
       "openWorld": true,
       "list": false,
@@ -2744,8 +2820,15 @@
         "mediaType": "application/json",
         "schemaRef": "#/components/schemas/ItemSubscriptionRequest",
         "rootKind": "object",
-        "requiredProperties": [],
-        "allowEmptyObject": true
+        "requiredProperties": [
+          "userIds",
+          "teamIds"
+        ],
+        "idArrayProperties": [
+          "teamIds",
+          "userIds"
+        ],
+        "allowEmptyObject": false
       },
       "success": {
         "status": 200,
@@ -2798,6 +2881,7 @@
       "method": "GET",
       "path": "/v1/public/teams",
       "summary": "List workspace teams",
+      "description": "List Plaky teams visible to the API key. The API rejected pageSize above 1000 on 2026-11-29.",
       "mcpName": "plaky_list_teams",
       "mcpTitle": "List teams",
       "scopes": [
@@ -2805,6 +2889,7 @@
       ],
       "readOnly": true,
       "destructive": false,
+      "destructiveHint": false,
       "idempotent": true,
       "openWorld": true,
       "list": true,
@@ -2858,7 +2943,8 @@
               "type": "integer",
               "format": "int32",
               "default": 50,
-              "minimum": 1
+              "minimum": 1,
+              "maximum": 2147483647
             },
             "style": "form",
             "explode": true
@@ -2871,6 +2957,7 @@
       "method": "GET",
       "path": "/v1/public/teams/{teamId}",
       "summary": "Retrieve a team",
+      "description": "Retrieve one Plaky team by ID.",
       "mcpName": "plaky_get_team",
       "mcpTitle": "Get team",
       "scopes": [
@@ -2878,6 +2965,7 @@
       ],
       "readOnly": true,
       "destructive": false,
+      "destructiveHint": false,
       "idempotent": true,
       "openWorld": true,
       "list": false,
@@ -2920,6 +3008,7 @@
       "method": "GET",
       "path": "/v1/public/users",
       "summary": "List workspace users",
+      "description": "List Plaky users, optionally filtered by email, status, or role. The API rejected pageSize above 1000 on 2026-11-29.",
       "mcpName": "plaky_list_users",
       "mcpTitle": "List users",
       "scopes": [
@@ -2927,6 +3016,7 @@
       ],
       "readOnly": true,
       "destructive": false,
+      "destructiveHint": false,
       "idempotent": true,
       "openWorld": true,
       "list": true,
@@ -3030,7 +3120,8 @@
               "type": "integer",
               "format": "int32",
               "default": 50,
-              "minimum": 1
+              "minimum": 1,
+              "maximum": 2147483647
             },
             "style": "form",
             "explode": true
@@ -3091,6 +3182,7 @@
       "method": "GET",
       "path": "/v1/public/users/me",
       "summary": "Retrieve current user",
+      "description": "Retrieve the user associated with the provided API key.",
       "mcpName": "plaky_get_current_user",
       "mcpTitle": "Get current user",
       "scopes": [
@@ -3098,6 +3190,7 @@
       ],
       "readOnly": true,
       "destructive": false,
+      "destructiveHint": false,
       "idempotent": true,
       "openWorld": true,
       "list": false,

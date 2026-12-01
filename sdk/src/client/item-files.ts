@@ -6,11 +6,11 @@ import { resolveExplicitIdempotencyKey } from "../runtime/idempotency.js";
 import { assertArrayResult } from "../runtime/pagination.js";
 import type { ResourceRequestOverrides } from "../runtime/types.js";
 import type { SpaceId, BoardId, ItemId, ItemFileId } from "../runtime/ids.js";
-import type { ItemFileDownloadShape, ItemFileShape } from "./shapes.js";
+import type { ItemFileDownloadShape, ItemFileShape, OptionalInput } from "./shapes.js";
 import type { components } from "../generated/types.js";
 import { normalizeItemFileUpdatePlan } from "../workflows/mutation-plans.js";
 
-export type ItemFileUpdateBody = components["schemas"]["ItemFileUpdateRequest"];
+export type ItemFileUpdateBody = OptionalInput<components["schemas"]["ItemFileUpdateRequest"]>;
 
 export type ItemFileListParams = {
   spaceId: SpaceId | string | number;
@@ -25,6 +25,8 @@ export type ItemFileGetParams = ItemFileListParams & {
 export type ItemFileUploadParams = ItemFileListParams & {
   file: Blob;
   fileName?: string | undefined;
+  /** Media type of the file part. Defaults to the type of the Blob. */
+  contentType?: string | undefined;
   idempotencyKey?: string | undefined;
 };
 
@@ -55,7 +57,7 @@ export class ItemFilesResource {
 
   async upload(params: ItemFileUploadParams, options?: ResourceRequestOverrides): Promise<ItemFileShape> {
     const source = params.file;
-    const { mediaType, fileName } = validateBlobUpload(source, params.fileName, undefined);
+    const { mediaType, fileName } = validateBlobUpload(source, params.fileName, params.contentType);
     const body = new FormData();
     const file = source.type === mediaType
       ? source
@@ -77,7 +79,7 @@ export class ItemFilesResource {
     );
   }
 
-  get(params: ItemFileGetParams, options?: ResourceRequestOverrides): Promise<ItemFileShape> {
+  async get(params: ItemFileGetParams, options?: ResourceRequestOverrides): Promise<ItemFileShape> {
     return requestObject<ItemFileShape>(
       this.client,
       {
@@ -121,7 +123,7 @@ export class ItemFilesResource {
     };
   }
 
-  update(params: ItemFileUpdateParams, options?: ResourceRequestOverrides): Promise<ItemFileShape> {
+  async update(params: ItemFileUpdateParams, options?: ResourceRequestOverrides): Promise<ItemFileShape> {
     const normalized = normalizeItemFileUpdatePlan(params);
     const idempotencyKey = resolveExplicitIdempotencyKey(params, options);
     return requestObject<ItemFileShape>(

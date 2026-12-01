@@ -14,7 +14,7 @@ const output = z.object({ ok: z.boolean(), receipts: z.array(z.unknown()) });
 export const archiveItemGroupTool: McpToolDefinition = {
   name: "plaky_archive_item_group",
   title: "Archive item group",
-  description: "Archive an item group",
+  description: "Archive one Plaky item group. There is no public unarchive: an archived group is no longer listed or readable (404) and cannot be updated (403), but can still be deleted.",
   scopes: ["write","destructive"],
   sensitiveOutput: false,
   annotations: {

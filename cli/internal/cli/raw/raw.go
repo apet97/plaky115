@@ -9,7 +9,12 @@ import (
 type ClientFactory func(*cobra.Command) (*plakysdk.Client, error)
 
 func NewRawRoot(getClient ClientFactory) *cobra.Command {
-	root := &cobra.Command{Use: "raw", Short: "Direct Plaky API operations (one command per OpenAPI operation)."}
+	root := &cobra.Command{
+		Use:   "raw",
+		Short: "Direct Plaky API operations (one command per OpenAPI operation).",
+		Args:  cobra.NoArgs,
+		RunE:  func(cmd *cobra.Command, _ []string) error { return cmd.Help() },
+	}
 	root.AddCommand(newListSpacesCmd(getClient))
 	root.AddCommand(newGetSpaceCmd(getClient))
 	root.AddCommand(newListBoardsCmd(getClient))

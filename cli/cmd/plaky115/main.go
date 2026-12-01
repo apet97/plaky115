@@ -19,6 +19,8 @@ func main() {
 	cli.BuildTime = buildTime
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	context.AfterFunc(ctx, stop)
+	// A write to a closed pipe must return an error: a process the signal ends cannot report the write it sent.
+	signal.Ignore(syscall.SIGPIPE)
 	code := cli.RunContext(ctx, os.Args[1:], os.Stdout, os.Stderr)
 	stop()
 	os.Exit(code)

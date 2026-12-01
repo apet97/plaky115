@@ -1,6 +1,6 @@
 {
   "name": "plaky115",
-  "version": "1.0.14",
+  "version": "2.0.0",
   "author": "Plaky115",
   "type": "module",
   "main": "./esm/index.js",

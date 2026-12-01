@@ -36,7 +36,10 @@ func newCommentsAddCommand(getClient clientFactory) *cobra.Command {
 				return err
 			}
 			dry, _ := cmd.Flags().GetBool("dry-run")
-			body := map[string]any{"text": text}
+			body, err := plakysdk.CreateItemCommentBody.Normalize(map[string]any{"text": text})
+			if err != nil {
+				return err
+			}
 			if dry {
 				return plakydx.EmitJSON(cmd, map[string]any{
 					"dryRun":    true,

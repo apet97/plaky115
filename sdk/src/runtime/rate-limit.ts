@@ -5,8 +5,8 @@ export type RateLimitSnapshot = {
 };
 
 export type RateLimitOptions = {
-  windowMs?: number;
-  maxPerWindow?: number;
+  windowMs?: number | undefined;
+  maxPerWindow?: number | undefined;
 };
 
 export const DEFAULT_RATE_LIMIT_WINDOW_MS = 60_000;

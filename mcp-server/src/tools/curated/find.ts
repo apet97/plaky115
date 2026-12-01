@@ -10,7 +10,7 @@ const TITLE_RESOLUTION_LIMIT = 1000;
 export const findTool: McpToolDefinition = {
   name: "plaky_find",
   title: "Find Plaky records",
-  description: "Find spaces, boards, items, or groups by text. Supply spaceId for boards and both spaceId and boardId for items and groups.",
+  description: "Find spaces, boards, items, groups, users, or teams by text. Supply spaceId for boards and both spaceId and boardId for items and groups.",
   scopes: ["read"],
   annotations: {
     readOnlyHint: true,
@@ -19,8 +19,8 @@ export const findTool: McpToolDefinition = {
     openWorldHint: true,
   },
   inputSchema: z.object({
-    type: z.enum(["space", "board", "item", "group"]).describe("Record type to search."),
-    query: z.string().min(1).describe("Case-insensitive text to match against names or titles."),
+    type: z.enum(["space", "board", "item", "group", "user", "team"]).describe("Record type to search."),
+    query: z.string().min(1).describe("Case-insensitive text to match against names, titles, or user emails."),
     spaceId: z.union([z.number().int(), z.string()]).describe("Space ID or title, required for board, item, and group searches.").optional(),
     boardId: z.union([z.number().int(), z.string()]).describe("Board ID or title, required for item and group searches.").optional(),
     limit: z.number().int().positive().max(1000).describe("Maximum records to scan in this call.").optional(),
@@ -43,7 +43,7 @@ export const findTool: McpToolDefinition = {
   }),
   async handler(input, ctx) {
     const args = input as {
-      type: "space" | "board" | "item" | "group";
+      type: "space" | "board" | "item" | "group" | "user" | "team";
       query: string;
       spaceId?: EntityRef;
       boardId?: EntityRef;
@@ -59,6 +59,15 @@ export const findTool: McpToolDefinition = {
     if (args.type === "space") {
       const result = await scanRecords(page => ctx.client.spaces.list(page, options), args.query, limit, args.cursor, byTitle, progress);
       return ctx.respond(result, { compactKind: "space", includeRaw });
+    }
+    if (args.type === "user") {
+      const byName = (user: SearchTarget, needle: string) => [user.name, user.email].some(text => text?.toLowerCase().includes(needle));
+      const result = await scanRecords(page => ctx.client.users.list(page, options), args.query, limit, args.cursor, byName, progress);
+      return ctx.respond(result, { compactKind: "user", includeRaw });
+    }
+    if (args.type === "team") {
+      const result = await scanRecords(page => ctx.client.teams.list(page, options), args.query, limit, args.cursor, byTitle, progress);
+      return ctx.respond(result, { compactKind: "team", includeRaw });
     }
     if (args.spaceId === undefined) throw new UsageError(`plaky_find: spaceId required when type=${args.type}`);
     if (args.type === "board") {
@@ -131,7 +140,7 @@ async function resolveSearchId(
   return int64Id.parse(result.data[0]!.id);
 }
 
-async function scanRecords<T extends { title?: string | undefined }>(
+async function scanRecords<T>(
   fetchPage: (cursor: { page: number; pageSize: number }) => Promise<SearchPage<T>>,
   query: string,
   limit: number,

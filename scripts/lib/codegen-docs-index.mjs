@@ -10,7 +10,7 @@ export function buildDocsIndex(root, metadata) {
       id: `op:${op.operationId}`,
       kind: "operation",
       title: op.mcpTitle ?? op.summary ?? op.operationId,
-      text: `${op.summary ?? ""}\nPath: ${op.method} ${op.path}\nMCP tool: ${op.mcpName}\nScopes: ${(op.scopes ?? []).join(", ") || "none"}`,
+      text: `${[op.summary, op.description].filter(Boolean).join("\n")}\nPath: ${op.method} ${op.path}\nMCP tool: ${op.mcpName}\nScopes: ${(op.scopes ?? []).join(", ") || "none"}`,
       operationId: op.operationId,
       scopes: op.scopes ?? [],
     });

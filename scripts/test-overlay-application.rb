@@ -203,6 +203,12 @@ class OverlayApplicationTest < Minitest::Test
 
       assert_equal %w[title color], schemas.fetch("ItemGroupCreateRequest").fetch("required")
       assert_equal %w[title ranking color], schemas.fetch("ItemGroupUpdateRequest").fetch("required")
+      assert_equal ["value"], schemas.fetch("FieldValueChangeRequest").fetch("required")
+      refute schemas.dig("FieldValueChangeRequest", "properties", "value").key?("type")
+      assert_equal %w[userIds teamIds], schemas.fetch("ItemSubscriptionRequest").fetch("required")
+      %w[userIds teamIds].each do |key|
+        refute schemas.dig("ItemSubscriptionRequest", "properties", key).key?("minItems"), key
+      end
       refute_includes schemas.fetch("ItemGroupCreateRequest").fetch("required"), "ranking"
       refute_includes schemas.fetch("ItemCreateRequest").fetch("required", []), "title"
 
@@ -237,6 +243,10 @@ class OverlayApplicationTest < Minitest::Test
       assert_equal known, variants.map { |variant| variant.dig("properties", "type", "const") }.compact.sort
       future = variants.find { |variant| variant.dig("properties", "type", "type") == "string" }
       assert_equal known, future.fetch("properties").fetch("type").fetch("not").fetch("enum").sort
+      assert_equal known, schemas.dig("ItemFieldResponse", "properties", "type", "enum").sort
+      assert_equal({ "type" => ["string", "null"], "format" => "date-time" },
+                   schemas.dig("CommentResponse", "properties", "updatedAt").slice("type", "format"))
+      assert_equal ["string", "null"], schemas.dig("ItemFileResponse", "properties", "description", "type")
 
       assert_equal ["string", "null"], schemas.dig("SpaceResponse", "properties", "iconUrl", "type")
       assert_equal ["boolean", "null"], schemas.dig("ItemResponse", "properties", "deleted", "type")

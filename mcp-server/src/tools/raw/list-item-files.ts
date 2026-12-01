@@ -8,14 +8,15 @@ const args = z.strictObject({
   spaceId: int64Id.describe("Represents unique space identifier across the system."),
   boardId: int64Id.describe("Represents unique board identifier across the system."),
   itemId: int64Id.describe("Represents unique item identifier across the system."),
+  includeRaw: z.boolean().describe("Also return the original API payload as raw. When it exceeds the raw size bound, rawOmitted: true is returned instead.").optional(),
 });
 const rawOutput = z.array(z.unknown());
-const output = z.object({ data: rawOutput, hasMore: z.literal(false) });
+const output = z.object({ data: rawOutput, hasMore: z.literal(false), raw: rawOutput.optional(), rawOmitted: z.literal(true).optional() });
 
 export const listItemFilesTool: McpToolDefinition = {
   name: "plaky_list_item_files",
   title: "List item files",
-  description: "List item files",
+  description: "List file attachments on one Plaky item. Compact by default; includeRaw: true adds the full API payload.",
   scopes: ["read"],
   sensitiveOutput: false,
   annotations: {
@@ -35,6 +36,6 @@ export const listItemFilesTool: McpToolDefinition = {
       operationId: "listItemFiles",
     }, ctx.requestOptions);
     rawOutput.parse(result);
-    return ctx.respond(result, { compactKind: "itemFile" });
+    return ctx.respond(result, { compactKind: "itemFile", includeRaw: parsed.includeRaw === true });
   },
 };

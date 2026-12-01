@@ -68,7 +68,7 @@ uploads, typed IDs, interceptors, and workflow helpers.
 macOS or Linux:
 
 ```bash
-version=v1.0.14
+version=v2.0.0
 curl -fsSLo install-plaky115.sh "https://raw.githubusercontent.com/apet97/plaky115/${version}/cli/scripts/install.sh"
 less install-plaky115.sh
 PLAKY115_VERSION="$version" bash install-plaky115.sh
@@ -79,7 +79,7 @@ rm install-plaky115.sh
 <summary>Windows with PowerShell 7.2+ (<code>pwsh</code>)</summary>
 
 ```powershell
-$version = "v1.0.14"
+$version = "v2.0.0"
 Invoke-WebRequest "https://raw.githubusercontent.com/apet97/plaky115/$version/cli/scripts/install.ps1" -OutFile install-plaky115.ps1
 Get-Content install-plaky115.ps1
 $env:PLAKY115_VERSION = $version
@@ -91,13 +91,15 @@ Remove-Item install-plaky115.ps1
 
 ```bash
 export PLAKY115_API_KEY=...
-plaky115 doctor
+plaky115 doctor --check
 plaky115 workspace-map
 plaky115 find --type item --space-id 123 --board-id 456 --query "invoice"
+plaky115 commands
 ```
 
 See the [CLI guide](cli/README.md) for curated workflows, file uploads, CSV
-exports, dry runs, and all 35 raw commands.
+exports, dry runs, the command list as JSON, the agent skill, and all 35 raw
+commands.
 
 ### MCP server
 
@@ -123,6 +125,15 @@ destructive tools must be enabled explicitly. Uploads accept base64 content plus
 metadata and never arbitrary local filesystem paths. See the [MCP guide](mcp-server/README.md)
 and [client installation snippets](docs/install-snippets.md).
 
+stdio is the default transport. `--transport http` serves the same tools over
+stateless Streamable HTTP on `127.0.0.1:3115/mcp` and requires a bearer token in
+`PLAKY115_MCP_HTTP_TOKEN`. One process serves one API key, one mode, and one
+scope set to every caller that presents the token; it has no OAuth, per-caller
+scopes, or TLS. Curated and all modes also serve two bundled skills. See
+[HTTP transport](mcp-server/README.md#http-transport),
+[Skills](mcp-server/README.md#skills), and the
+[HTTP trust boundary](SECURITY.md#mcp-http-transport).
+
 ## What ships
 
 - Exact raw coverage for all **35 public operations** (18 GETs and 17 writes) across CLI and MCP.
@@ -137,6 +148,8 @@ and [client installation snippets](docs/install-snippets.md).
 - Request/response metadata, rate-limit snapshots, custom fetch and headers,
   cancellation, and interceptors.
 - Six curated MCP tools plus 35 raw tools (41 total with all scopes).
+- Opt-in request pacing in the SDK and the CLI, a command list as JSON, and an
+  agent skill for the CLI and the MCP server.
 - Deterministic local code generation, package-content snapshots, consumer
   smoke tests, bounded inspected release tarballs, secret scanning, and
   immutable npm provenance checks.
@@ -184,7 +197,7 @@ and [code generation](docs/codegen.md).
 | Audience | Guide |
 | --- | --- |
 | SDK users | [TypeScript SDK](sdk/README.md) |
-| CLI users | [Go CLI](cli/README.md) |
+| CLI users | [Go CLI](cli/README.md), [recipes](docs/recipes.md) |
 | MCP users | [MCP server](mcp-server/README.md), [host snippets](docs/install-snippets.md), [recipes](examples/mcp/recipes.md) |
 | API behavior | [Verified wire behavior](docs/api-behavior.md) |
 | Compatibility | [Public compatibility inventory](docs/compatibility-inventory.md) |

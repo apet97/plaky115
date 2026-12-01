@@ -1,4 +1,6 @@
 import { z } from "zod";
+import { boundedArray } from "../../runtime/bounded-array.js";
+import { refuseInexactJson } from "../../runtime/exact-json.js";
 import { int64Id } from "../../runtime/ids.js";
 import { workflowRegistry, type WorkflowId as RegistryWorkflowId } from "./workflow-registry.js";
 
@@ -31,7 +33,8 @@ const selectorObject = z.strictObject({
   const present = labels.filter((label): label is string => label !== undefined);
   if (present.length > 1) ctx.addIssue({ code: "custom", message: `selector fields conflict: ${present.join(", ")}` });
 });
-const entityRefSchema = z.union([int64Id, titleRef, selectorObject]).describe("Exact numeric ID, text reference, or field-specific selector.");
+const entityRefSchema = z.union([int64Id, titleRef, selectorObject])
+  .meta({ id: "ref", description: "Exact numeric ID, text reference, or field-specific selector." });
 
 export type EntityName = "space" | "board" | "item" | "itemGroup" | "itemFile";
 
@@ -64,13 +67,13 @@ const workspaceMapInputSchema = z.strictObject({});
 const cursorSchema = z.strictObject({
   page: z.number().int().positive(),
   index: z.number().int().nonnegative(),
-}).describe("Exact page and zero-based item index at which to continue.");
+}).meta({ id: "cursor", description: "Exact page and zero-based item index at which to continue." });
 const itemSearchInputSchema = entityInput(["space", "board"], {
   query: z.string().describe("Item search query; empty matches every scanned item."),
   limit: z.number().int().positive().max(1000).describe("Maximum items to scan.").optional(),
   cursor: cursorSchema.optional(),
 });
-const subscriberIds = z.array(int64Id);
+const subscriberIds = boundedArray(z.array(int64Id));
 const subscriberSet = subscriberIds.transform(ids => [...new Set(ids)]);
 const itemCreateBodySchema = z.strictObject({
   title: z.string().describe("Item title.").optional(),
@@ -97,7 +100,7 @@ const commentThreadInputSchema = entityInput(["space", "board", "item"], {
   limit: z.number().int().nonnegative().describe("Maximum comments to return.").optional(),
 });
 const exportItemsInputSchema = entityInput(["space", "board"], {
-  csvSchema: z.array(z.strictObject({ name: z.string().min(1), key: z.string().optional() })).optional(),
+  csvSchema: boundedArray(z.array(z.strictObject({ name: z.string().min(1), key: z.string().optional() }))).optional(),
   format: z.enum(["jsonl", "csv"]).describe("Export format.").optional(),
   maxItems: z.number().int().positive().describe("Maximum items in one export chunk.").optional(),
   maxBytes: z.number().int().positive().describe("Maximum UTF-8 bytes in one export chunk, capped at 128 KiB.").optional(),
@@ -126,7 +129,9 @@ const itemFileUpdateInputSchema = entityInput(["space", "board", "item", "itemFi
 
 const schemas = {
   "workspace.map": workspaceMapInputSchema,
+  "boards.describe": entityInput(["space", "board"], {}),
   "items.search": itemSearchInputSchema,
+  "items.get": entityInput(["space", "board", "item"], {}),
   "items.getSubscriptions": entityInput(["space", "board", "item"], {}),
   "comments.thread": commentThreadInputSchema,
   "export.items": exportItemsInputSchema,
@@ -152,12 +157,13 @@ export type WorkflowArguments<T extends WorkflowId = WorkflowId> = {
 };
 
 function workflowSchema<T extends WorkflowId>(ids: [T, ...T[]], execution = false) {
+  const alternatives = ids.map((id) => {
+    const { $schema, $defs, ...schema } = z.toJSONSchema(schemas[id], { io: "input" });
+    return { $defs, schema: { ...schema, title: id } };
+  });
   const input = z.unknown().meta({
     description: "Fields for the selected workflow. Each alternative is titled with its workflowId.",
-    anyOf: ids.map((id) => {
-      const { $schema, ...schema } = z.toJSONSchema(schemas[id], { io: "input" });
-      return { ...schema, title: id };
-    }),
+    anyOf: alternatives.map(({ schema }) => schema),
   });
   return z.strictObject({
     workflowId: z.enum(ids).describe("Select the workflow to run or plan."),
@@ -165,6 +171,7 @@ function workflowSchema<T extends WorkflowId>(ids: [T, ...T[]], execution = fals
     ...(execution ? { dryRun: z.boolean().describe("Preview unless explicitly false.").optional() } : {}),
   }).transform((args, ctx): WorkflowArguments<T> => {
     const fields = args.workflowId === "workspace.map" && args.input === undefined ? {} : args.input;
+    if (!refuseInexactJson(fields, ctx, ["input"])) return z.NEVER;
     const parsed = schemas[args.workflowId].safeParse(fields);
     if (!parsed.success) {
       for (const issue of parsed.error.issues.slice(0, 8)) {
@@ -174,6 +181,7 @@ function workflowSchema<T extends WorkflowId>(ids: [T, ...T[]], execution = fals
     }
     return { workflowId: args.workflowId, input: parsed.data, ...(typeof args.dryRun === "boolean" ? { dryRun: args.dryRun } : {}) };
   }).meta({
+    $defs: Object.assign({}, ...alternatives.map(({ $defs }) => $defs)),
     allOf: ids.map((id, index) => ({
       if: { properties: { workflowId: { const: id } } },
       then: {

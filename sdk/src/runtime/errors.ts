@@ -1,6 +1,7 @@
 import { redact, redactRecord } from "./redact.js";
 
 const MAX_PRESENTATION_MESSAGE_LENGTH = 1_024;
+const MAX_CAUSE_DEPTH = 8;
 
 export class PlakyError extends Error {
   override readonly name: string;
@@ -12,11 +13,40 @@ export class PlakyError extends Error {
       Object.defineProperty(this, "cause", {
         configurable: true,
         enumerable: false,
-        value: options.cause,
+        value: redactCause(options.cause, 0),
         writable: true,
       });
     }
   }
+}
+
+function redactCause(cause: unknown, depth: number): unknown {
+  if (typeof cause === "string") return redact(cause);
+  if (!(cause instanceof Error) || cause instanceof PlakyError) return cause;
+
+  const message = redact(cause.message);
+  const stack = cause.stack === undefined ? undefined : redact(cause.stack);
+  const nested = depth < MAX_CAUSE_DEPTH ? redactCause(cause.cause, depth + 1) : undefined;
+  if (message === cause.message && stack === cause.stack && nested === cause.cause && !carriesUncheckedValue(cause, depth)) return cause;
+
+  const safe: Error & { code?: unknown } = new Error(message, nested === undefined ? undefined : { cause: nested });
+  Object.setPrototypeOf(safe, Object.getPrototypeOf(cause) as object);
+  if (Object.hasOwn(cause, "name")) Object.defineProperty(safe, "name", { configurable: true, value: redact(cause.name), writable: true });
+  if (stack === undefined) delete safe.stack;
+  else safe.stack = stack;
+  const code = (cause as { code?: unknown }).code;
+  if (typeof code === "string") safe.code = redact(code);
+  else if (typeof code === "number") safe.code = code;
+  return safe;
+}
+
+function carriesUncheckedValue(error: Error, depth: number): boolean {
+  for (const [key, value] of Object.entries(error)) {
+    if (key === "cause") continue;
+    if (typeof value === "string" ? redact(value) !== value : typeof value === "function" || (typeof value === "object" && value !== null)) return true;
+  }
+  const errors = (error as { errors?: unknown }).errors;
+  return Array.isArray(errors) && (depth >= MAX_CAUSE_DEPTH || errors.some((entry) => redactCause(entry, depth + 1) !== entry));
 }
 
 export class PlakyConnectionError extends PlakyError {}
@@ -74,7 +104,8 @@ export class PlakyResponseTooLargeError extends PlakyError {
   }
 }
 
-export type NormalizedProblemFamily = "validation" | "legacy" | "rfc7807" | "unknown";
+/** The error body a problem was read from; `docs/api-behavior.md` lists the shapes. */
+export type NormalizedProblemFamily = "domain" | "validation" | "legacy" | "rfc7807" | "unknown";
 
 export type NormalizedProblem = {
   readonly family: NormalizedProblemFamily;
@@ -90,6 +121,14 @@ export type NormalizedProblem = {
 };
 
 export type PlakyProblem = NormalizedProblem;
+
+const PROBLEM_NAMES: ReadonlySet<string> = new Set<string>([
+  ...Object.keys({
+    family: true, status: true, message: true, code: true, label: true, title: true, detail: true, instance: true,
+    type: true, violations: true,
+  } satisfies Record<keyof NormalizedProblem, true>),
+  "fieldName",
+]);
 
 export type ApiErrorInput = {
   cause?: unknown;
@@ -122,7 +161,9 @@ export class PlakyApiError extends PlakyError {
     this.headers = input.headers;
     Object.defineProperty(this, "body", { value: input.body, enumerable: false });
     Object.defineProperty(this, "headers", { enumerable: false });
-    if (input.problem !== undefined) this.problem = redactRecord(input.problem);
+    if (input.problem !== undefined) {
+      this.problem = { ...redactRecord(input.problem, { keepNames: PROBLEM_NAMES }), family: input.problem.family };
+    }
     if (input.requestId !== undefined) this.requestId = presentationText(input.requestId);
     if (input.retryAfterMs !== undefined) this.retryAfterMs = input.retryAfterMs;
 
@@ -212,7 +253,7 @@ export function normalizeProblem(body: unknown, status: number): NormalizedProbl
     ...(detail !== undefined ? { detail: presentationText(detail) } : {}),
     ...(instance !== undefined ? { instance: presentationText(instance) } : {}),
     ...(type !== undefined ? { type: presentationText(type) } : {}),
-    ...(violations !== undefined ? { violations: redactRecord(violations) } : {}),
+    ...(violations !== undefined ? { violations: redactRecord(violations, { keepNames: PROBLEM_NAMES }) } : {}),
   };
   return problem;
 }
@@ -220,7 +261,8 @@ export function normalizeProblem(body: unknown, status: number): NormalizedProbl
 function problemFamily(value: Record<string, unknown> | undefined): NormalizedProblemFamily {
   if (!value) return "unknown";
   if (hasAny(value, "detail", "title", "type", "instance")) return "rfc7807";
-  if (hasAny(value, "errorCode", "errorLabel", "violations")) return "validation";
+  if (hasAny(value, "violations")) return "validation";
+  if (hasAny(value, "errorCode", "errorLabel")) return "domain";
   if (hasAny(value, "message", "error")) return "legacy";
   return "unknown";
 }

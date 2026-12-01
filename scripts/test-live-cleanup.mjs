@@ -1,4 +1,4 @@
-import { spawnSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import assert from "node:assert/strict";
 import { test } from "node:test";
@@ -21,6 +21,7 @@ import {
   verifyDeleteOutcome,
 } from "./live-workspace-sweep.mjs";
 
+const root = fileURLToPath(new URL("..", import.meta.url));
 const RUN_A = "11111111-1111-4111-8111-111111111111";
 const RUN_B = "22222222-2222-4222-8222-222222222222";
 
@@ -362,7 +363,11 @@ test("machine-readable success and failure output drops all privacy sentinels", 
     url: sentinels[1],
     key: sentinels[0],
   };
-  const success = serializeLiveSummary([{ area: "api", name: "privacy", detail }], 0);
+  const success = serializeLiveSummary([
+    { area: "api", name: "privacy", detail, status: sentinels[4] },
+    { area: "api", name: "no-field", detail: {}, status: "SKIP_PREREQUISITE" },
+    { area: "mcp", name: "compacted", detail: {}, status: "SKIP_UNSUPPORTED" },
+  ], 0);
   const failure = serializeLiveFailure(new Error(sentinels.join(" ")));
   for (const output of [success, failure]) {
     assert.doesNotThrow(() => JSON.parse(output));
@@ -370,7 +375,11 @@ test("machine-readable success and failure output drops all privacy sentinels", 
   }
   assert.deepEqual(JSON.parse(success), {
     status: "ok",
-    operations: [{ surface: "api", operation: "privacy", status: "ok", count: 2, itemId: 44, urlPresent: true }],
+    operations: [
+      { surface: "api", operation: "privacy", status: "ok", count: 2, itemId: 44, urlPresent: true },
+      { surface: "api", operation: "no-field", status: "SKIP_PREREQUISITE" },
+      { surface: "mcp", operation: "compacted", status: "SKIP_UNSUPPORTED" },
+    ],
     trackedArtifactCount: 0,
   });
 });
@@ -427,6 +436,83 @@ test("an interrupted live sweep settles its create, then deletes the exact creat
   const events = result.stdout.trim().split(/\r?\n/);
   assert.deepEqual(events.slice(0, 2), ["create settled", "DELETE /v1/public/spaces/1/boards/2/items/17"]);
   assert.ok(events.length > 2 && events.slice(2).every(event => event.startsWith("GET ")));
+});
+
+function runFakeAPISweep(options = {}, { mcp = false } = {}) {
+  const fake = new URL("./live/fake-plaky.mjs", import.meta.url).href;
+  const preload = "data:text/javascript," + encodeURIComponent(
+    `import { createFakePlaky } from ${JSON.stringify(fake)}; globalThis.fetch = createFakePlaky(${JSON.stringify(options)}).fetch;`,
+  );
+  const result = spawnSync(process.execPath, ["--import", preload, fileURLToPath(new URL("./live-workspace-sweep.mjs", import.meta.url))], {
+    env: { PATH: process.env.PATH, PLAKY115_API_KEY: "fixture", PLAKY115_SMOKE_SPACE_ID: "1", PLAKY115_SMOKE_BOARD_ID: "2",
+      PLAKY115_SMOKE_ALLOW_ARCHIVE: "1", PLAKY115_LIVE_SDK: "0", PLAKY115_LIVE_CLI: "0", PLAKY115_LIVE_MCP: mcp ? "1" : "0" },
+    timeout: mcp ? 60000 : 10000, encoding: "utf8",
+  });
+  const operations = result.status === 0 ? JSON.parse(result.stdout.trim().split(/\r?\n/).at(-1)).operations : [];
+  return { result, statuses: Object.fromEntries(operations.map(entry => [`${entry.surface} ${entry.operation}`, entry.status])), operations };
+}
+
+const fieldWrites = ["updateItemField", "updateItemFields", "updateItemFields.rejected"];
+const commentWrites = ["updateItemComment", "replaceCommentReactions", "deleteItemComment"];
+
+test("the direct API sweep reads back field, comment and reaction writes and leaves nothing behind", () => {
+  for (const fields of [undefined, [{ key: "notes-1", title: "Notes", type: "RICH_TEXT" }]]) {
+    const { result, statuses, operations } = runFakeAPISweep({ fields });
+    assert.equal(result.status, 0, result.stderr);
+    for (const operation of [...fieldWrites, ...commentWrites]) assert.equal(statuses[`api ${operation}`], "ok", operation);
+    assert.deepEqual(operations.at(-1).leftovers, { comments: 0, files: 0, items: 0, groups: 0 });
+  }
+});
+
+test("the direct API sweep fails when a write is not reflected or a rejected update is applied", () => {
+  for (const name of [
+    "field-update-ignored", "rejected-update-applied", "comment-update-ignored",
+    "reactions-not-cleared", "comment-delete-ignored", "comment-delete-body",
+  ]) {
+    const { result } = runFakeAPISweep({ fault: { name } });
+    assert.equal(result.status, 1, name);
+    assert.equal(result.stderr.trim().split(/\r?\n/).at(-1), '{"status":"failed"}', name);
+  }
+});
+
+test("a board without a NUMBER, STRING or RICH_TEXT field skips its field writes explicitly", () => {
+  const { result, statuses } = runFakeAPISweep({ fields: [{ key: "status-1", title: "Status", type: "STATUS" }] });
+  assert.equal(result.status, 0, result.stderr);
+  for (const operation of fieldWrites) assert.equal(statuses[`api ${operation}`], "SKIP_PREREQUISITE", operation);
+  for (const operation of commentWrites) assert.equal(statuses[`api ${operation}`], "ok", operation);
+});
+
+let liveBuilds;
+function runFakeMcpSweep(options = {}) {
+  liveBuilds ??= ["sdk", "mcp-server"].map(prefix => execFileSync("npm", ["--prefix", prefix, "run", "build"], { cwd: root, stdio: "pipe" }));
+  return runFakeAPISweep(options, { mcp: true });
+}
+
+test("the MCP sweep reads board fields, field values and comment updatedAt from raw tool payloads", () => {
+  const { result, statuses, operations } = runFakeMcpSweep();
+  assert.equal(result.status, 0, result.stderr);
+  for (const operation of [
+    "tool plaky_get_board fields", "tool plaky_get_item fields", "tool plaky_find item fields", "updateItemComment.updatedAt",
+    ...fieldWrites, ...commentWrites,
+  ]) {
+    assert.equal(statuses[`mcp ${operation}`], "ok", operation);
+  }
+  assert.deepEqual(
+    operations.filter(entry => entry.status === "SKIP_UNSUPPORTED")
+      .map(({ surface, operation, surfaceDiscardsVoidBody }) => ({ surface, operation, surfaceDiscardsVoidBody })),
+    [{ surface: "mcp", operation: "deleteItemComment.emptyBody", surfaceDiscardsVoidBody: true }],
+  );
+  assert.deepEqual(operations.at(-1).leftovers, { comments: 0, files: 0, items: 0, groups: 0 });
+});
+
+test("the MCP sweep fails when a raw tool payload does not show the write", () => {
+  for (const name of [
+    "field-update-ignored", "field-update-unreported", "comment-update-ignored", "comment-updated-at-missing", "comment-delete-ignored",
+  ]) {
+    const { result } = runFakeMcpSweep({ fault: { name, surface: "mcp" } });
+    assert.equal(result.status, 1, name);
+    assert.equal(result.stderr.trim().split(/\r?\n/).at(-1), '{"status":"failed"}', name);
+  }
 });
 
 test("malformed discovery lists fail cleanup and still run final reconciliation", async () => {

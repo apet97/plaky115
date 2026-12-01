@@ -3,7 +3,8 @@ import type { MutationPhase, MutationReceipt, PlakyClient, PlakyRequestOptions }
 import type { McpMutationAttempt } from "./attempts.js";
 
 export type McpScope = "read" | "write" | "destructive";
-export type CompactKind = "raw" | "item" | "board" | "space" | "workspace" | "comment" | "itemGroup" | "itemFile" | "downloadLink";
+export type CompactKind =
+  "raw" | "item" | "board" | "space" | "workspace" | "comment" | "itemGroup" | "itemFile" | "downloadLink" | "user" | "team";
 
 export type McpRespondOptions = {
   compactKind?: CompactKind;
@@ -20,6 +21,11 @@ export type McpToolResponse = {
 
 export type McpToolErrorCategory = "api" | "timeout" | "connection" | "decode" | "abort" | "validation" | "usage" | "plaky";
 
+export type McpToolErrorViolation = {
+  fieldName?: string;
+  message?: string;
+};
+
 export type McpToolError = {
   category: McpToolErrorCategory;
   name: string;
@@ -27,6 +33,8 @@ export type McpToolError = {
   retryable: boolean;
   status?: number;
   code?: string | number;
+  label?: string;
+  violations?: McpToolErrorViolation[];
   path?: string;
   requestId?: string;
   retryAfterMs?: number;

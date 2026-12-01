@@ -8,13 +8,17 @@ export function requireApiKey() {
 }
 
 export function clientOptions() {
-  const opts = { apiKey: requireApiKey() };
-  if (process.env.PLAKY115_BASE_URL) opts.serverURL = process.env.PLAKY115_BASE_URL;
-  return opts;
+  const serverURL = process.env.PLAKY115_BASE_URL;
+  return { apiKey: requireApiKey(), ...(serverURL ? { serverURL } : {}) };
 }
 
+/**
+ * @template {string} Name
+ * @param {...Name} names
+ * @returns {Record<Name, string>}
+ */
 export function requireIds(...names) {
-  const out = {};
+  const out = /** @type {Record<Name, string>} */ ({});
   for (const name of names) {
     const value = process.env[name];
     if (!value) {

@@ -13,18 +13,19 @@ import (
 	"testing"
 	"time"
 
+	"github.com/apet97/plaky115-cli/internal/plakysdk"
 	"github.com/spf13/cobra"
 )
 
 func TestJSONBodyFlagParsesInlineAndRequiresConfiguredBody(t *testing.T) {
 	cmd := helperCommand()
-	if _, err := jsonBodyFlag(cmd, true); err == nil || !strings.Contains(err.Error(), "--body is required") {
+	if _, err := jsonBodyFlag(cmd, plakysdk.BodySchema{Required: true}); err == nil || !strings.Contains(err.Error(), "--body is required") {
 		t.Fatalf("missing body error = %v", err)
 	}
 	if err := cmd.Flags().Set("body", `{"count":9007199254740993}`); err != nil {
 		t.Fatal(err)
 	}
-	value, err := jsonBodyFlag(cmd, true)
+	value, err := jsonBodyFlag(cmd, plakysdk.BodySchema{Required: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -40,7 +41,7 @@ func TestRequiredJSONBodyRejectsNonObjectRoots(t *testing.T) {
 		if err := cmd.Flags().Set("body", raw); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := jsonBodyFlag(cmd, true); err == nil || !strings.Contains(err.Error(), "JSON object") {
+		if _, err := jsonBodyFlag(cmd, plakysdk.BodySchema{Required: true}); err == nil || !strings.Contains(err.Error(), "JSON object") {
 			t.Fatalf("body %s error = %v", raw, err)
 		}
 	}
@@ -135,7 +136,7 @@ func TestValidateUploadMetadataMatchesUploadPolicy(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got != "text/plain; charset=utf-8" {
+	if got != "text/plain;charset=utf-8" {
 		t.Fatalf("normalized media type = %q", got)
 	}
 
@@ -147,6 +148,8 @@ func TestValidateUploadMetadataMatchesUploadPolicy(t *testing.T) {
 		{name: "filename too long", fileName: strings.Repeat("a", MaxUploadFilenameBytes+1), media: "text/plain"},
 		{name: "multibyte filename too long", fileName: strings.Repeat("é", 128), media: "text/plain"},
 		{name: "path separator", fileName: "dir/file.txt", media: "text/plain"},
+		{name: "current directory segment", fileName: ".", media: "text/plain"},
+		{name: "parent directory segment", fileName: "..", media: "text/plain"},
 		{name: "control character", fileName: "line\nfeed.txt", media: "text/plain"},
 		{name: "invalid media type", fileName: "file.txt", media: "text/plain\r\n"},
 	} {
@@ -197,6 +200,75 @@ type trackingReader struct {
 func (reader *trackingReader) Close() error {
 	reader.closed = true
 	return nil
+}
+
+func TestDecimalFlagValuesKeepPflagAccessorsAndRejectOtherSpellings(t *testing.T) {
+	cmd := &cobra.Command{Use: "fixture"}
+	cmd.Flags().Var(DecimalInt(), "page", "")
+	cmd.Flags().Var(DecimalInt64(), "cursor", "")
+	if page, err := optionalIntFlag(cmd, "page", 1, 10); err != nil || page != 0 {
+		t.Fatalf("unset page = %d, %v", page, err)
+	}
+	if cursor, err := optionalInt64Flag(cmd, "cursor"); err != nil || cursor != nil {
+		t.Fatalf("unset cursor = %v, %v", cursor, err)
+	}
+	for flag, accepted := range map[string][]string{
+		"page":   {"0", "7", "-7", "9007199254740991", "-9007199254740991"},
+		"cursor": {"0", "7", "9223372036854775807"},
+	} {
+		for _, text := range accepted {
+			if err := cmd.Flags().Set(flag, text); err != nil {
+				t.Fatalf("--%s %s: %v", flag, text, err)
+			}
+		}
+	}
+	if page, err := cmd.Flags().GetInt("page"); err != nil || page != -9007199254740991 {
+		t.Fatalf("page = %d, %v", page, err)
+	}
+	if cursor, err := optionalInt64Flag(cmd, "cursor"); err != nil || cursor == nil || *cursor != 9223372036854775807 {
+		t.Fatalf("cursor = %v, %v", cursor, err)
+	}
+	for flag, rejected := range map[string][]string{
+		"page":   {"9007199254740992", "-9007199254740992", "0x10", "0b1", "1_0", "010", "+1", "-0", "1.0", "1e1", " 1", ""},
+		"cursor": {"-1", "9223372036854775808", "0x10", "0b1", "1_0", "010", "+1", "-0", "1.0", "1e1", " 1", ""},
+	} {
+		for _, text := range rejected {
+			if err := cmd.Flags().Set(flag, text); err == nil || !strings.Contains(err.Error(), "canonical decimal integer") {
+				t.Fatalf("--%s %q: %v", flag, text, err)
+			}
+		}
+	}
+}
+
+func TestPointerFlagsTellAGivenZeroFromAFlagNotGiven(t *testing.T) {
+	cmd := &cobra.Command{Use: "fixture"}
+	cmd.Flags().String("note", "", "")
+	cmd.Flags().Var(DecimalInt(), "offset", "")
+	if note, err := optionalStringPointerFlag(cmd, "note"); err != nil || note != nil {
+		t.Fatalf("unset note = %v, %v", note, err)
+	}
+	if offset, err := optionalIntPointerFlag(cmd, "offset", 0, 100); err != nil || offset != nil {
+		t.Fatalf("unset offset = %v, %v", offset, err)
+	}
+	for flag, text := range map[string]string{"note": "", "offset": "0"} {
+		if err := cmd.Flags().Set(flag, text); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if note, err := optionalStringPointerFlag(cmd, "note"); err != nil || note == nil || *note != "" {
+		t.Fatalf("note given as an empty string = %v, %v", note, err)
+	}
+	if offset, err := optionalIntPointerFlag(cmd, "offset", 0, 100); err != nil || offset == nil || *offset != 0 {
+		t.Fatalf("offset given as 0 = %v, %v", offset, err)
+	}
+	for text, want := range map[string]string{"-1": "--offset must be at least 0", "101": "--offset must be at most 100"} {
+		if err := cmd.Flags().Set("offset", text); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := optionalIntPointerFlag(cmd, "offset", 0, 100); err == nil || err.Error() != want {
+			t.Fatalf("--offset %s: %v", text, err)
+		}
+	}
 }
 
 func helperCommand() *cobra.Command {
@@ -295,13 +367,21 @@ func (r *observedFileReader) Read(p []byte) (int, error) {
 	return r.File.Read(p)
 }
 
-func TestReadBoundedStdinClearsFileDeadlineAfterCancel(t *testing.T) {
+func pipeWithDeadline(t *testing.T) (reader, writer *os.File) {
+	t.Helper()
 	reader, writer, err := os.Pipe()
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer reader.Close()
-	defer writer.Close()
+	t.Cleanup(func() { _ = reader.Close(); _ = writer.Close() })
+	if err := reader.SetReadDeadline(time.Time{}); errors.Is(err, os.ErrNoDeadline) {
+		t.Skip("a pipe has no deadline on this system")
+	}
+	return reader, writer
+}
+
+func TestReadBoundedStdinClearsFileDeadlineAfterCancel(t *testing.T) {
+	reader, writer := pipeWithDeadline(t)
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	cmd := helperCommand()
@@ -364,12 +444,7 @@ func (r *failingDeadlineReader) SetReadDeadline(t time.Time) error {
 }
 
 func TestReadBoundedStdinPreservesExistingFileDeadline(t *testing.T) {
-	reader, writer, err := os.Pipe()
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer reader.Close()
-	defer writer.Close()
+	reader, _ := pipeWithDeadline(t)
 	if err := reader.SetReadDeadline(time.Now().Add(30 * time.Millisecond)); err != nil {
 		t.Fatal(err)
 	}

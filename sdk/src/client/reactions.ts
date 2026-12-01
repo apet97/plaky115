@@ -4,6 +4,7 @@ import { idPathSegment } from "./path.js";
 import { resolveExplicitIdempotencyKey } from "../runtime/idempotency.js";
 import type { ResourceRequestOverrides } from "../runtime/types.js";
 import type { SpaceId, BoardId, ItemId, CommentId } from "../runtime/ids.js";
+import { jsonBody } from "../workflows/mutation-plans.js";
 import type { components } from "../generated/types.js";
 
 export type ReactionReplaceBody = components["schemas"]["ReactionPutRequest"];
@@ -17,20 +18,21 @@ export type ReplaceReactionsParams = {
   itemId: ItemId | string | number;
   itemCommentId: CommentId | string | number;
   body: ReactionReplaceBody;
-  idempotencyKey?: string;
+  idempotencyKey?: string | undefined;
 };
 
 export class ReactionsResource {
   constructor(private readonly client: PlakyClient) {}
 
   async replace(params: ReplaceReactionsParams, options?: ResourceRequestOverrides): Promise<ReactionReplaceResult> {
+    const body = jsonBody(params.body);
     const idempotencyKey = resolveExplicitIdempotencyKey(params, options);
     return requestObject<ReactionReplaceResult>(
       this.client,
       {
         method: "PUT",
         path: `/v1/public/spaces/${idPathSegment(params.spaceId)}/boards/${idPathSegment(params.boardId)}/items/${idPathSegment(params.itemId)}/comments/${idPathSegment(params.itemCommentId)}/reactions`,
-        body: params.body,
+        body,
         operationId: "replaceCommentReactions",
         expectedStatuses: [200],
       },

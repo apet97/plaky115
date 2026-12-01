@@ -8,42 +8,8 @@ require "yaml"
 ROOT = File.expand_path("..", __dir__)
 
 class OperationMetadataTest < Minitest::Test
-  REQUIRED_OPERATION_IDS = %w[
-    listSpaces
-    getSpace
-    listBoards
-    listItems
-    createItem
-    updateItemField
-    updateItemFields
-    listUsers
-    listTeams
-    listItemComments
-    createItemComment
-    updateItemComment
-    deleteItemComment
-    replaceCommentReactions
-    getBoard
-    getCurrentUser
-    getItem
-    deleteItem
-    listSubitems
-    listItemGroups
-    getItemGroup
-    createItemGroup
-    updateItemGroup
-    deleteItemGroup
-    archiveItemGroup
-    uploadItemFile
-    listItemFiles
-    getItemFile
-    getItemFileDownload
-    updateItemFile
-    deleteItemFile
-    moveItemToGroup
-    getSubscriptions
-    overrideSubscriptions
-  ].freeze
+  EXPECTED_OPERATION_IDS = JSON.parse(File.read(File.join(ROOT, "openapi/plaky115-expected-operations.json")))
+                               .fetch("operations").map { |operation| operation.fetch("operationId") }.freeze
 
   HTTP_METHODS = %w[get post put patch delete head options trace].freeze
 
@@ -58,12 +24,15 @@ class OperationMetadataTest < Minitest::Test
       index[update.fetch("operationId")] = update
     end
 
-    REQUIRED_OPERATION_IDS.each do |operation_id|
+    assert_equal EXPECTED_OPERATION_IDS.sort, by_operation_id.keys.sort
+    EXPECTED_OPERATION_IDS.each do |operation_id|
       assert by_operation_id.key?(operation_id), "missing operationId #{operation_id}"
       assert by_operation_id.fetch(operation_id).fetch("summary").length >= 12
       mcp = by_operation_id.fetch(operation_id).fetch("x-plaky115-mcp")
       assert_match(/\Aplaky_[a-z0-9_]+\z/, mcp.fetch("name"))
       assert mcp.fetch("title").length >= 8
+      refute mcp.key?("description"), "#{operation_id}: the operation description is the single source"
+      assert by_operation_id.fetch(operation_id).fetch("description").length >= 20
       assert_includes mcp.fetch("scopes"), "read" unless mcp.fetch("readOnlyHint") == false
       refute_nil mcp.fetch("destructiveHint")
       refute_nil mcp.fetch("idempotentHint")
@@ -81,7 +50,7 @@ class OperationMetadataTest < Minitest::Test
     assert_equal 2, metadata.fetch("descriptorVersion")
     operations = metadata.fetch("operations")
 
-    assert_equal REQUIRED_OPERATION_IDS.sort, (REQUIRED_OPERATION_IDS & operations.map { |op| op.fetch("operationId") }).sort
+    assert_equal EXPECTED_OPERATION_IDS.sort, operations.map { |op| op.fetch("operationId") }.sort
 
     list_items = operation(operations, "listItems")
     assert_equal "GET", list_items.fetch("method")

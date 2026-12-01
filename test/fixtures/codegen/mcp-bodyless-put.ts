@@ -11,7 +11,7 @@ const output = z.object({ ok: z.boolean(), receipts: z.array(z.unknown()) });
 export const archiveWidgetTool: McpToolDefinition = {
   name: "plaky_archive_widget",
   title: "archiveWidget",
-  description: "archiveWidget fixture",
+  description: "archiveWidget fixture description.",
   scopes: ["write"],
   sensitiveOutput: false,
   annotations: {

@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"io"
 	"math"
-	"mime"
 	"mime/multipart"
 	"net"
 	"net/http"
@@ -29,6 +28,7 @@ const (
 	MaxGETRetries           = 10
 	DefaultMaxResponseBytes = int64(16 * 1024 * 1024)
 	MaxResponseBytes        = int64(64 * 1024 * 1024)
+	MaxRequestsPerMinute    = 60_000
 )
 
 type ClientOptions struct {
@@ -39,6 +39,8 @@ type ClientOptions struct {
 	HTTPClient       *http.Client
 	MaxResponseBytes int64
 	MaxRetries       *int
+
+	RequestsPerMinute int
 }
 
 type Client struct {
@@ -49,6 +51,8 @@ type Client struct {
 	writeHTTP       *http.Client
 	preserveNumbers bool
 	onWriteDispatch func()
+	redactor        Redactor
+	pace            *pacer
 }
 
 func New(opts ClientOptions) (*Client, error) {
@@ -69,6 +73,9 @@ func New(opts ClientOptions) (*Client, error) {
 	}
 	if maxRetries < 0 || maxRetries > MaxGETRetries {
 		return nil, fmt.Errorf("max retries must be between 0 and %d", MaxGETRetries)
+	}
+	if opts.RequestsPerMinute < 0 || opts.RequestsPerMinute > MaxRequestsPerMinute {
+		return nil, fmt.Errorf("plakysdk: RequestsPerMinute must be between 0 and %d", MaxRequestsPerMinute)
 	}
 	if opts.Timeout == 0 {
 		opts.Timeout = 30 * time.Second
@@ -104,7 +111,7 @@ func New(opts ClientOptions) (*Client, error) {
 		}
 		writeHTTP.Transport = singleAttempt
 	}
-	return &Client{opts: opts, http: &clone, writeHTTP: &writeHTTP, baseURL: baseURL, maxRetries: maxRetries}, nil
+	return &Client{opts: opts, http: &clone, writeHTTP: &writeHTTP, baseURL: baseURL, maxRetries: maxRetries, redactor: NewRedactor(opts.APIKey), pace: newPacer(opts.RequestsPerMinute)}, nil
 }
 
 func ParseServerURL(serverURL string) (*url.URL, error) {
@@ -150,26 +157,14 @@ type MultipartFileBody struct {
 	Reader      io.Reader
 }
 
-func ValidateJSONBody(body any, required bool, requiredProperties ...string) error {
-	if body == nil {
-		if required {
-			return fmt.Errorf("JSON body is required")
-		}
-		return nil
-	}
-	record, ok := body.(map[string]any)
-	if !ok {
-		return fmt.Errorf("JSON body must be a JSON object")
-	}
-	for _, property := range requiredProperties {
-		if _, present := record[property]; !present {
-			return fmt.Errorf("JSON body property %q is required", property)
-		}
+func ValidateResponseShape(operationID, kind string, value any, requiredProperties []string, createdID, sensitiveLink bool) error {
+	if err := validateResponseShape(operationID, kind, value, requiredProperties, createdID, sensitiveLink); err != nil {
+		return &responseFailure{err}
 	}
 	return nil
 }
 
-func ValidateResponseShape(operationID, kind string, value any, requiredProperties []string, createdID, sensitiveLink bool) error {
+func validateResponseShape(operationID, kind string, value any, requiredProperties []string, createdID, sensitiveLink bool) error {
 	if kind == "json-array" {
 		if _, ok := value.([]any); !ok {
 			return fmt.Errorf("%s: response must be an array", operationID)
@@ -214,6 +209,18 @@ func ValidateResponseShape(operationID, kind string, value any, requiredProperti
 	return nil
 }
 
+func ValidateOptionalArrays(operationID string, value any, properties ...string) error {
+	record, _ := value.(map[string]any)
+	for _, property := range properties {
+		if entry := record[property]; entry != nil {
+			if _, ok := entry.([]any); !ok {
+				return ResponseFailure("%s: %s must be an array", operationID, property)
+			}
+		}
+	}
+	return nil
+}
+
 func canonicalResponseInt(value any) bool {
 	var raw string
 	switch v := value.(type) {
@@ -244,8 +251,11 @@ func (c Client) WithWriteDispatchObserver(observe func()) *Client {
 }
 
 func (c *Client) Do(ctx context.Context, req Request, out any) error {
-	err := c.doWithRetries(ctx, req, out)
-	if !req.SensitiveOutput || err == nil || err == context.Canceled || err == context.DeadlineExceeded {
+	if err := req.textProblem(); err != nil {
+		return err
+	}
+	err := c.redactor.redactError(c.doWithRetries(ctx, req, out))
+	if !req.SensitiveOutput || !IsRequestFailure(err) || err == context.Canceled || err == context.DeadlineExceeded {
 		return err
 	}
 	var apiErr *APIError
@@ -260,12 +270,15 @@ func (c *Client) Do(ctx context.Context, req Request, out any) error {
 	if errors.As(err, &unexpected) {
 		return &UnexpectedStatusError{Status: unexpected.Status, RequestID: maskedRequestID(unexpected.RequestID), sensitive: true}
 	}
-	return errors.New(downloadFailed)
+	return &responseFailure{errors.New(downloadFailed)}
 }
 
 func (c *Client) doWithRetries(ctx context.Context, req Request, out any) error {
 	for attempt := 0; ; attempt++ {
 		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if err := c.pace.wait(ctx); err != nil {
 			return err
 		}
 		err := c.doOnce(ctx, req, out)
@@ -276,12 +289,8 @@ func (c *Client) doWithRetries(ctx context.Context, req Request, out any) error 
 		if !retry {
 			return err
 		}
-		timer := time.NewTimer(delay)
-		select {
-		case <-ctx.Done():
-			timer.Stop()
-			return ctx.Err()
-		case <-timer.C:
+		if err := sleep(ctx, delay); err != nil {
+			return err
 		}
 	}
 }
@@ -341,6 +350,14 @@ func (c *Client) doOnce(ctx context.Context, req Request, out any) error {
 		httpReq.Header.Set("Idempotency-Key", req.Idempotency)
 	}
 	httpReq.Header.Set("User-Agent", c.opts.UserAgent)
+	for name, values := range httpReq.Header {
+		if slices.ContainsFunc(values, hasHeaderControl) {
+			if body != nil {
+				_ = body.Close()
+			}
+			return fmt.Errorf("request header %s has a control character", name)
+		}
+	}
 
 	upload, streaming := body.(*multipartRequestBody)
 	if streaming {
@@ -379,7 +396,7 @@ func (c *Client) doOnce(ctx context.Context, req Request, out any) error {
 		if !req.SensitiveOutput {
 			raw, readErr = readResponseBody(resp.Body, resp.ContentLength, c.opts.MaxResponseBytes)
 		}
-		apiErr := decodeError(resp.StatusCode, raw, resp.Header)
+		apiErr := c.redactor.decodeError(resp.StatusCode, raw, resp.Header)
 		if readErr != nil {
 			apiErr.Message = "read response body: " + readErr.Error()
 			apiErr.cause = readErr
@@ -388,9 +405,9 @@ func (c *Client) doOnce(ctx context.Context, req Request, out any) error {
 	}
 	if len(req.ExpectedStatuses) != 0 && !slices.Contains(req.ExpectedStatuses, resp.StatusCode) {
 		if req.Method == http.MethodGet {
-			return &DecodeError{Status: resp.StatusCode, RequestID: SafeErrorText(resp.Header.Get("X-Request-ID")), Message: "decode response: unexpected HTTP status"}
+			return &DecodeError{Status: resp.StatusCode, RequestID: c.redactor.SafeErrorText(resp.Header.Get("X-Request-ID")), Message: "decode response: unexpected HTTP status"}
 		}
-		return &UnexpectedStatusError{Status: resp.StatusCode, RequestID: SafeErrorText(resp.Header.Get("X-Request-ID"))}
+		return &UnexpectedStatusError{Status: resp.StatusCode, RequestID: c.redactor.SafeErrorText(resp.Header.Get("X-Request-ID"))}
 	}
 	if streaming && !upload.complete.Load() {
 		return operationError(req, "write request body", io.ErrUnexpectedEOF)
@@ -403,7 +420,7 @@ func (c *Client) doOnce(ctx context.Context, req Request, out any) error {
 		return nil
 	}
 	if err := decodeResponse(raw, out, c.preserveNumbers); err != nil {
-		return operationError(req, "decode response body", err)
+		return operationError(req, "decode response body", &responseFailure{err})
 	}
 	return nil
 }
@@ -468,9 +485,8 @@ func prepareRequestBody(ctx context.Context, req Request) (io.ReadCloser, string
 	var framing bytes.Buffer
 	writer := multipart.NewWriter(&framing)
 	header := make(textproto.MIMEHeader)
-	header.Set("Content-Disposition", mime.FormatMediaType("form-data", map[string]string{
-		"name": fieldName, "filename": m.FileName,
-	}))
+	// RFC 7578 section 4.2 rules out the filename* form that mime.FormatMediaType writes.
+	header.Set("Content-Disposition", `form-data; name="`+formDataParameter.Replace(fieldName)+`"; filename="`+formDataParameter.Replace(m.FileName)+`"`)
 	header.Set("Content-Type", contentType)
 	if _, err := writer.CreatePart(header); err != nil {
 		return nil, "", err
@@ -489,6 +505,8 @@ func prepareRequestBody(ctx context.Context, req Request) (io.ReadCloser, string
 	})
 	return body, writer.FormDataContentType(), nil
 }
+
+var formDataParameter = strings.NewReplacer(`"`, "%22", "\r", "%0D", "\n", "%0A")
 
 type multipartRequestBody struct {
 	ctx         context.Context

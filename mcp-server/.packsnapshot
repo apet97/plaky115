@@ -5,6 +5,10 @@ esm/runtime/attempts.d.ts
 esm/runtime/attempts.d.ts.map
 esm/runtime/attempts.js
 esm/runtime/attempts.js.map
+esm/runtime/bounded-array.d.ts
+esm/runtime/bounded-array.d.ts.map
+esm/runtime/bounded-array.js
+esm/runtime/bounded-array.js.map
 esm/runtime/compaction.d.ts
 esm/runtime/compaction.d.ts.map
 esm/runtime/compaction.js
@@ -13,6 +17,10 @@ esm/runtime/docs-index.d.ts
 esm/runtime/docs-index.d.ts.map
 esm/runtime/docs-index.js
 esm/runtime/docs-index.js.map
+esm/runtime/exact-json.d.ts
+esm/runtime/exact-json.d.ts.map
+esm/runtime/exact-json.js
+esm/runtime/exact-json.js.map
 esm/runtime/ids.d.ts
 esm/runtime/ids.d.ts.map
 esm/runtime/ids.js
@@ -33,6 +41,10 @@ esm/server/config.d.ts
 esm/server/config.d.ts.map
 esm/server/config.js
 esm/server/config.js.map
+esm/server/http.d.ts
+esm/server/http.d.ts.map
+esm/server/http.js
+esm/server/http.js.map
 esm/server/index.d.ts
 esm/server/index.d.ts.map
 esm/server/index.js
@@ -49,6 +61,10 @@ esm/server/scopes.d.ts
 esm/server/scopes.d.ts.map
 esm/server/scopes.js
 esm/server/scopes.js.map
+esm/server/skills.d.ts
+esm/server/skills.d.ts.map
+esm/server/skills.js
+esm/server/skills.js.map
 esm/server/stdio.d.ts
 esm/server/stdio.d.ts.map
 esm/server/stdio.js

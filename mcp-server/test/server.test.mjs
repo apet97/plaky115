@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { serveStdio } from "@modelcontextprotocol/server/stdio";
 import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
-import { PlakyClient, PlakyTimeoutError } from "plaky115";
+import { PlakyClient, PlakyTimeoutError, PlakyUnexpectedStatusError } from "plaky115";
 import { createMutationAttempt } from "../esm/runtime/attempts.js";
 import { buildServer, toToolErrorResponse } from "../esm/server/index.js";
 import { parseMode, selectTools } from "../esm/server/modes.js";
@@ -311,6 +311,19 @@ test("help succeeds without an API key and documents safe defaults", () => {
   assert.match(result.stdout, /Scopes default to read/i);
 });
 
+test("help wins over invalid, unknown and conflicting flags without a key", () => {
+  for (const args of [["--help", "--mode", "typo"], ["--scope", "typo", "--help"], ["--help", "--unknown"],
+    ["--port", "1", "--help"], ["--transport", "sse", "--help"], ["--server-url", "--help"]]) {
+    const result = runBin(args);
+    assert.equal(result.status, 0, `${args.join(" ")}\n${result.stderr}`);
+    assert.match(result.stdout, /^plaky115-mcp .*\n\n[^]*Usage: mcp /);
+    assert.equal(result.stderr, "");
+  }
+  const result = runBin(["--help=1"]);
+  assert.equal(result.status, 2);
+  assert.match(result.stderr, /--help/);
+});
+
 for (const [label, args] of [
   ["invalid mode", ["--mode", "typo"]],
   ["invalid scope", ["--scope", "typo"]],
@@ -376,7 +389,7 @@ test("mutation serialization and cancellation before fetch retain preflight rece
       run: options => client.request({ method: "POST", path: "/items", body, operationId: "createItem" }, options),
     }), { name: failure === "serialization" ? "TypeError" : "PlakyAbortError" });
     assert.equal(calls, 0);
-    assert.equal(preparations, failure === "already aborted" ? 0 : 1);
+    assert.equal(preparations, failure === "aborted during preparation" ? 1 : 0);
     const { receipts, ...summary } = attempt.snapshot();
     assert.deepEqual(summary, { attempted: false, mayHaveCommitted: false, phase: "preflight" });
     assert.equal(receipts.length, 1);
@@ -396,7 +409,7 @@ test("unexpected success status and abort after dispatch remain ambiguous and no
         return Response.json({}, { status: 202, headers: { "x-request-id": "req-202" } });
       },
       interceptors: { response: () => {
-        throw Object.assign(new Error("Unexpected write status"), { name: "PlakyUnexpectedStatusError", status: 202, requestId: "req-202" });
+        throw new PlakyUnexpectedStatusError(202, "POST", "req-202");
       } },
     });
     const attempt = createMutationAttempt(client, controller.signal);
@@ -406,7 +419,7 @@ test("unexpected success status and abort after dispatch remain ambiguous and no
     }), error => {
       const detail = toToolErrorResponse(error, attempt.snapshot()).structuredContent.error;
       if (failure === "unexpected status") {
-        assert.equal(detail.name, "PlakyUnexpectedStatusError");
+        assert.deepEqual([detail.name, detail.category], ["PlakyUnexpectedStatusError", "api"]);
         assert.equal(detail.status, 202);
         assert.equal(detail.requestId, "req-202");
       } else {

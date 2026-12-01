@@ -8,9 +8,11 @@ import (
 
 func newListItemFilesCmd(getClient ClientFactory) *cobra.Command {
 	cmd := &cobra.Command{
-		Use:   "list-item-files",
-		Short: "List item files",
-		Args:  cobra.NoArgs,
+		Use:         "list-item-files",
+		Short:       "List item files",
+		Long:        "List file attachments on one Plaky item.",
+		Annotations: map[string]string{"plaky115.operations": "listItemFiles"},
+		Args:        cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ctx := cmd.Context()
 			return plakydx.RunListItemFiles(ctx, cmd, getClient)
@@ -19,5 +21,6 @@ func newListItemFilesCmd(getClient ClientFactory) *cobra.Command {
 	cmd.Flags().String("space-id", "", "Represents unique space identifier across the system. (required)")
 	cmd.Flags().String("board-id", "", "Represents unique board identifier across the system. (required)")
 	cmd.Flags().String("item-id", "", "Represents unique item identifier across the system. (required)")
+	plakydx.RequireFlags(cmd, "space-id", "board-id", "item-id")
 	return cmd
 }

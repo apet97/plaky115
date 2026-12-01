@@ -7,7 +7,8 @@ import type { McpToolDefinition } from "../../runtime/types.js";
 const args = z.strictObject({
   spaceId: int64Id.describe("Represents unique space identifier across the system."),
   page: z.number().int().min(1).max(2147483647).describe("Page number.").optional(),
-  pageSize: z.number().int().min(1).describe("Page size.").optional(),
+  pageSize: z.number().int().min(1).max(2147483647).describe("Page size.").optional(),
+  includeRaw: z.boolean().describe("Also return the original API payload as raw. When it exceeds the raw size bound, rawOmitted: true is returned instead.").optional(),
 });
 const rawOutput = z.looseObject({ data: z.array(z.unknown()), hasMore: z.boolean() });
 const output = rawOutput;
@@ -15,7 +16,7 @@ const output = rawOutput;
 export const listBoardsTool: McpToolDefinition = {
   name: "plaky_list_boards",
   title: "List boards",
-  description: "List space boards",
+  description: "List boards in a Plaky space. The API rejected pageSize above 1000 on 2026-11-29. Compact by default; includeRaw: true adds the full API payload, including field definitions and groups. If rawOmitted is true, retry with a smaller pageSize.",
   scopes: ["read"],
   sensitiveOutput: false,
   annotations: {
@@ -40,6 +41,6 @@ export const listBoardsTool: McpToolDefinition = {
       operationId: "listBoards",
     }, ctx.requestOptions);
     rawOutput.parse(result);
-    return ctx.respond(result, { compactKind: "board" });
+    return ctx.respond(result, { compactKind: "board", includeRaw: parsed.includeRaw === true });
   },
 };

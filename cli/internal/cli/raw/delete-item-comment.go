@@ -8,9 +8,11 @@ import (
 
 func newDeleteItemCommentCmd(getClient ClientFactory) *cobra.Command {
 	cmd := &cobra.Command{
-		Use:   "delete-item-comment",
-		Short: "Delete item comment",
-		Args:  cobra.NoArgs,
+		Use:         "delete-item-comment",
+		Short:       "Delete item comment",
+		Long:        "Delete one Plaky item comment by ID.",
+		Annotations: map[string]string{"plaky115.operations": "deleteItemComment"},
+		Args:        cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ctx := cmd.Context()
 			return plakydx.RunDeleteItemComment(ctx, cmd, getClient)
@@ -21,5 +23,6 @@ func newDeleteItemCommentCmd(getClient ClientFactory) *cobra.Command {
 	cmd.Flags().String("item-id", "", "Represents unique item identifier across the system. (required)")
 	cmd.Flags().String("item-comment-id", "", "Represents unique item comment identifier across the system. (required)")
 	cmd.Flags().Bool("confirm", false, "Confirm execution of this destructive raw operation")
+	plakydx.RequireFlags(cmd, "space-id", "board-id", "item-id", "item-comment-id", "confirm")
 	return cmd
 }

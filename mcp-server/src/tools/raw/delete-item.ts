@@ -14,7 +14,7 @@ const output = z.object({ ok: z.boolean(), receipts: z.array(z.unknown()) });
 export const deleteItemTool: McpToolDefinition = {
   name: "plaky_delete_item",
   title: "Delete item",
-  description: "Delete an item",
+  description: "Delete one Plaky item by ID.",
   scopes: ["write","destructive"],
   sensitiveOutput: false,
   annotations: {

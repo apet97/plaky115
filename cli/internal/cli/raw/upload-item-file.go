@@ -10,7 +10,8 @@ func newUploadItemFileCmd(getClient ClientFactory) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:         "upload-item-file",
 		Short:       "Upload an item file",
-		Annotations: map[string]string{"plaky115.stdin-consumer": "file"},
+		Long:        "Upload one file attachment to a Plaky item.",
+		Annotations: map[string]string{"plaky115.operations": "uploadItemFile", "plaky115.stdin-consumer": "file"},
 		Args:        cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ctx := cmd.Context()
@@ -23,6 +24,7 @@ func newUploadItemFileCmd(getClient ClientFactory) *cobra.Command {
 	cmd.Flags().String("file", "", "File to upload; use - for stdin (required)")
 	cmd.Flags().String("filename", "", "Multipart filename; required with --file - and otherwise defaults to the path basename")
 	cmd.Flags().String("content-type", "", "Optional file media type, such as application/pdf")
-	cmd.Flags().String("idempotency-key", "", "Optional Idempotency-Key header. This write is sent once.")
+	cmd.Flags().String("idempotency-key", "", "Forwarded as the Idempotency-Key header. Printable ASCII only (U+0020 to U+007E). Plaky was observed not to deduplicate on it (2026-11-29). The CLI never retries a write.")
+	plakydx.RequireFlags(cmd, "space-id", "board-id", "item-id", "file")
 	return cmd
 }

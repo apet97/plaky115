@@ -1,4 +1,5 @@
 import { idPathSegment } from "../client/path.js";
+import { exactNumber, isRawJson, stringifyJsonBody } from "../runtime/internal/request-builders.js";
 import {
   MAX_UPLOAD_BYTES_HARD_CEILING,
   normalizeUpload,
@@ -28,8 +29,7 @@ export function normalizeItemCreatePlan(input: {
   boardId: string | number;
   body: unknown;
 }): NormalizedMutationPlan {
-  const source = plainBody(input.body, "body");
-  const body: Record<string, unknown> = { ...source };
+  const body: Record<string, unknown> = { ...jsonBody(input.body) };
   const groupId = body["groupId"];
   const groupTitle = body["groupTitle"];
   if (groupId !== undefined && groupTitle !== undefined) throw conflict("body.groupId", "body.groupTitle");
@@ -52,7 +52,7 @@ function normalizeIdArrays(body: Record<string, unknown>, keys: readonly string[
     const values = body[key];
     if (values === undefined) continue;
     if (!Array.isArray(values)) throw new TypeError(`body.${key} must be an array`);
-    body[key] = Array.from(values, (id) => canonicalIdValue(id, `body.${key}`));
+    body[key] = Object.freeze(Array.from(values, (id) => canonicalIdValue(id, `body.${key}`)));
   }
 }
 
@@ -65,18 +65,20 @@ function itemTargets(input: ItemMutationInput) {
 }
 
 export function normalizeMoveToGroupPlan(input: ItemMutationInput): NormalizedMutationPlan {
-  const body = plainBody(input.body, "body");
+  const body = jsonBody(input.body);
   return plan("moveItemToGroup", itemTargets(input), { itemGroupId: canonicalIdValue(body["itemGroupId"], "body.itemGroupId") });
 }
 
 export function normalizeOverrideSubscriptionsPlan(input: ItemMutationInput): NormalizedMutationPlan {
-  const body = { ...plainBody(input.body, "body") };
+  const body = { ...jsonBody(input.body) };
+  if (body["userIds"] === undefined) throw new TypeError("body.userIds is required; pass an empty array to remove every subscribed user");
+  if (body["teamIds"] === undefined) throw new TypeError("body.teamIds is required; pass an empty array to remove every subscribed team");
   normalizeIdArrays(body, ["userIds", "teamIds"]);
   return plan("overrideSubscriptions", itemTargets(input), body);
 }
 
 export function normalizeItemUpdateFieldsPlan(input: ItemMutationInput): NormalizedMutationPlan {
-  return plan("updateItemFields", itemTargets(input), plainBody(input.body, "body"));
+  return plan("updateItemFields", itemTargets(input), jsonBody(input.body));
 }
 
 export function normalizeItemGroupCreatePlan(input: {
@@ -84,7 +86,7 @@ export function normalizeItemGroupCreatePlan(input: {
   boardId: string | number;
   body: unknown;
 }): NormalizedMutationPlan {
-  const body = plainBody(input.body, "body");
+  const body = jsonBody(input.body);
   requireString(body, "title");
   requireColor(body);
   optionalString(body, "ranking");
@@ -100,7 +102,7 @@ export function normalizeItemGroupUpdatePlan(input: {
   itemGroupId: string | number;
   body: unknown;
 }): NormalizedMutationPlan {
-  const body = plainBody(input.body, "body");
+  const body = jsonBody(input.body);
   requireString(body, "title");
   requireString(body, "ranking");
   requireColor(body);
@@ -112,14 +114,14 @@ export function normalizeItemGroupUpdatePlan(input: {
 }
 
 export function normalizeCommentPlan(input: {
-  operationId?: "createItemComment" | "updateItemComment";
+  operationId?: "createItemComment" | "updateItemComment" | undefined;
   spaceId: string | number;
   boardId: string | number;
   itemId: string | number;
-  itemCommentId?: string | number;
+  itemCommentId?: string | number | undefined;
   body: unknown;
 }): NormalizedMutationPlan {
-  const body = plainBody(input.body, "body");
+  const body = jsonBody(input.body);
   requireString(body, "text");
   const normalized = { ...body };
   if (normalized["repliesToId"] !== undefined) normalized["repliesToId"] = canonicalIdValue(normalized["repliesToId"], "body.repliesToId");
@@ -138,7 +140,7 @@ export function normalizeItemFileUpdatePlan(input: {
   itemFileId: string | number;
   body: unknown;
 }): NormalizedMutationPlan {
-  const body = plainBody(input.body, "body");
+  const body = jsonBody(input.body);
   validateUploadFileName(body["name"]);
   return plan("updateItemFile", {
     spaceId: canonicalId(input.spaceId, "spaceId"),
@@ -193,7 +195,7 @@ export type NormalizedUploadPlan = Readonly<{
 function plan(
   operationId: string,
   targetIds: Record<string, string>,
-  body: Record<string, unknown>,
+  body: Readonly<Record<string, unknown>>,
   requiresLiveResolution = false,
   upload?: Pick<NormalizedUpload, "fileName" | "mediaType" | "decodedBytes" | "sha256">,
 ): NormalizedMutationPlan {
@@ -201,7 +203,7 @@ function plan(
     version: 1 as const,
     operationId,
     targetIds: Object.freeze({ ...targetIds }),
-    body: snapshotBody(body),
+    body: Object.freeze(body),
     writeCount: 1,
     requiresLiveResolution,
     ...(upload === undefined ? {} : {
@@ -229,7 +231,7 @@ function canonicalIdValue(value: unknown, label: string): string {
 }
 
 function plainBody(value: unknown, path: string): Record<string, unknown> {
-  if (value === null || typeof value !== "object" || Array.isArray(value)) throw new TypeError(`${path} must be a plain object`);
+  if (value === null || typeof value !== "object" || Array.isArray(value) || isRawJson(value)) throw new TypeError(`${path} must be a plain object`);
   const prototype = Object.getPrototypeOf(value);
   if (prototype !== Object.prototype && prototype !== null) throw new TypeError(`${path} must be a plain object`);
   return value as Record<string, unknown>;
@@ -260,8 +262,18 @@ function conflict(left: string, right: string): TypeError {
   return new TypeError(`${left} and ${right} cannot both be provided`);
 }
 
+export function jsonBody(value: unknown): Readonly<Record<string, unknown>> {
+  return snapshotBody(plainBody(value, "body"));
+}
+
 export function snapshotBody(body: Record<string, unknown>): Readonly<Record<string, unknown>> {
-  const copy: unknown = JSON.parse(JSON.stringify(body), (_key, value: unknown) =>
-    value !== null && typeof value === "object" ? Object.freeze(value) : value);
-  return plainBody(copy, "body");
+  return plainBody(snapshotJson(body), "body");
+}
+
+export function snapshotJson(value: unknown): unknown {
+  const json: string | undefined = stringifyJsonBody(value);
+  return json === undefined ? undefined : JSON.parse(json, (_key, member: unknown, context?: { source?: string }) => {
+    if (typeof member === "number") return exactNumber(member, context?.source);
+    return member !== null && typeof member === "object" ? Object.freeze(member) : member;
+  });
 }
