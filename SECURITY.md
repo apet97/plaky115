@@ -219,10 +219,10 @@ Controls:
     framing ends the connection without a second response.
   - The same holds when the listener ends the connection of an admitted caller
     behind its last response, a timeout, a pipelined request or bytes that are no
-    request: it ends its own side and drops what still arrives until the caller
-    closes, so a receipt that was written is not lost to a reset. The bounds are
-    those of the refused body and are spent once for each connection. A shutdown
-    does not wait like this on a kept-alive connection. `mcp-server/README.md`
+    request, or for a shutdown: it ends its own side and drops what still arrives
+    until the caller closes, so a receipt that was written is not lost to a reset.
+    The bounds are those of the refused body and are spent once for each
+    connection, and a shutdown waits at most 10 seconds. `mcp-server/README.md`
     ("The end of a connection") lists when a receipt can still be lost.
   - If it did not, nothing is discarded. Its body is not read or waited for
     and the connection closes as soon as the answer has left, whether or not
@@ -245,8 +245,10 @@ Controls:
   `mcp-server/test/formal-http.test.mjs`)
 - Rejections are fixed strings. Responses, the startup line and errors never
   contain the token or the API key, and every response is `no-store`.
-- Shutdown waits up to 10 seconds for in-flight requests so a dispatched write
-  can return its receipt.
+- Shutdown waits up to 10 seconds for in-flight requests, and for admitted
+  callers to close their connections, so a dispatched write can return its
+  receipt and its caller can read it. A connection that was not admitted does
+  not extend the wait.
 
 Operator responsibilities:
 
@@ -262,9 +264,8 @@ Operator responsibilities:
   startup scopes. On a shared machine prefer stdio.
 - A client that disconnects after a write was dispatched, or a write still
   running when the shutdown grace period ends, leaves an unknown outcome with
-  no delivered receipt. A client that still sends when a shutdown closes its
-  connection can lose a receipt that was already written. Read the target back
-  before another write.
+  no delivered receipt. A client that has not read a receipt when that period
+  ends can lose it. Read the target back before another write.
 
 ## Supported surfaces
 

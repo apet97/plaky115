@@ -336,7 +336,9 @@ export async function startPlakyHttpServer(opts: HttpServerOptions): Promise<Pla
   }
   const limit = bodyLimit(opts.maxRequestBodySize);
   const handler = createPlakyHttpHandler(opts);
+  const connections = new Set<Socket>();
   const draining = new Set<Promise<void>>();
+  const listening = new Set<Promise<void>>();
   // A connection carries one exchange at a time. Node emits a pipelined request while the response ahead of it
   // still owns the socket and can close it, which would drop the response of a write that was already dispatched.
   // `outstanding` holds the last exchange started on each connection until its response closes, and whether it
@@ -400,13 +402,18 @@ export async function startPlakyHttpServer(opts: HttpServerOptions): Promise<Pla
   const server = createServer({ requireHostHeader: false, headersTimeout: 15_000, requestTimeout: 120_000, keepAliveTimeout: 5_000 },
     (req, res) => {
       if (!claim(req, res)) return refuse(req, res, 400, "Pipelined requests are not supported");
-      const exchange = serveRequest(req, res, handler, path, limit).catch(() => { res.destroy(); });
-      if (req.headers["mcp-method"] === "subscriptions/listen") return;
-      draining.add(exchange);
-      void exchange.finally(() => draining.delete(exchange));
+      const closed = new Promise<void>(resolve => { res.once("close", resolve); });
+      const exchange = serveRequest(req, res, handler, path, limit).catch(() => { res.destroy(); }).then(() => closed);
+      const exchanges = req.headers["mcp-method"] === "subscriptions/listen" ? listening : draining;
+      exchanges.add(exchange);
+      void exchange.finally(() => exchanges.delete(exchange));
     });
   // node:http ends a connection through destroySoon after its last response.
-  server.on("connection", (socket: Socket) => { socket.destroySoon = () => endConnection(socket); });
+  server.on("connection", (socket: Socket) => {
+    socket.destroySoon = () => endConnection(socket);
+    connections.add(socket);
+    socket.once("close", () => connections.delete(socket));
+  });
   server.on("timeout", endConnection);
   server.on("checkExpectation", (req, res) => {
     if (!claim(req, res)) return refuse(req, res, 417, "Expectation failed");
@@ -450,18 +457,25 @@ export async function startPlakyHttpServer(opts: HttpServerOptions): Promise<Pla
   async function drain(): Promise<void> {
     let timer: NodeJS.Timeout | undefined;
     const deadline = new Promise<void>(resolve => { timer = setTimeout(resolve, MCP_HTTP_SHUTDOWN_GRACE_MS); });
-    const settled = async () => { while (draining.size > 0) await Promise.all(draining); };
-    await Promise.race([settled(), deadline]);
-    clearTimeout(timer);
+    const settled = async (...exchanges: Set<Promise<void>>[]) => {
+      while (exchanges.some(({ size }) => size > 0)) await Promise.all(exchanges.flatMap(some => [...some]));
+    };
+    for (const socket of connections) {
+      if (outstanding.has(socket)) faulted.add(socket);
+      else endConnection(socket);
+    }
+    await Promise.race([settled(draining), deadline]);
     await handler.close();
+    await Promise.race([settled(draining, listening), deadline]);
+    clearTimeout(timer);
     server.closeAllConnections();
   }
   let closing: Promise<void> | undefined;
   function close(): Promise<void> {
     return closing ??= Promise.all([
       new Promise<void>((resolve, reject) => {
+        server.closeIdleConnections = () => undefined;
         server.close(error => error ? reject(error) : resolve());
-        server.closeIdleConnections();
       }),
       drain(),
     ]).then(() => undefined);

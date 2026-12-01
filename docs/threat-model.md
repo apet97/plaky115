@@ -115,11 +115,12 @@ size or its timing.
 - Cost of judging a body: the exact-body check is linear in the size of the
   body and builds a path only for something it refuses, so a body inside the
   limit cannot make it exhaust the heap. (`mcp-server/test/exact-body.test.mjs`)
-- Lost receipts: shutdown drains in-flight requests for up to 10 seconds. A
-  client disconnect after dispatch, or a write that outlives the grace period,
-  leaves an outcome the caller must read back. So does a receipt written to a
-  client that still sends when the shutdown closes its connection
-  (`mcp-server/README.md`, "The end of a connection"). A connection serves one request
+- Lost receipts: shutdown drains in-flight requests, and waits for admitted
+  callers to close, for up to 10 seconds together. A client disconnect after
+  dispatch, or a write that outlives the grace period, leaves an outcome the
+  caller must read back. So does a receipt that a client has not read when the
+  grace period ends (`mcp-server/README.md`, "The end of a connection", lists
+  the other cases). A connection serves one request
   at a time: a pipelined request is refused undispatched, so it can neither
   run behind a response that closes the connection nor close it under an
   earlier write's receipt. A pipelined `CONNECT` still drops the connection

@@ -5,7 +5,11 @@ import { subscribe, unsubscribe } from "node:diagnostics_channel";
 import { createServer } from "node:http";
 import { connect } from "node:net";
 import { test } from "node:test";
-import { MCP_HTTP_REFUSED_BODY_DISCARD_BYTES, MCP_HTTP_REFUSED_BODY_DISCARD_MS, startPlakyHttpServer } from "../esm/server/http.js";
+import { setFlagsFromString } from "node:v8";
+import { runInNewContext } from "node:vm";
+import {
+  MCP_HTTP_REFUSED_BODY_DISCARD_BYTES, MCP_HTTP_REFUSED_BODY_DISCARD_MS, MCP_HTTP_SHUTDOWN_GRACE_MS, startPlakyHttpServer,
+} from "../esm/server/http.js";
 
 const MiB = 1024 * 1024;
 const token = "linger-http-bearer-fixture-value";
@@ -49,8 +53,8 @@ async function fixture(t, extra = {}) {
 }
 
 // A client that keeps its own side open when the server ends the other, as a caller that is still sending does.
-function client(t, server) {
-  const socket = connect({ port: server.port, host: "127.0.0.1", allowHalfOpen: true });
+function client(t, server, { allowHalfOpen = true } = {}) {
+  const socket = connect({ port: server.port, host: "127.0.0.1", allowHalfOpen });
   const state = { socket, text: "", ended: false, closed: false };
   socket.on("data", part => { state.text += part.toString("latin1"); });
   socket.on("end", () => { state.ended = true; });
@@ -147,8 +151,6 @@ for (const [label, rest] of Object.entries(behind)) {
     leaving.socket.end();
     await until(() => leaving.closed);
     await until(() => timers() === waiting - 1);
-    // Node counts a connection behind whose response nothing was refused as idle, and closes it when a shutdown begins.
-    if (label !== "a pipelined request") return staying.socket.destroy();
     let stopped = false;
     const stopping = server.close().then(() => { stopped = true; });
     await new Promise(resolve => setTimeout(resolve, 100));
@@ -391,7 +393,9 @@ const exceptions = new Map([
 // Node's own idle timer for a connection, which closes one this much later than `keepAliveTimeout` at the latest.
 const longerThanIdle = 7_000;
 
-test("a caller that still sends behind the response of a write reads it, but for the declared exceptions", { timeout: 180_000 }, async t => {
+const pause = milliseconds => new Promise(resolve => setTimeout(resolve, milliseconds));
+
+async function writesByCell(t) {
   const dispatched = new Map();
   const upstream = createServer((req, res) => {
     req.resume().on("end", () => {
@@ -400,21 +404,15 @@ test("a caller that still sends behind the response of a write reads it, but for
     });
   });
   await new Promise(resolve => upstream.listen(0, "127.0.0.1", resolve));
-  const servers = {};
-  for (const responseMode of ["json", "sse", "auto"]) {
-    servers[responseMode] = await startPlakyHttpServer({ apiKey: "linger-http-plaky-fixture-key", authToken: token, mode: "all", scopes: ["read", "write"],
-      serverURL: `http://127.0.0.1:${upstream.address().port}`, host: "127.0.0.1", port: 0, responseMode });
-  }
-  t.after(async () => { upstream.closeAllConnections(); upstream.close(); await Promise.all(Object.values(servers).map(server => server.close())); });
-  const pause = milliseconds => new Promise(resolve => setTimeout(resolve, milliseconds));
-  const run = async ({ kind, when, connection, responseMode, idle, id }) => {
-    const server = servers[responseMode];
+  t.after(() => { upstream.closeAllConnections(); upstream.close(); });
+  const listen = responseMode => startPlakyHttpServer({ apiKey: "linger-http-plaky-fixture-key", authToken: token, mode: "all", scopes: ["read", "write"],
+    serverURL: `http://127.0.0.1:${upstream.address().port}`, host: "127.0.0.1", port: 0, responseMode });
+  async function write(server, { kind, connection, id }) {
     const head = headers => [`POST ${server.path} HTTP/1.1`, ...Object.entries({ host: `127.0.0.1:${server.port}`, authorization: `Bearer ${token}`,
       "content-type": "application/json", accept: "application/json, text/event-stream", "mcp-protocol-version": revision,
       "mcp-method": "tools/call", "mcp-name": "plaky_create_item", ...headers }).map(([name, value]) => `${name}: ${value}`), "", ""].join("\r\n");
     const [prefix, unit] = matrix[kind](head);
-    const { socket, ...none } = client(t, server);
-    void none;
+    const { socket } = client(t, server);
     const parts = [];
     socket.pause().on("data", part => parts.push(part));
     const text = body.replace('"spaceId":1', `"spaceId":${id}`);
@@ -422,8 +420,21 @@ test("a caller that still sends behind the response of a write reads it, but for
       : Promise.race([pause(1_000), new Promise(resolve => socket.once("drain", resolve).once("close", resolve))]);
     socket.write(head({ ...(connection === "close" ? { connection } : {}), "content-length": text.length }) + text);
     await until(() => dispatched.has(String(id)), () => pause(5));
+    return { socket, prefix, send, answer: dispatched.get(String(id))[0], completed: () => /"completed"/.test(Buffer.concat(parts).toString("latin1")) };
+  }
+  return { dispatched, listen, write };
+}
+
+test("a caller that still sends behind the response of a write reads it, but for the declared exceptions", { timeout: 180_000 }, async t => {
+  const { dispatched, listen, write } = await writesByCell(t);
+  const servers = {};
+  for (const responseMode of ["json", "sse", "auto"]) servers[responseMode] = await listen(responseMode);
+  t.after(() => Promise.all(Object.values(servers).map(server => server.close())));
+  const run = async cell => {
+    const { when, idle } = cell;
+    const { socket, prefix, send, answer, completed } = await write(servers[cell.responseMode], cell);
     if (when === "before" && prefix !== "") { socket.write(prefix); await pause(30); await send(MiB / 4); }
-    dispatched.get(String(id))[0]();
+    answer();
     await pause(250);
     if (when === "after" && prefix !== "") { socket.write(prefix); await pause(30); }
     await send(MiB / 2);
@@ -433,7 +444,7 @@ test("a caller that still sends behind the response of a write reads it, but for
     await Promise.race([new Promise(resolve => socket.once("end", resolve).once("close", resolve)), pause(1_500)]);
     await pause(30);
     socket.destroy();
-    return /"completed"/.test(Buffer.concat(parts).toString("latin1"));
+    return completed();
   };
   const cells = [];
   for (const kind of Object.keys(matrix)) for (const when of ["before", "after"]) for (const connection of ["keep-alive", "close"]) {
@@ -455,4 +466,220 @@ test("a caller that still sends behind the response of a write reads it, but for
   // Nothing behind a write was dispatched, and no write twice.
   assert.deepEqual(cells.map(({ id }) => dispatched.get(String(id))?.length), cells.map(() => 1));
   assert.equal(dispatched.size, cells.length);
+});
+
+const shutdowns = {
+  "while the write is in flight": { before: true, answerFirst: false },
+  "behind its response and what followed it": { before: true, answerFirst: true },
+  "behind its response and ahead of what follows it": { before: false, answerFirst: true },
+};
+const shutdownExceptions = new Map([
+  ["a CONNECT / while the write is in flight / keep-alive", leaves],
+  ["a CONNECT / behind its response and what followed it / keep-alive", leaves],
+  ["a wrong bearer / behind its response and what followed it / keep-alive", later],
+  ["an unknown path / behind its response and what followed it / keep-alive", later],
+  ["an expectation / behind its response and what followed it / keep-alive", later],
+  ["a request with a malformed chunk / behind its response and what followed it / keep-alive", later],
+]);
+
+test("a caller that still sends when the listener shuts down reads the receipt of its write, but for the declared exceptions", { timeout: 180_000 }, async t => {
+  const { dispatched, listen, write } = await writesByCell(t);
+  const run = async cell => {
+    const { before, answerFirst } = shutdowns[cell.shutdown];
+    const server = await listen(cell.responseMode);
+    const { socket, prefix, send, answer, completed } = await write(server, cell);
+    const follow = async () => { if (prefix !== "") { socket.write(prefix); await pause(30); } await send(MiB / 8); };
+    if (answerFirst) { answer(); await pause(100); }
+    if (before) await follow();
+    const stopping = server.close();
+    if (!answerFirst) { await pause(20); answer(); await pause(100); }
+    if (!before) await follow();
+    for (let more = 0; more < 4; more++) await send(MiB / 16);
+    socket.resume();
+    await Promise.race([new Promise(resolve => socket.once("end", resolve).once("close", resolve)), pause(1_500)]);
+    await pause(30);
+    const left = performance.now();
+    socket.destroy();
+    await stopping;
+    cell.waited = performance.now() - left;
+    return completed();
+  };
+  const cells = [];
+  for (const kind of Object.keys(matrix)) for (const shutdown of Object.keys(shutdowns)) for (const connection of ["keep-alive", "close"]) {
+    for (const responseMode of ["json", "sse", "auto"]) cells.push({ kind, shutdown, connection, responseMode });
+  }
+  for (const [index, cell] of cells.entries()) cell.id = index + 1;
+  const lost = [];
+  await Promise.all(Array.from({ length: 16 }, async (_, lane) => {
+    for (const cell of cells.filter((_cell, index) => index % 16 === lane)) if (!await run(cell)) lost.push(cell);
+  }));
+  const name = ({ kind, shutdown, connection, responseMode }) => `${kind} / ${shutdown} / ${connection} / ${responseMode}`;
+  const declared = lost.map(({ kind, shutdown, connection }) => `${kind} / ${shutdown} / ${connection}`);
+  assert.deepEqual(lost.filter((_cell, index) => !shutdownExceptions.has(declared[index])).map(name), []);
+  assert.deepEqual([...shutdownExceptions.keys()].filter(cell => !declared.includes(cell)), []);
+  assert.deepEqual(cells.filter(({ waited }) => waited > 5_000).map(name), []);
+  assert.deepEqual(cells.map(({ id }) => dispatched.get(String(id))?.length), cells.map(() => 1));
+  assert.equal(dispatched.size, cells.length);
+});
+
+function shutdownBound(t) {
+  const set = globalThis.setTimeout;
+  const expire = Promise.withResolvers();
+  t.mock.method(globalThis, "setTimeout", (callback, delay, ...rest) => {
+    if (delay !== MCP_HTTP_SHUTDOWN_GRACE_MS) return set(callback, delay, ...rest);
+    expire.resolve(callback);
+    return set(() => undefined, 2 ** 30).unref();
+  });
+  return async () => (await expire.promise)();
+}
+const stopping = server => {
+  const state = { stopped: false };
+  state.done = server.close().then(() => { state.stopped = true; });
+  return state;
+};
+const sendSteadily = (t, socket, text) => {
+  const timer = setInterval(() => socket.write(text), 5);
+  t.after(() => clearInterval(timer));
+};
+async function answered(t, { server, call, dispatched, answer }, options) {
+  const caller = client(t, server, options);
+  caller.socket.write(call);
+  await dispatched();
+  answer();
+  await until(() => /"completed"/.test(caller.text));
+  return caller;
+}
+
+for (const [label, text] of Object.entries({ "stays silent": "", "keeps sending": "x" })) {
+  test(`a shutdown ends at its bound under an admitted caller that ${label} and does not close`, { timeout: 30_000 }, async t => {
+    const held = await fixture(t);
+    const sockets = accepted(t);
+    const expire = shutdownBound(t);
+    const caller = await answered(t, held);
+    const shutdown = stopping(held.server);
+    if (text) sendSteadily(t, caller.socket, text);
+    await until(() => caller.ended);
+    await pause(100);
+    assert.deepEqual([shutdown.stopped, sockets[0].destroyed], [false, false]);
+    await expire();
+    await shutdown.done;
+    assert.equal(sockets[0].destroyed, true);
+  });
+}
+
+for (const [label, use] of Object.entries({
+  "was never used": () => undefined,
+  "sent half the headers of a request": (caller, { call }) => { caller.socket.write(call.slice(0, 60)); },
+  "was refused for its bearer": async (caller, { head }) => {
+    caller.socket.write(head(0, `${token}x`));
+    await until(() => / 401 /.test(caller.text));
+  },
+  "was refused for its bearer and keeps sending": async (caller, { head }, t) => {
+    caller.socket.write(head(0, `${token}x`));
+    await until(() => / 401 /.test(caller.text));
+    sendSteadily(t, caller.socket, "\r\n");
+  },
+})) {
+  test(`a shutdown does not wait for a connection that ${label}`, { timeout: 30_000 }, async t => {
+    const held = await fixture(t);
+    const sockets = accepted(t);
+    const caller = client(t, held.server);
+    await use(caller, held, t);
+    await until(() => sockets.length === 1 && sockets[0].bytesRead === caller.socket.bytesWritten);
+    const started = performance.now();
+    await held.server.close();
+    assert.ok(performance.now() - started < MCP_HTTP_SHUTDOWN_GRACE_MS / 4);
+  });
+}
+
+test("a shutdown does not wait for a caller that closes when the listener ends its connection", { timeout: 30_000 }, async t => {
+  const held = await fixture(t);
+  await answered(t, held, { allowHalfOpen: false });
+  const started = performance.now();
+  await held.server.close();
+  assert.ok(performance.now() - started < MCP_HTTP_SHUTDOWN_GRACE_MS / 4);
+});
+
+test("a request whose head has not arrived when a shutdown begins is not served", { timeout: 30_000 }, async t => {
+  const held = await fixture(t);
+  const sockets = accepted(t);
+  const idle = await answered(t, held);
+  const partial = client(t, held.server);
+  partial.socket.write(held.call.slice(0, 60));
+  const running = client(t, held.server);
+  running.socket.write(held.call);
+  await held.dispatched();
+  await until(() => sockets.some(({ bytesRead }) => bytesRead === 60));
+  const shutdown = stopping(held.server);
+  idle.socket.write(held.call);
+  partial.socket.write(held.call.slice(60));
+  await until(() => idle.ended && (partial.ended || partial.closed));
+  await pause(100);
+  assert.equal(held.unanswered(), 1);
+  held.answer();
+  await until(() => /"completed"/.test(running.text));
+  for (const caller of [idle, partial, running]) caller.socket.end();
+  await shutdown.done;
+  assert.equal(held.unanswered(), 0);
+  assert.equal(partial.text, "");
+  assert.equal(idle.text.match(/HTTP\/1\.1 /g).length, 1);
+});
+
+test("a shutdown waits for an admitted caller whose refused body still arrives, and it reads the refusal", { timeout: 30_000 }, async t => {
+  const { server, head } = await fixture(t);
+  const sockets = accepted(t);
+  const caller = client(t, server);
+  caller.socket.pause().write(head(5 * MiB) + "x");
+  await until(() => sockets.length === 1 && sockets[0].bytesWritten > 0);
+  const shutdown = stopping(server);
+  for (let sent = 0; sent < 4; sent++) await push(caller.socket);
+  await pause(100);
+  assert.equal(shutdown.stopped, false);
+  caller.socket.resume();
+  caller.socket.write(Buffer.alloc(MiB - 1, "x"));
+  await until(() => caller.ended);
+  assert.match(caller.text, /^HTTP\/1\.1 413 /);
+  caller.socket.end();
+  await shutdown.done;
+});
+
+test("a caller of a listen stream that still sends reads the end of its stream when the listener shuts down", { timeout: 30_000 }, async t => {
+  const { server, head } = await fixture(t);
+  const caller = client(t, server);
+  const listen = JSON.stringify({
+    jsonrpc: "2.0", id: 1, method: "subscriptions/listen",
+    params: { ...JSON.parse(body).params, name: undefined, arguments: undefined, notifications: { toolsListChanged: true } },
+  });
+  caller.socket.write(head(listen.length).replace("mcp-method: tools/call\r\nmcp-name: plaky_create_item", "mcp-method: subscriptions/listen") + listen);
+  await until(() => /acknowledged/.test(caller.text));
+  sendSteadily(t, caller.socket, "\r\n");
+  caller.socket.pause();
+  const shutdown = stopping(server);
+  await pause(200);
+  assert.equal(shutdown.stopped, false);
+  caller.socket.resume();
+  await until(() => caller.ended);
+  assert.match(caller.text, /"resultType":"complete"/);
+  caller.socket.end();
+  await shutdown.done;
+});
+
+test("a connection that has closed is not kept for a shutdown", { timeout: 30_000 }, async t => {
+  setFlagsFromString("--expose-gc");
+  const collect = runInNewContext("gc");
+  const held = await fixture(t);
+  const noted = [];
+  const note = ({ socket }) => { if (socket.server !== undefined) noted.push(new WeakRef(socket)); };
+  subscribe("net.server.socket", note);
+  t.after(() => unsubscribe("net.server.socket", note));
+  const callers = await Promise.all(Array.from({ length: 4 }, async () => {
+    const caller = client(t, held.server);
+    caller.socket.write(held.head(0, `${token}x`).replace("accept:", "connection: close\r\naccept:"));
+    await until(() => caller.closed || caller.ended);
+    caller.socket.destroy();
+    return caller;
+  }));
+  await until(() => callers.every(({ closed }) => closed));
+  await until(() => noted.every(reference => reference.deref() === undefined), async () => { await pause(20); collect(); });
+  assert.equal(noted.length, 4);
 });

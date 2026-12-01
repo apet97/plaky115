@@ -400,11 +400,7 @@ npx --yes plaky115-mcp --transport http --host 0.0.0.0 \
     bearer it carried. That connection closes as soon as what was written to it
     has left;
   - when it sends a `CONNECT`;
-  - during a shutdown. It closes an idle connection when it begins, a kept-alive
-    one, that of every SSE response among them, as soon as no request is in
-    flight and no connection of an admitted caller is ending, and every other
-    after at most 10 seconds. A caller that has read what came before and sends
-    nothing behind its request reads the response then too.
+  - when a shutdown reaches its 10 seconds before it reads.
   Any other connection closes as soon as what was written to it has left. A
   caller that reads none of it keeps its connection, with or without a bearer,
   until it leaves or a shutdown closes it. If a request that is still arriving
@@ -415,12 +411,15 @@ npx --yes plaky115-mcp --transport http --host 0.0.0.0 \
   has an unknown outcome and its receipt cannot be delivered; read the target
   back before trying again.
 - **Shutdown.** On the first `SIGINT` or `SIGTERM` the server stops accepting
-  connections and waits up to 10 seconds for in-flight requests, so a
-  dispatched write still returns its receipt, with the exception above for a
-  caller that still sends. Open `subscriptions/listen`
-  streams do not extend the wait. Requests still running at the deadline are
-  aborted, with the same unknown outcome as a cancelled write. Repeating the
-  same signal terminates the process immediately.
+  connections and ends every open one as described above: at once when no
+  request is in flight on it, and otherwise behind the response. A request
+  whose headers have not arrived by then is not served. The server waits up to
+  10 seconds for requests in flight and for admitted callers to close, so a
+  dispatched write still returns its receipt. It ends an open
+  `subscriptions/listen` stream as soon as nothing else is in flight, and it
+  does not wait for a connection that was not admitted. Requests still running
+  at the deadline are aborted, with the same unknown outcome as a cancelled
+  write. Repeating the same signal terminates the process immediately.
 
 ### Programmatic use
 
