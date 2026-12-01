@@ -287,20 +287,24 @@ replaces the exact configured key, whatever its shape, by the rule the SDK
 uses: the key is trimmed, and it is matched as written and as JSON escapes it
 when it is at least 8 characters long. That holds for every key the run was
 given, by `--api-key`, by either environment variable or on a stdin that was read,
-used, unused or refused, and for an error raised before the flags were read. The
-value of an argument spelled like `--api-key` or `--api-key-stdin`, and the
-argument behind one, count as keys wherever they stand. An error raised
-before the CLI has the key of the run waits at most one second for the one that
-`--api-key-stdin` announces, unless stdin is a terminal. An argument spelled like
-that flag counts wherever it stands, unless it assigns a value other than true.
-When no line was read, because stdin is a terminal, was empty or held line ends
+used, unused or refused, and for an error raised before the flags were read.
+
+Until the CLI has the key of the run, the value of an argument spelled like
+`--api-key` or `--api-key-stdin`, and the argument behind one, count as keys
+wherever they stand. An error raised then waits at most one second for the key
+that `--api-key-stdin` announces, unless stdin is a terminal. An argument spelled
+like that flag counts wherever it stands, unless it assigns a value other than
+true. When no line was read, because stdin is a terminal, was empty or held line ends
 only, could not be read, did not end within that second or held more than 8 KiB,
 any argument may be the key. The error then leaves out
 every argument of at least 8 characters that begins with no dash and is no
 command, and every such value assigned to a flag, as a whole and behind an `@`,
 but not a part of one, such as a property name in `--body`, and not the content
-of a file. Once the CLI has the key, which is before any request, no error reads
-stdin for one or takes other arguments for one. A key on a stdin that was not
+of a file.
+
+Once the CLI has the key, which is before any request, no error reads stdin for
+one or takes an argument for one, however it is spelled: a value such as
+`--user-agent -api-key=31415926535` hides nothing. A key on a stdin that was not
 read, because a flag said so and the key came from elsewhere, is not known then.
 Successful response data on stdout is never redacted.
 

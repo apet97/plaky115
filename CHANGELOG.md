@@ -226,10 +226,10 @@ MCP (`plaky115-mcp`):
   (`plaky115-mcp --transport http`). It binds to loopback by default, requires
   `PLAKY115_MCP_HTTP_TOKEN` or a programmatic `tokenVerifier`, checks `Host`
   and `Origin`, serves one request at a time on each connection (a pipelined
-  request gets HTTP 400 and is never dispatched), and waits up to 10 seconds
-  for in-flight requests on shutdown so a dispatched write can return its
-  receipt; `mcp-server/README.md` ("The end of a connection") lists when one is
-  lost. `--max-body-bytes <num>` sets the request body limit (1 to
+  request gets HTTP 400 and is never dispatched), and on shutdown waits up to 10
+  seconds for in-flight requests and for admitted callers to close, so a
+  dispatched write can return its receipt; `mcp-server/README.md` ("The end of a
+  connection") lists when one is lost. `--max-body-bytes <num>` sets the request body limit (1 to
   36700160 bytes, default 4194304).
 - MCP: two bundled SEP-2640 skills, and read-only `plaky://docs/*` resources.
 - MCP: `includeRaw: true` on the 22 raw tools that compact their result adds
@@ -315,7 +315,8 @@ MCP (`plaky115-mcp`):
 - MCP HTTP: an admitted caller that still sends behind the response of a write
   can read that response. The connection used to be reset, which could discard
   the receipt of a completed write. The listener now ends its side and discards
-  what still arrives, at most 64 MiB for at most 30 seconds. `mcp-server/README.md`
+  what still arrives, at most 64 MiB for at most 30 seconds. A shutdown ends
+  every connection in the same way, inside its 10 seconds. `mcp-server/README.md`
   lists the cases in which the response can still be lost.
 - MCP HTTP: the connection of a caller that was not admitted closes once the
   listener's answer has left, also when the caller keeps its own side open.
@@ -377,8 +378,8 @@ MCP (`plaky115-mcp`):
   key announced by `--api-key-stdin` waits at most one second for it. If no line
   of it was read, the error leaves out the arguments of at least 8 characters that
   `cli/README.md` names. Once the CLI has its key, and so after every request, no
-  error reads stdin for one or takes other arguments for one. The rule covers keys
-  of at least 8 characters.
+  error or report row reads stdin for one or takes an argument for one, however it
+  is spelled. The rule covers keys of at least 8 characters.
 - SDK: an invalid API key and rejected response bodies stay out of error
   messages, stacks and `util.inspect` output.
 - SDK: a request's own errors and request ID are redacted with its key however

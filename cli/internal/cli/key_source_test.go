@@ -1,8 +1,13 @@
 package cli
 
 import (
+	"encoding/json"
 	"errors"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -97,5 +102,63 @@ func TestNoErrorWaitsForATerminal(t *testing.T) {
 	started := time.Now()
 	if text := printer().format(errors.New("about unknown-command")); text != "about [REDACTED_PLAKY_API_KEY]" || time.Since(started) > lateStdinWait {
 		t.Fatalf("printed %q in %s", text, time.Since(started))
+	}
+}
+
+func TestABulkRowNamesItsItemUnlessTheItemIsAKeyTheRunWasGiven(t *testing.T) {
+	const key, item, marker = "fixture-key-abcdef01", "31415926535", "[REDACTED_PLAKY_API_KEY]"
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.Copy(io.Discard, r.Body)
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusInternalServerError)
+		_, _ = io.WriteString(w, `{"message":"fixture failure"}`)
+	}))
+	defer server.Close()
+	file := filepath.Join(t.TempDir(), "updates.json")
+	if err := os.WriteFile(file, []byte(`[{"spaceId":1,"boardId":2,"itemId":"`+item+`","body":{"title":"t"}}]`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, test := range []struct {
+		name  string
+		args  []string
+		env   map[string]string
+		stdin string
+		want  string
+	}{
+		{name: "a user agent spelled like the assigned flag", args: []string{"--user-agent", "-api-key=" + item}, env: map[string]string{"PLAKY115_API_KEY": key}, want: item},
+		{name: "a user agent spelled like the assigned stdin flag", args: []string{"--user-agent", "-api-key-stdin=" + item}, env: map[string]string{"PLAKY115_API_KEY": key}, want: item},
+		{name: "the same behind the deprecated flag", args: []string{"--api-key", key, "--user-agent", "-api-key=" + item}, want: item},
+		{name: "the same behind a key from stdin", args: []string{"--api-key-stdin", "--user-agent", "-api-key=" + item}, stdin: key + "\n", want: item},
+		{name: "the deprecated flag", args: []string{"--api-key", item}, want: marker},
+		{name: "the assigned deprecated flag", args: []string{"--api-key=" + item}, want: marker},
+		{name: "the first of two deprecated flags", args: []string{"--api-key", item, "--api-key", key}, want: marker},
+		{name: "the last of two deprecated flags", args: []string{"--api-key", key, "--api-key", item}, want: marker},
+		{name: "the environment", env: map[string]string{"PLAKY115_API_KEY": item}, want: marker},
+		{name: "the other environment variable", env: map[string]string{"PLAKY115_API_KEY": key, "PLAKY115_API_KEY_AUTH": item}, want: marker},
+		{name: "stdin", args: []string{"--api-key-stdin"}, stdin: item + "\n", want: marker},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			for _, name := range []string{"PLAKY115_API_KEY", "PLAKY115_API_KEY_AUTH", "PLAKY115_BASE_URL"} {
+				t.Setenv(name, test.env[name])
+			}
+			args := append(append([]string{}, test.args...), "--server-url", server.URL, "items-bulk-update", "--file", file)
+			root, _, err := newRootCommand(args, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var out strings.Builder
+			root.SetArgs(args)
+			root.SetIn(strings.NewReader(test.stdin))
+			root.SetOut(&out)
+			root.SetErr(io.Discard)
+			_ = root.Execute()
+			var rows []map[string]any
+			if err := json.Unmarshal([]byte(out.String()), &rows); err != nil || len(rows) != 1 {
+				t.Fatalf("report %q: %v", out.String(), err)
+			}
+			if rows[0]["itemId"] != test.want || rows[0]["attempted"] != true {
+				t.Fatalf("itemId %v attempted %v, want %s", rows[0]["itemId"], rows[0]["attempted"], test.want)
+			}
+		})
 	}
 }

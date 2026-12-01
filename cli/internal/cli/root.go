@@ -51,7 +51,8 @@ func newRootCommand(args []string, onWriteDispatch func()) (*cobra.Command, func
 	root.SetVersionTemplate("plaky115 version {{.Version}} (built " + BuildTime + ")\n")
 
 	root.PersistentFlags().String("server-url", "", "Override Plaky API base URL (default: https://api.plaky.com)")
-	root.PersistentFlags().String("api-key", "", "Deprecated: Plaky API key in argv; prefer PLAKY115_API_KEY or --api-key-stdin")
+	keys := &keySource{root: root, args: args}
+	root.PersistentFlags().Var(&keys.flag, "api-key", "Deprecated: Plaky API key in argv; prefer PLAKY115_API_KEY or --api-key-stdin")
 	root.PersistentFlags().Bool("api-key-stdin", false, "Read the Plaky API key as one line from stdin")
 	root.PersistentFlags().String("timeout", "", "HTTP timeout as a duration, for example 10s or 2m (0s uses the 30s default)")
 	root.PersistentFlags().Var(plakydx.DecimalIntDefault(plakysdk.DefaultMaxRetries), "max-retries", "Maximum retries for transient GET failures (0 disables retries)")
@@ -73,7 +74,6 @@ func newRootCommand(args []string, onWriteDispatch func()) (*cobra.Command, func
 		return validateHeaderFlags(cmd)
 	}
 
-	keys := &keySource{root: root, args: args}
 	getClient := func(cmd *cobra.Command) (*plakysdk.Client, error) {
 		client, err := buildClient(keys)
 		if err != nil {
@@ -124,6 +124,7 @@ func newRootCommand(args []string, onWriteDispatch func()) (*cobra.Command, func
 type keySource struct {
 	root    *cobra.Command
 	args    []string
+	flag    apiKeyFlag
 	stdin   *stdinKey
 	settled bool
 }
@@ -148,16 +149,38 @@ func (s *keySource) fromStdin() (string, error) {
 	return s.stdin.key, s.stdin.err
 }
 
-// all returns every key this run was given. An error can precede the read of
-// --api-key-stdin, so that read is made up for here, except from a terminal, where
-// nothing has been typed yet. The flags may have been parsed in part, so every
-// argument that is spelled like that flag counts. When no line was read, any
-// argument may be the key. None of this holds once the key is settled, so the
-// outcome of a write waits for nothing and names what was written.
+// apiKeyFlag keeps every value --api-key was given. The last one is the key of the run.
+type apiKeyFlag struct{ given []string }
+
+func (f *apiKeyFlag) Set(value string) error { f.given = append(f.given, value); return nil }
+func (f *apiKeyFlag) Type() string           { return "string" }
+func (f *apiKeyFlag) String() string {
+	if len(f.given) == 0 {
+		return ""
+	}
+	return f.given[len(f.given)-1]
+}
+
+// all returns every key this run was given. Before the key is settled the flags
+// may have been parsed in part, so what the arguments spell counts as well.
 func (s *keySource) all() []string {
-	flags := s.root.PersistentFlags()
-	flag, _ := flags.GetString("api-key")
-	keys := []string{flag, os.Getenv("PLAKY115_API_KEY"), os.Getenv("PLAKY115_API_KEY_AUTH")}
+	var keys []string
+	if !s.settled {
+		keys = s.spelled()
+	}
+	keys = append(keys, s.flag.given...)
+	if s.stdin != nil {
+		keys = append(keys, s.stdin.lines...)
+	}
+	return append(keys, os.Getenv("PLAKY115_API_KEY"), os.Getenv("PLAKY115_API_KEY_AUTH"))
+}
+
+// spelled returns what the arguments give as a key. An error can precede the read
+// of --api-key-stdin, so that read is made up for here, except from a terminal,
+// where nothing has been typed yet. When no line was read, any argument may be the
+// key.
+func (s *keySource) spelled() []string {
+	var keys []string
 	stdin := false
 	for index, arg := range s.args {
 		if !strings.HasPrefix(arg, "-") {
@@ -185,8 +208,7 @@ func (s *keySource) all() []string {
 			}
 		}
 	}
-	late := stdin && !s.settled
-	if late && s.stdin == nil && !isTerminal(s.root.InOrStdin()) {
+	if stdin && s.stdin == nil && !isTerminal(s.root.InOrStdin()) {
 		arrived := make(chan *stdinKey, 1)
 		go func() { arrived <- readAPIKey(s.root) }()
 		select {
@@ -195,10 +217,7 @@ func (s *keySource) all() []string {
 			s.stdin = &stdinKey{err: fmt.Errorf("--api-key-stdin: no key arrived")}
 		}
 	}
-	if s.stdin != nil {
-		keys = append(keys, s.stdin.lines...)
-	}
-	if late && (s.stdin == nil || len(s.stdin.lines) == 0) {
+	if stdin && (s.stdin == nil || len(s.stdin.lines) == 0) {
 		keys = append(keys, s.values()...)
 	}
 	return keys
