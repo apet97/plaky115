@@ -15,9 +15,9 @@ function observed(extra = {}) {
     apiKey, maxRetries: 0, ...extra,
     interceptors: { request: ({ url, init }) => { if (init.method !== "GET") seen.intercepted++; return { url, init }; } },
     fetch: async (url, init) => {
-      const path = new URL(url).pathname;
+      const { pathname: path, search } = new URL(url);
       if (init.method === "GET") return Response.json({ id: Number(path.split("/").at(-1)), title: "Entity" });
-      seen.sent.push(`${init.method} ${path} ${init.body}`);
+      seen.sent.push(`${init.method} ${path}${search} ${init.body}`);
       return init.method === "PUT" && !path.endsWith("/reactions") ? new Response(null, { status: 200 }) : Response.json({ id: 3 }, { status: init.method === "POST" && !path.endsWith("/comments") ? 201 : 200 });
     },
   });
@@ -150,6 +150,28 @@ test("a write sends the body as it was when the call was made, read once", { tim
   const { client, seen, options } = observed();
   await fields({ get n() { return ++reads; } })(client, options);
   assert.deepEqual([reads, seen.sent], [1, [`PATCH ${item}/fields {"n":1}`]]);
+});
+
+test("a write goes to the target its request named when the call was made, with that query and that body", { timeout: 30_000 }, async () => {
+  for (const requestsPerMinute of [undefined, 60_000]) {
+    for (const method of ["POST", "PUT", "PATCH", "DELETE"]) {
+      for (const send of ["request", "requestWithResponse"]) {
+        const { client, seen, options } = observed({ requestsPerMinute });
+        const raw = { method, path: "", query: { tag: [0] }, body: { rows: [0] }, responseType: "void", expectedStatuses: [200, 201] };
+        const calls = [1, 2, 3].map(id => {
+          raw.path = `/v1/public/spaces/1/boards/2/items/${id}`;
+          raw.query.tag[0] = id;
+          raw.body.rows[0] = id;
+          return client[send](raw, options);
+        });
+        Object.assign(raw, { method: "GET", path: "/v1/public/spaces/9", query: {}, body: lone, responseType: "json", expectedStatuses: [418], requireCreatedId: true });
+        await Promise.all(calls);
+        seen.sent.sort();
+        assert.deepEqual(seen, { intercepted: 3, dispatched: 3, sent: [1, 2, 3].map(id => `${method} /v1/public/spaces/1/boards/2/items/${id}?tag=${id} {"rows":[${id}]}`) },
+          `${send} ${method} at ${requestsPerMinute} a minute`);
+      }
+    }
+  }
 });
 
 const receiptFacts = receipts => receipts.map(receipt =>

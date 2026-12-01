@@ -187,7 +187,7 @@ test("the full verifier exits cleanly with both complete graphs and every named 
   for (const [path, count] of [
     ["mcp-server/test/formal-abort.test.mjs", 1], ["mcp-server/test/formal-http.test.mjs", 20],
     ["mcp-server/test/formal-results.test.mjs", 9], ["mcp-server/test/formal-cli.test.mjs", 1],
-    ["sdk/test/formal-cause.test.mjs", 1], ["sdk/test/formal-preflight.test.mjs", 5], ["sdk/test/formal-redaction.test.mjs", 2],
+    ["sdk/test/formal-cause.test.mjs", 1], ["sdk/test/formal-preflight.test.mjs", 6], ["sdk/test/formal-redaction.test.mjs", 2],
     ["mcp-server/test/formal-redaction.test.mjs", 7], ["mcp-server/test/formal-envelope.test.mjs", 6],
   ]) {
     assert.ok(result.stdout.includes(path + ": " + count + " coupled traces passed\n"), path);

@@ -601,6 +601,7 @@ async function runTraces() {
   await probe("SDK preflight", () => realTests("sdk/test/formal-preflight.test.mjs", [
     "a body the SDK cannot send as written is refused before the interceptor, the dispatch callback and fetch",
     "a write sends the body as it was when the call was made, read once",
+    "a write goes to the target its request named when the call was made, with that query and that body",
     "a batch holding a body that cannot be sent keeps its completed prefix and never attempts that index",
     "a write whose path, query, text body or property name holds an unpaired surrogate is refused before the interceptor, the dispatch callback and fetch",
     "a header or idempotency key HTTP cannot carry is refused before the dispatch callback and fetch, from the caller and from the interceptor",
