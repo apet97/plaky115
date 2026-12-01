@@ -170,7 +170,7 @@ The tree diff from `07ea50f` over the same paths touches 51 files in ten commits
 | The bundled skill text and the generated docs index follow the documents and the descriptions. | `d5ffeb3`, `61e093f`, `96397b4` | No effect. Read-only resources. | Generated drift, and `mcp-server/test/skills.test.mjs`. |
 | Two comments of `MutationReceipts.tla`, of `ProtocolSend` and of `CloseAfterOwedResponse`, name the shutdown. | `5c54469` | Comments only. Transitions, bounds, invariants and controls are unchanged. | Unchanged state counts. |
 
-One bound trace changed, in `2e6060c`: the flush trace of `formal-http` waits for a response that stays blocked and for the end of the caller's side, where it waited a fixed time and could fail under load. It still fails when the end of the caller's side is ignored, when it destroys the socket and when it is answered.
+Two parts of the bound traces changed. In `2e6060c`, the flush trace of `formal-http` waits for a response that stays blocked and for the end of the caller's side, where it waited a fixed time and could fail under load. It still fails when the end of the caller's side is ignored, when it destroys the socket and when it is answered. In `e2d43bb`, the upstream of `formal-http` takes its reply when a request arrives, where it took it when the request had ended. A release between the two was lost and the write timed out, which failed the still-sending trace on Linux. The traces alone kill the same 26 of 54 listener mutants as before.
 
 ## Changes synced from `e11cc94`
 
