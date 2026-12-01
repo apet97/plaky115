@@ -54,11 +54,6 @@ type Resolved = {
   userAgent?: string | undefined;
 };
 
-// No object the client hands out has a property whose value is the key. A
-// string key is kept inside a provider function, so inspecting, logging,
-// serializing or cloning the client, a resource or an options object shows a
-// function, and a copy of the options still works. Call the provider to read
-// the key.
 function keyProvider(apiKey: ApiKeyProvider): Exclude<ApiKeyProvider, string> {
   return typeof apiKey === "string" ? () => apiKey : apiKey;
 }
@@ -95,7 +90,6 @@ export class PlakyClient {
     if (opts.fetch !== undefined) resolved.fetch = opts.fetch;
     if (opts.interceptors !== undefined) resolved.interceptors = opts.interceptors;
     if (opts.userAgent !== undefined) resolved.userAgent = opts.userAgent;
-    // Assigning a string key later wraps it too, so the property never holds one.
     let provider = resolved.apiKey;
     Object.defineProperty(resolved, "apiKey", {
       enumerable: true,

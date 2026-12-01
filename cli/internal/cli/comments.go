@@ -36,8 +36,6 @@ func newCommentsAddCommand(getClient clientFactory) *cobra.Command {
 				return err
 			}
 			dry, _ := cmd.Flags().GetBool("dry-run")
-			// The schema the client applies before it sends also decides
-			// whether a plan is printed.
 			body, err := plakysdk.CreateItemCommentBody.Normalize(map[string]any{"text": text})
 			if err != nil {
 				return err

@@ -20,13 +20,6 @@ export class PlakyError extends Error {
   }
 }
 
-// A cause is foreign: a fetch implementation or parser may quote a credential
-// in its text or carry the request on a property. A cause is kept as the same
-// object only when redaction changes none of its message, stack and nested
-// causes and its own enumerable properties are primitives redaction does not
-// change. Otherwise it is replaced by a copy with the same prototype that
-// carries only the redacted name, message, stack, code and cause. A chain is
-// cut after MAX_CAUSE_DEPTH nested causes.
 function redactCause(cause: unknown, depth: number): unknown {
   if (typeof cause === "string") return redact(cause);
   if (!(cause instanceof Error) || cause instanceof PlakyError) return cause;
@@ -111,17 +104,7 @@ export class PlakyResponseTooLargeError extends PlakyError {
   }
 }
 
-/**
- * The error body shape a `NormalizedProblem` was read from.
- *
- * - `domain`: `{ errorCode, errorLabel, message, status }`, Plaky's usual error
- *   body (for example 404 `ITEM_NOT_FOUND`). `code`, `label` and `message` are set.
- * - `validation`: `{ errorCode, errorLabel, violations }`. `violations` lists the
- *   rejected fields and `message` falls back to the label.
- * - `rfc7807`: problem details with `detail`, `title`, `instance` or `type`.
- * - `legacy`: only a `message` or an `error` member.
- * - `unknown`: an empty body, a non-JSON body or an object with none of the above.
- */
+/** The error body a problem was read from; `docs/api-behavior.md` lists the shapes. */
 export type NormalizedProblemFamily = "domain" | "validation" | "legacy" | "rfc7807" | "unknown";
 
 export type NormalizedProblem = {
@@ -139,9 +122,6 @@ export type NormalizedProblem = {
 
 export type PlakyProblem = NormalizedProblem;
 
-// The names the SDK itself gives a problem, and the one name documented inside a violation. A configured key that
-// equals one is not a secret there, and replacing it would hide which field the API rejected. Every value is
-// still redacted.
 const PROBLEM_NAMES: ReadonlySet<string> = new Set<string>([
   ...Object.keys({
     family: true, status: true, message: true, code: true, label: true, title: true, detail: true, instance: true,

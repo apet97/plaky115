@@ -156,15 +156,12 @@ func TestBodySchemaNormalize(t *testing.T) {
 	}
 }
 
-// The two body descriptors beyond scalar properties: an array of int64 IDs
-// (request.idArrayProperties) and a stored file name (request.fileNameProperties).
 func TestBodySchemaIDArraysAndFileNames(t *testing.T) {
 	schema := BodySchema{Required: true, Fields: []BodyField{
 		{Name: "userIds", Required: true, Kind: BodyIDArray},
 		{Name: "watchers", Kind: BodyIDArray},
 		{Name: "name", Kind: BodyString, MinLength: 1, MaxLength: 255, FileName: true},
 	}}
-	// decode reads JSON text as the CLI reads a --body value.
 	decode := func(text string) map[string]any {
 		t.Helper()
 		decoder := json.NewDecoder(strings.NewReader(text))
@@ -209,8 +206,6 @@ func TestBodySchemaIDArraysAndFileNames(t *testing.T) {
 		if err != nil || send(normalized) != want {
 			t.Fatalf("%s was sent as %s (%v), want %s", given, send(normalized), err, want)
 		}
-		// The client method applies the schema to what the command already
-		// normalized, so a second pass must change nothing.
 		again, err := schema.Normalize(normalized)
 		if err != nil || send(again) != want {
 			t.Fatalf("%s: a second pass gave %s (%v)", given, send(again), err)
@@ -266,7 +261,6 @@ func TestBodySchemaIDArraysAndFileNames(t *testing.T) {
 		}
 	}
 
-	// A curated command builds the array from flags as []json.Number.
 	for name, test := range map[string]struct {
 		ids  []json.Number
 		want string
@@ -884,8 +878,6 @@ func TestMalformedCreatedIDsAndSignedMetadataFailAtOperationBoundary(t *testing.
 	}
 }
 
-// A success that arrives before the file was read to its end is no success: the
-// API may have stored part of it.
 func TestMultipartEarlySuccessIsNotACompletedUpload(t *testing.T) {
 	for name, readAll := range map[string]bool{"before the body": false, "after the body": true} {
 		client := testClient(t, roundTripperFunc(func(r *http.Request) (*http.Response, error) {

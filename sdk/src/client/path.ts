@@ -5,12 +5,10 @@ const maximumInt64 = 9_223_372_036_854_775_807n;
 export function pathSegment(value: PathValue): string {
   if (value === "" || value === "." || value === "..") throw new RangeError("Invalid empty or dot path segment");
   const text = String(value);
-  // encodeURIComponent throws a URIError for it that names nothing.
   if (!text.isWellFormed()) throw unpairedSurrogate("path contains");
   return encodeURIComponent(text);
 }
 
-// Names the request part and never echoes the value.
 export function unpairedSurrogate(where: string): TypeError {
   return new TypeError(`Request ${where} an unpaired surrogate, which is not well-formed Unicode`);
 }

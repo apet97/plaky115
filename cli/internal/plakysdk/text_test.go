@@ -8,8 +8,6 @@ import (
 	"testing"
 )
 
-// Do is the one place every request passes, so it refuses text no encoder can
-// send as written whatever the caller checked before.
 func TestDoRefusesMalformedTextBeforeAnyRequest(t *testing.T) {
 	const bad = "a\xffb"
 	replacement := string(rune(0xfffd))
@@ -61,7 +59,6 @@ func TestDoRefusesMalformedTextBeforeAnyRequest(t *testing.T) {
 		})
 	}
 
-	// Well-formed text passes, U+FFFD the caller wrote and raw bytes included.
 	var sent *http.Request
 	client = testClient(t, roundTripperFunc(func(req *http.Request) (*http.Response, error) {
 		sent = req
@@ -83,9 +80,6 @@ func TestDoRefusesMalformedTextBeforeAnyRequest(t *testing.T) {
 	}
 }
 
-// A header value with a control character never leaves the transport. It is
-// refused before the write-dispatch observer runs, so the failure is not
-// reported as a write that may have been applied.
 func TestHeaderControlCharacterIsNotCountedAsADispatchedWrite(t *testing.T) {
 	requests, dispatched := 0, 0
 	client, err := New(ClientOptions{APIKey: "fixture", ServerURL: "https://example.test", UserAgent: "agent\nX-Injected: 1",

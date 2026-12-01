@@ -3,11 +3,6 @@ import { redact, redactRecord } from "./redact.js";
 
 const MAX_MUTATION_TEXT_LENGTH = 1_024;
 
-// Words the SDK itself writes in a receipt: the operation, the property names
-// of its target IDs and the name of the error class. One of them, exactly, in
-// its own position is a constant and says nothing about a configured key that
-// happens to equal it, so it is left as it is. A target ID's value, a message
-// and any other text are searched for the key as before.
 const OPERATIONS: ReadonlySet<string> = new Set([
   "listSpaces", "getSpace", "listBoards", "getBoard", "listItemGroups", "createItemGroup", "deleteItemGroup", "getItemGroup",
   "updateItemGroup", "archiveItemGroup", "listItems", "createItem", "deleteItem", "getItem", "listItemComments", "createItemComment",
@@ -101,9 +96,6 @@ export function mutationErrorSummary(error: unknown): MutationErrorSummary {
   return Object.freeze({ name: boundMutationText(name, 128, keeping(ERROR_NAMES)), message: boundMutationText(message) });
 }
 
-// A target ID is redacted as one token (redactRecord), so an ID that merely
-// contains the digits of a configured key stays exact. Other text is redacted
-// wherever the key occurs.
 function boundMutationText(value: string, limit = MAX_MUTATION_TEXT_LENGTH, redactText: (text: string) => string = redact): string {
   const redacted = redactText(value);
   let safe = "";

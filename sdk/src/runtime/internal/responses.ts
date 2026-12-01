@@ -23,8 +23,6 @@ export async function parseResponse<T>(response: Response, responseType: Respons
   try {
     return parseJSONPreservingInt64(text) as T;
   } catch (error) {
-    // The parser's message quotes a fragment of the body, which can be part of
-    // a credential that redaction would only recognize whole.
     if (redact(text) === text) throw error;
     throw new SyntaxError("Response body is not valid JSON.");
   }

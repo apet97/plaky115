@@ -7,9 +7,6 @@ import (
 	"testing"
 )
 
-// JSON text can spell a number no IEEE double holds. Plaky answered 200 to
-// {"value":1e400} on a NUMBER field on 2026-11-29 and then failed every read
-// of that item, so such a number is refused before any request.
 func TestANumberOutsideTheRangeOfADoubleIsRefusedBeforeAnyRequest(t *testing.T) {
 	item := []string{"--space-id", "1", "--board-id", "2", "--item-id", "3"}
 	field := append(append([]string{"raw", "update-item-field"}, item...), "--item-field-key", "number-1")
@@ -43,7 +40,6 @@ func TestANumberOutsideTheRangeOfADoubleIsRefusedBeforeAnyRequest(t *testing.T) 
 				if code != ExitError || rec.calls.Load() != 0 || !strings.Contains(out, test.want) {
 					t.Fatalf("exit %d, %d request(s), sent %q, output %q", code, rec.calls.Load(), rec.rawBody, out)
 				}
-				// The refusal ends with the place: the number itself is never printed.
 				if !strings.HasSuffix(out, ": "+test.want) {
 					t.Fatalf("output does not end with the refusal: %q", out)
 				}
@@ -51,7 +47,6 @@ func TestANumberOutsideTheRangeOfADoubleIsRefusedBeforeAnyRequest(t *testing.T) 
 		}
 	}
 
-	// One entry of a bulk file refuses the whole file: the valid entry is not written either.
 	for _, mode := range [][]string{nil, {"--dry-run"}} {
 		t.Run(strings.Join(append([]string{"bulk entry"}, mode...), " "), func(t *testing.T) {
 			batch := filepath.Join(t.TempDir(), "batch.json")
@@ -67,7 +62,6 @@ func TestANumberOutsideTheRangeOfADoubleIsRefusedBeforeAnyRequest(t *testing.T) 
 	}
 }
 
-// A finite number keeps the digits the caller wrote, whatever its spelling.
 func TestAFiniteNumberIsSentAsWritten(t *testing.T) {
 	args := []string{"raw", "update-item-field", "--space-id", "1", "--board-id", "2", "--item-id", "3", "--item-field-key", "number-1"}
 	for _, number := range []string{

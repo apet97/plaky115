@@ -32,9 +32,7 @@ export type McpToolError = {
   retryable: boolean;
   status?: number;
   code?: string | number;
-  /** Plaky `errorLabel`, such as `INVALID_ARGUMENT`. Present only for API errors that carry one. */
   label?: string;
-  /** Bounded copy of the Plaky validation `violations`, naming the request fields to fix. */
   violations?: McpToolErrorViolation[];
   path?: string;
   requestId?: string;

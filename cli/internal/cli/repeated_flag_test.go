@@ -9,8 +9,6 @@ import (
 	"github.com/spf13/pflag"
 )
 
-// repeatedFlags lists every flag of every command that takes a list, as
-// "command path --flag".
 func repeatedFlags(t *testing.T) []string {
 	t.Helper()
 	root, _, err := newRootCommand(nil, nil)
@@ -34,9 +32,6 @@ func repeatedFlags(t *testing.T) []string {
 	return found
 }
 
-// pflag reads a list that holds one empty string back as an empty list, so
-// `--user-id "$UNSET"` meant "no users" and `--emails ""` meant "no filter".
-// An empty entry is refused on every repeated flag before any request.
 func TestAnEmptyEntryOfARepeatedFlagIsRefused(t *testing.T) {
 	flags := repeatedFlags(t)
 	want := []string{
@@ -62,7 +57,6 @@ func TestAnEmptyEntryOfARepeatedFlagIsRefused(t *testing.T) {
 			"before another":      {"", "1"},
 		} {
 			t.Run(entry+" "+name, func(t *testing.T) {
-				// Only the list flag is given: the refusal comes before any other check.
 				args := strings.Fields(path)
 				for _, value := range values {
 					args = append(args, "--"+flag, value)
@@ -76,7 +70,6 @@ func TestAnEmptyEntryOfARepeatedFlagIsRefused(t *testing.T) {
 	}
 }
 
-// The inputs the empty entry used to stand for, with everything else valid.
 func TestAnEmptyListEntryNoLongerStandsForAnEmptyList(t *testing.T) {
 	item := []string{"--space-id", "1", "--board-id", "2", "--item-id", "3"}
 	for name, args := range map[string][]string{
@@ -95,7 +88,6 @@ func TestAnEmptyListEntryNoLongerStandsForAnEmptyList(t *testing.T) {
 		})
 	}
 
-	// A list written with commas is checked entry by entry, as before.
 	for _, value := range []string{"space,", ",space", ","} {
 		code, out, rec := runMalformed(t, "", "raw", "list-items", "--space-id", "1", "--board-id", "2", "--expand", value)
 		if code != ExitError || rec.calls.Load() != 0 || !strings.Contains(out, "invalid expand") {

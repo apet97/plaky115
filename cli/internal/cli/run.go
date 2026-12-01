@@ -44,16 +44,12 @@ func RunContext(ctx context.Context, args []string, stdout, stderr io.Writer) in
 		}
 		return exitCode(err, uncertain)
 	}
-	// Help is printed without looking at what came of it.
 	if out.closed && !writeSent.Load() {
 		return ExitClosedPipe
 	}
 	return 0
 }
 
-// pipeWriter notes that the reader of stdout has gone. A command that sent no
-// write then ends silently, as a process that SIGPIPE ends. One that did still
-// has an outcome to report.
 type pipeWriter struct {
 	io.Writer
 	closed bool
@@ -67,9 +63,6 @@ func (w *pipeWriter) Write(data []byte) (int, error) {
 	return n, err
 }
 
-// jsonRequested reports whether argv asks for --json. Cobra returns an unknown
-// command or flag before it has applied the flags around it, so the parsed
-// value alone would print those errors as text to a caller that asked for JSON.
 func jsonRequested(args []string) bool {
 	requested := false
 	for _, arg := range args {

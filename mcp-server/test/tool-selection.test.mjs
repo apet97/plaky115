@@ -1,5 +1,3 @@
-// A mode and scope selection that mounts no tool is a usage error on the command line and in the programmatic
-// constructors. Every mode and scope subset is enumerated, and the accepted ones pin their tool count.
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { test } from "node:test";
@@ -11,7 +9,6 @@ const modes = ["curated", "generated", "all"];
 const scopeNames = ["read", "write", "destructive"];
 const subsets = Array.from({ length: 8 }, (_, mask) => scopeNames.filter((_, bit) => mask & (1 << bit)));
 
-// Mounted tool count per mode and scope subset. Zero means the selection is refused.
 const mounted = {
   curated: { "": 0, read: 5, write: 0, "read,write": 6, destructive: 0, "read,destructive": 5, "write,destructive": 0, "read,write,destructive": 6 },
   generated: { "": 0, read: 18, write: 11, "read,write": 29, destructive: 0, "read,destructive": 18, "write,destructive": 17, "read,write,destructive": 35 },
@@ -23,7 +20,6 @@ function refusal(mode, scopes) {
   return `Mode ${mode} with ${held} mounts no tools; add the ${mode === "curated" ? "read" : "read or write"} scope.`;
 }
 
-// No credential is set, so a selection that passes the flag checks stops at the missing API key (exit 1).
 function run(args) {
   return spawnSync(process.execPath, [bin, ...args], { env: {}, encoding: "utf8", timeout: 5000 });
 }
@@ -33,7 +29,6 @@ const missingKey = "PLAKY115_API_KEY (or PLAKY115_API_KEY_AUTH) is required.\n";
 test("the command line refuses every mode and scope selection that mounts no tool before it reads a credential", { timeout: 60_000 }, () => {
   const refused = [];
   for (const mode of modes) {
-    // The command line cannot express an empty scope set: without --scope it defaults to read.
     for (const scopes of subsets.filter(subset => subset.length > 0)) {
       const result = run(["--mode", mode, ...scopes.flatMap(scope => ["--scope", scope])]);
       const label = `${mode} ${scopes.join(",")}`;

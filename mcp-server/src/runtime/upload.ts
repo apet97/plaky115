@@ -10,7 +10,6 @@ import {
 import type { z } from "zod";
 export { UploadValidationError } from "plaky115";
 
-/** Schema refinement: a body property that names a stored file follows the SDK's upload file-name rule. */
 export function uploadFileName(value: string, ctx: z.RefinementCtx): void {
   try {
     validateUploadFileName(value);

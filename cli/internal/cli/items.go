@@ -129,8 +129,6 @@ func newItemsBulkUpdateCommand(getClient clientFactory, printer func() errorPrin
 					row["status"] = "dry-run"
 					continue
 				default:
-					// The per-entry observer replaces the run-level one; the
-					// report and PartialBatchError carry the outcome instead.
 					attempted := false
 					client := c.WithWriteDispatchObserver(func() { attempted = true })
 					_, err := client.UpdateItemFields(ctx, plakysdk.UpdateItemFieldsOptions{
@@ -144,7 +142,6 @@ func newItemsBulkUpdateCommand(getClient clientFactory, printer func() errorPrin
 						row["status"] = "completed"
 						continue
 					}
-					// A failed entry does not stop the batch: the next entry is still sent.
 					row["status"], row["detail"] = "failed", printer.format(err)
 					switch {
 					case attempted && !definiteRejection(err):
@@ -156,8 +153,6 @@ func newItemsBulkUpdateCommand(getClient clientFactory, printer func() errorPrin
 				}
 				outcome.Incomplete++
 			}
-			// Without its report a batch still reports by its exit status and
-			// error whether a write was sent and may have been applied.
 			outcome.ReportErr = plakydx.EmitJSON(cmd, results)
 			if outcome.Incomplete > 0 || outcome.Attempted > 0 && outcome.ReportErr != nil {
 				return &outcome
@@ -175,12 +170,6 @@ func newItemsBulkUpdateCommand(getClient clientFactory, printer func() errorPrin
 	return cmd
 }
 
-// PartialBatchError reports a bulk update with incomplete entries, counted
-// from the report rows. Attempted counts the entries whose write was sent,
-// whatever its outcome. Rejected counts the sent entries the API refused
-// outright (status "failed" with attempted true) and Unconfirmed those with no
-// confirmed outcome (status "ambiguous"). ReportErr is why the report could not
-// be written, which leaves the caller without the outcome of every sent entry.
 type PartialBatchError struct {
 	Incomplete, Total, Attempted, Rejected, Unconfirmed int
 	ReportErr                                           error
@@ -194,27 +183,18 @@ func (e *PartialBatchError) Error() string {
 	return text
 }
 
-// uncertain reports whether a write may have been applied without the caller
-// knowing it: an ambiguous entry, or any entry the API did not reject when the
-// report that names its outcome was lost.
 func (e *PartialBatchError) uncertain() bool {
 	return e.Unconfirmed > 0 || e.ReportErr != nil && e.Attempted > e.Rejected
 }
 
 type bulkUpdate struct {
-	SpaceID string
-	BoardID string
-	ItemID  string
-	Body    any
-	// givenItemID is the entry's itemId as the file states it.
+	SpaceID     string
+	BoardID     string
+	ItemID      string
+	Body        any
 	givenItemID any
 }
 
-// reportedItemID is the itemId a report row prints. A valid ID is the caller's
-// own digits. An invalid one is printed as given: a number, boolean or null as
-// written, a string as text, and an array or object as its JSON text, with the
-// redaction, escaping and length bound of other error text. An ID or a number
-// is one token, replaced only when all of it is the configured key.
 func (u bulkUpdate) reportedItemID(redactor plakysdk.Redactor) any {
 	if u.ItemID != "" {
 		return redactor.RedactToken(u.ItemID)
@@ -274,7 +254,6 @@ func parseBulkUpdates(cmd *cobra.Command, file string) ([]bulkUpdate, []string, 
 		} else if _, ok := body.(map[string]any); !ok {
 			details = append(details, path+"/body: expected JSON object")
 		} else if updates[index].Body, err = plakysdk.UpdateItemFieldsBody.Normalize(body); err != nil {
-			// The same check raw --body gets, made before any entry is written.
 			details = append(details, path+"/body: "+err.Error())
 		}
 		if len(details) > 0 {
@@ -491,8 +470,6 @@ func recordsFromBatch(batch []any, label string) ([]map[string]any, error) {
 	return records, nil
 }
 
-// exportTruncatedError reports an export stopped by --max-items or --max-bytes
-// together with the page and index that resume it.
 type exportTruncatedError struct {
 	Page, Index int
 	message     string
@@ -541,9 +518,6 @@ func itemLocation(cmd *cobra.Command) (plakysdk.GetSubscriptionsOptions, error) 
 	return ids, nil
 }
 
-// itemMutationPlan prints a --dry-run plan. The body is one the operation's
-// schema has accepted: the client applies that schema before it sends, so a
-// plan is never printed for a request execution would refuse.
 func itemMutationPlan(cmd *cobra.Command, operation string, ids plakysdk.GetSubscriptionsOptions, body any) error {
 	return plakydx.EmitJSON(cmd, map[string]any{"dryRun": true, "operation": operation, "payload": map[string]any{"spaceId": ids.SpaceId, "boardId": ids.BoardId, "itemId": ids.ItemId, "body": body}})
 }

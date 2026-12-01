@@ -95,8 +95,6 @@ func newItemGroupsCreateCommand(getClient clientFactory) *cobra.Command {
 			if ranking != "" {
 				fields["ranking"] = ranking
 			}
-			// The schema the client applies before it sends also decides
-			// whether a plan is printed.
 			body, err := plakysdk.CreateItemGroupBody.Normalize(fields)
 			if err != nil {
 				return err

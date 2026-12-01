@@ -213,9 +213,6 @@ test("the structured size limit is measured on the redacted output", async () =>
   assert.equal(structuredForMcp(fits).values.every((value) => value === MARKER), true);
 });
 
-// Each of these equals, or occurs inside, a word the server itself writes in
-// every result. They run last: a configured key is remembered for the life of
-// the process.
 const envelopeKeys = [
   "receipts", "completed", "attempted", "preflight", "mayHaveCommitted", "targetIds",
   "ambiguous", "response", "validation", "Committed", "targetId",
@@ -241,7 +238,6 @@ test("the outcome of a write stays readable when the configured key is a word of
     posts = 0;
     patches = 0;
 
-    // A write that completed. The upstream repeats the key in free text and as a whole value.
     postStatus = 201;
     created = { id: createdId, title: `Report for ${key}`, group: key };
     const completed = await create();
@@ -260,7 +256,6 @@ test("the outcome of a write stays readable when the configured key is a word of
     assert.deepEqual(JSON.parse(completed.content[0].text), completed.structuredContent);
     assertEnvelopeNames(completed.structuredContent.receipts[0], key);
 
-    // A call refused before any request.
     const refused = await create({ spaceId: -1 });
     assert.equal(posts, 1, key);
     assert.equal(refused.isError, true, text(refused));
@@ -274,7 +269,6 @@ test("the outcome of a write stays readable when the configured key is a word of
     assertEnvelopeNames(refused.structuredContent, key);
     assertEnvelopeNames(refused.structuredContent.error, key);
 
-    // A write the server may or may not have applied.
     postStatus = 500;
     const unknown = await create();
     assert.equal(posts, 2, key);
@@ -292,7 +286,6 @@ test("the outcome of a write stays readable when the configured key is a word of
     assertEnvelopeNames(error.receipts[0], key);
     assertEnvelopeNames(summary, key);
 
-    // A curated workflow that completed.
     const executed = await callTool({ ...options, mode: "curated" }, "plaky_execute_mutation_workflow", {
       workflowId: "items.updateFields", dryRun: false,
       input: { spaceId: 1, boardId: 2, updates: [{ itemId: "7", body: { Estimate: 3 } }] },
@@ -316,7 +309,6 @@ test("the outcome of a write stays readable when the configured key is a word of
 });
 
 test("only an exact envelope word is exempt: free text, other positions and an ID equal to the key are still redacted", () => {
-  // The loop above configured each of these keys.
   assert.deepEqual(
     structuredForMcp({ receipts: "receipts", note: "see receipts below", list: ["receipts", "completed"], completed: "completed" }),
     { receipts: MARKER, note: `see ${MARKER} below`, list: [MARKER, "completed"], [MARKER]: "completed" },
@@ -351,17 +343,12 @@ test("the envelope vocabulary holds every property name and enum value the tool 
   assert.deepEqual([...values].filter((value) => !MCP_ENVELOPE_VALUES.has(value)), []);
 });
 
-// Words the server writes as constants of its own code: an operation ID, a
-// target-ID property name and an error class name. `itemId` is shorter than the
-// 8 characters a configured key is tracked from, and no result carries a tool
-// name as a whole token, so those two keys can damage nothing.
 const constantKeys = [
   "createItem", "commentId", "itemId", "MutationError", "plaky_create_item",
   "createItemComment", "itemCommentId", "items.updateFields", "comments.add", "ZodError", "PlakyPartialMutationError", "PlakyServerError",
   "UploadValidationError", "invalid-media-type", "contentType", "McpResponseLimitError", "response-too-large",
 ];
 
-// One of each outcome a write can have, with nothing of the key in what the API answers.
 async function writeOutcomes(key) {
   const generated = { apiKey: key, scopes: ["read", "write"] };
   const curated = { ...generated, mode: "curated" };
@@ -379,7 +366,6 @@ async function writeOutcomes(key) {
   postStatus = 500;
   outcomes.ambiguous = await callTool(generated, "plaky_create_item", { ...board, body: { title: "Report" } });
 
-  // A completed write whose result the tool then cannot return: its declared output schema refuses it.
   const createItem = toolNamed("plaky_create_item", "generated");
   const declared = createItem.outputSchema;
   postStatus = 201;
@@ -395,10 +381,8 @@ async function writeOutcomes(key) {
   outcomes.comment = await callTool(generated, "plaky_create_item_comment", { ...board, itemId: 3, body: { text: "Noted" } });
   outcomes.curatedComment = await execute("comments.add", { spaceId: "1", boardId: "2", itemId: "3", text: "Noted" });
 
-  // A refusal the server makes itself, which carries a code and a path of its own.
   outcomes.upload = await callTool(generated, "plaky_upload_item_file", { ...board, itemId: 3, fileBase64: "AQID", fileName: "a.bin", contentType: "not a type" });
 
-  // A completed write whose result is over the size limit: a refusal of the server's own, with its own code, after the write.
   postStatus = 201;
   created = { id: createdId, title: "x".repeat(MAX_MCP_STRUCTURED_BYTES) };
   outcomes.oversized = await callTool(generated, "plaky_create_item", { ...board, body: { title: "Report" } });
@@ -455,7 +439,6 @@ test("a key equal to an operation ID, a target-ID name or an error name changes 
     comment: toolNamed("plaky_create_item_comment", "generated").outputSchema,
     curatedComment: toolNamed("plaky_execute_mutation_workflow", "curated").outputSchema,
   };
-  // A message is free text: the keys configured so far are replaced in it, longest first, and nowhere else.
   const expected = (content, configured) => JSON.parse(JSON.stringify(content), (name, value) => (name === "message" && typeof value === "string"
     ? configured.toSorted((left, right) => right.length - left.length).reduce((text, key) => text.replaceAll(key, MARKER), value)
     : value));
@@ -483,7 +466,6 @@ test("a key equal to an operation ID, a target-ID name or an error name changes 
 });
 
 test("what the caller or the API supplies in a receipt is still redacted when it holds the key", async () => {
-  // The test above configured each of these keys.
   const curated = { apiKey: "createItem", mode: "curated", scopes: ["read", "write"] };
   for (const key of ["createItem", "MutationError", "items.updateFields"]) {
     const refused = await callTool(curated, "plaky_execute_mutation_workflow", { workflowId: `unknown ${key}`, input: {} });
@@ -491,14 +473,11 @@ test("what the caller or the API supplies in a receipt is still redacted when it
     const [receipt] = refused.structuredContent.error.receipts;
     assert.deepEqual([receipt.operation, receipt.status, receipt.attempted], [`unknown ${MARKER}`, "failed", false], key);
   }
-  // The same word as an API error code is the API's text, not the server's.
   mode = "entity";
   postStatus = 500;
   postErrorCode = "invalid-media-type";
   const apiCode = await callTool({ apiKey: "invalid-media-type", scopes: ["read", "write"] }, "plaky_create_item", { spaceId: 1, boardId: 2, body: { title: "Report" } });
   assert.deepEqual([apiCode.isError, apiCode.structuredContent.error.status, apiCode.structuredContent.error.code], [true, 500, MARKER]);
-  // The SDK has already replaced that code when it builds the error. The server does not rely on it: a code
-  // that arrives unredacted on an error with an HTTP status is searched for the key all the same.
   const apiError = await new sdk.PlakyClient({ apiKey: "invalid-media-type", serverURL })
     .request({ method: "POST", path: "/v1/public/echo", body: {} }).catch((error) => error);
   postErrorCode = 1;
@@ -525,14 +504,12 @@ test("the envelope vocabulary holds every operation ID, target-ID name, error na
   }
   const missing = (words, vocabulary) => [...new Set(words)].filter((word) => !vocabulary.has(word));
   assert.equal(metadata.operations.length, 35);
-  // An operation ID, and the name a refused call is recorded under, which the server derives from the tool name.
   const operations = [
     ...metadata.operations.map((operation) => operation.operationId),
     ...[...tools.values()].filter((tool) => !tool.annotations.readOnlyHint).map((tool) => camel(tool.name)),
   ];
   assert.ok(operations.includes("executeMutationWorkflow") && operations.includes("overrideSubscriptions"), operations.join(" "));
   assert.deepEqual(missing(operations, MCP_ENVELOPE_VALUES), []);
-  // A generated tool names its targets after the path parameters and the ID properties of the body.
   const targetNames = metadata.operations.flatMap((operation) => [
     ...(operation.parameters ?? []).filter((parameter) => parameter.in === "path").map((parameter) => parameter.name),
     ...(operation.request?.targetIdProperties ?? []),
@@ -546,7 +523,6 @@ test("the envelope vocabulary holds every operation ID, target-ID name, error na
   ];
   assert.ok(errorNames.length >= 31 && errorNames.includes("PlakyValidationError"), errorNames.join(" "));
   assert.deepEqual(missing(errorNames, MCP_ENVELOPE_VALUES), []);
-  // Every refusal the upload checks can make, by its code and path.
   const uploadRefusals = [
     () => sdk.validateUploadLimit(0), () => sdk.validateUploadFileName(""), () => sdk.normalizeUploadMediaType(""),
     () => sdk.decodeBase64Upload("!"), () => sdk.decodeBase64Upload("AQID", 1), () => sdk.validateBlobUpload({}, "a", undefined),

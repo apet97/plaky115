@@ -1,15 +1,9 @@
-// Coupled traces for the MutationReceipts model: RecordReceipt publishes every SDK receipt through
-// freezeMutationReceipt, which redacts a target ID as one token. An ID that contains the digits of a configured
-// key must stay exact (ConfirmedEffectReported). The configured key is process-wide state in the SDK, which is
-// why these traces have a file of their own. scripts/verify-formal.mjs binds these exact titles.
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { bulkUpdateItems, PlakyClient, PlakyPartialMutationError } from "../esm/index.js";
 
-// A key made of digits is remembered and replaced by exact value. Its digits can occur inside an int64 ID.
 const apiKey = "36854775";
 const marker = "[REDACTED_PLAKY_API_KEY]";
-// A JSON number that JavaScript holds exactly, and one beyond it that only a decimal string carries.
 const colliding = ["1368547750", "9223372036854775807"];
 
 function fixture(write = () => Response.json({ id: 1 })) {
@@ -36,7 +30,6 @@ test("SDK batch receipts under a digits-only configured key keep each item ID th
   assert.deepEqual(facts(receipts), [...colliding, "7"].map(id => ["completed", true, false, targets(id)]));
   assert.deepEqual(sent, [...colliding, "7"].map(item));
 
-  // A stopped batch reports the same exact IDs for its completed, ambiguous and unstarted items.
   ({ client, sent } = fixture(path => path.includes("/" + colliding[1] + "/") ? new Response("unavailable", { status: 503 }) : Response.json({ id: 1 })));
   const partial = await bulkUpdateItems(client, { space: 1, board: 2, updates, throwOnError: true })
     .then(() => assert.fail("expected a stopped batch"), caught => caught);
@@ -53,7 +46,6 @@ test("SDK batch receipts under a digits-only configured key keep each item ID th
 test("an SDK receipt for an item ID equal to a digits-only configured key carries the redaction marker", { timeout: 30_000 }, async () => {
   const { client, sent } = fixture();
   const receipts = await bulkUpdateItems(client, { space: 1, board: 2, updates: [{ itemId: apiKey, body: { n: 1 } }] });
-  // The write goes to the item named, completes once and is reported completed. Only the ID in the receipt is withheld.
   assert.deepEqual(sent, [item(apiKey)]);
   assert.deepEqual(facts(receipts), [["completed", true, false, targets(marker)]]);
 });

@@ -24,8 +24,6 @@ import (
 )
 
 func TestGeneratedRawRootRejectsUnknownSubcommandWithoutAWrapper(t *testing.T) {
-	// Cobra checks subcommand names only on a parentless command, so the
-	// generated group is mounted the way the root command mounts it.
 	parent := &cobra.Command{Use: "plaky115", SilenceUsage: true, SilenceErrors: true}
 	parent.AddCommand(raw.NewRawRoot(func(*cobra.Command) (*plakysdk.Client, error) { return nil, errors.New("unused") }))
 	var stdout, stderr bytes.Buffer
@@ -71,9 +69,6 @@ func TestRunPartialBatchReportsInvalidEntries(t *testing.T) {
 	}
 }
 
-// A bulk entry body is checked against the updateItemFields schema before any
-// entry is written, exactly as raw --body is. The operation states no property
-// constraint today, so the test installs one to observe the check.
 func TestBulkUpdateChecksEveryBodyAgainstTheOperationSchemaBeforeWriting(t *testing.T) {
 	generated := plakysdk.UpdateItemFieldsBody
 	plakysdk.UpdateItemFieldsBody = plakysdk.BodySchema{Required: true, Fields: []plakysdk.BodyField{
@@ -112,7 +107,6 @@ func TestBulkUpdateChecksEveryBodyAgainstTheOperationSchemaBeforeWriting(t *test
 		t.Fatalf("exit %d, requests %v, report %s", code, sent, report)
 	}
 
-	// An ID array and a file name in an entry follow the same rules.
 	for _, body := range []string{`{"name":"ok","watchers":[5,"abc"]}`, `{"name":"ok","watchers":null}`, `{"name":"ok","file":"a/b"}`, `{"name":"ok","file":".."}`} {
 		code, report = run(`[{"spaceId":1,"boardId":1,"itemId":2,"body":{"name":"ok"}},{"spaceId":1,"boardId":1,"itemId":3,"body":` + body + `}]`)
 		if code != 1 || len(sent) != 1 || !strings.Contains(report, `bulk update /1/body: JSON body property`) || !strings.Contains(report, `"unattempted"`) {
@@ -125,13 +119,10 @@ func TestBulkUpdateChecksEveryBodyAgainstTheOperationSchemaBeforeWriting(t *test
 	}
 }
 
-// A configured key made only of digits also occurs inside ordinary numbers and
-// IDs. Redaction may rewrite free text and string fields. It never rewrites a
-// number, and what the CLI prints as JSON stays JSON.
 func TestDigitsOnlyKeyLeavesNumbersAndJSONIntact(t *testing.T) {
 	const (
 		key    = "123456789"
-		id     = "91234567893" // contains the key
+		id     = "91234567893"
 		marked = "9[REDACTED_PLAKY_API_KEY]3"
 	)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -153,8 +144,6 @@ func TestDigitsOnlyKeyLeavesNumbersAndJSONIntact(t *testing.T) {
 		code := Run(append([]string{"--server-url", server.URL, "--max-retries", "0"}, args...), &stdout, &stderr)
 		return code, stdout.String(), stderr.String()
 	}
-	// decode reads one JSON value and nothing after it, keeping every number
-	// as the digits that were printed.
 	decode := func(text string, into any) {
 		t.Helper()
 		decoder := json.NewDecoder(strings.NewReader(text))
@@ -168,14 +157,11 @@ func TestDigitsOnlyKeyLeavesNumbersAndJSONIntact(t *testing.T) {
 	}
 	get := []string{"raw", "get-item", "--space-id", "1", "--board-id", "2", "--item-id", id}
 
-	// Text mode prints the body as free text, so the key's digits go.
 	code, stdout, stderr := run(get...)
 	if code != ExitAPI || stdout != "" || strings.Contains(stderr, key) || !strings.Contains(stderr, "status=400") {
 		t.Fatalf("text: exit %d, stdout %q, stderr %s", code, stdout, stderr)
 	}
 
-	// The envelope is one JSON object. Its numbers are exact, its strings
-	// are redacted.
 	code, stdout, stderr = run(append([]string{"--json"}, get...)...)
 	var envelope struct {
 		Error struct {
@@ -199,8 +185,6 @@ func TestDigitsOnlyKeyLeavesNumbersAndJSONIntact(t *testing.T) {
 		t.Fatalf("envelope strings: %s", stderr)
 	}
 
-	// The bulk report is one JSON array. An item ID is the caller's own
-	// input and is reported exactly; the failure text is redacted.
 	path := filepath.Join(t.TempDir(), "batch.json")
 	if err := os.WriteFile(path, []byte(`[{"spaceId":1,"boardId":2,"itemId":`+id+`,"body":{}},{"spaceId":1,"boardId":2,"itemId":"7","body":{}}]`), 0600); err != nil {
 		t.Fatal(err)
@@ -214,7 +198,6 @@ func TestDigitsOnlyKeyLeavesNumbersAndJSONIntact(t *testing.T) {
 		MayHaveCommitted bool
 	}
 	decode(stdout, &report)
-	// One entry rejected and one completed: no write is left in doubt.
 	if code != ExitAPI || len(report) != 2 || report[0].ItemID != id || report[0].Status != "failed" || !report[0].Attempted || report[0].MayHaveCommitted ||
 		strings.Contains(report[0].Detail, key) || !strings.Contains(report[0].Detail, marked) ||
 		report[1].ItemID != "7" || report[1].Status != "completed" {
@@ -232,8 +215,6 @@ func TestDigitsOnlyKeyLeavesNumbersAndJSONIntact(t *testing.T) {
 	}
 }
 
-// reflectingServer answers every request with the caller's API key in the
-// error body and in X-Request-ID, as a misbehaving upstream or proxy could.
 func reflectingServer(t *testing.T) *httptest.Server {
 	t.Helper()
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -248,11 +229,8 @@ func reflectingServer(t *testing.T) *httptest.Server {
 	return server
 }
 
-// The errors the CLI builds itself quote what the caller or the API gave, and
-// that can hold the configured key too.
 func TestConfiguredAPIKeyIsRedactedInErrorsTheCLIBuilds(t *testing.T) {
 	const key = "not-a-prefixed-fixture-value"
-	// A list whose second page has a column the header does not.
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		switch {
@@ -303,8 +281,6 @@ func TestConfiguredAPIKeyIsRedactedInErrorsTheCLIBuilds(t *testing.T) {
 		}
 	}
 
-	// A digits-only key is replaced where an ID or a number is the key, and an
-	// ID that only contains its digits is printed as given.
 	t.Run("digits-only key", func(t *testing.T) {
 		const digits = "444477777"
 		t.Setenv("PLAKY115_API_KEY", digits)
@@ -345,9 +321,6 @@ func TestConfiguredAPIKeyIsRedactedInErrorsTheCLIBuilds(t *testing.T) {
 	})
 }
 
-// The configured key has no recognizable shape here, so only its exact value
-// identifies it. It must not reach stdout, stderr or the JSON envelope from
-// any of the three places a key is configured.
 func TestConfiguredAPIKeyIsRedactedByExactValue(t *testing.T) {
 	const key = "not-a-prefixed-fixture-value"
 	server := reflectingServer(t)
@@ -376,8 +349,6 @@ func TestConfiguredAPIKeyIsRedactedByExactValue(t *testing.T) {
 		"flag": func(t *testing.T, args []string) ([]string, *bytes.Buffer) {
 			return append([]string{"--api-key", key}, args...), nil
 		},
-		// net/http trims a header value, so the key is sent and reflected
-		// without the padding it was configured with.
 		"padded environment": func(t *testing.T, args []string) ([]string, *bytes.Buffer) {
 			t.Setenv("PLAKY115_API_KEY", " \t"+key+" ")
 			return args, nil
@@ -416,9 +387,6 @@ func TestConfiguredAPIKeyIsRedactedByExactValue(t *testing.T) {
 	}
 }
 
-// The --json envelope states the API's numeric code, its label and its
-// violations as fields of their own for each of the three error bodies the API
-// returns, and keeps every earlier key.
 func TestErrorEnvelopeCarriesStructuredAPIErrorFields(t *testing.T) {
 	const key = "not-a-prefixed-fixture-value"
 	shaped := "pl" + "k_" + "ShapedFixture"
@@ -448,11 +416,7 @@ func TestErrorEnvelopeCarriesStructuredAPIErrorFields(t *testing.T) {
 		},
 		"redacted": {
 			status: 400,
-			// The second violation spells the key with a JSON escape, which
-			// only the decoded string reveals. The message key still quotes
-			// the body with that escaped spelling: only the spelling a JSON
-			// encoder produces is matched in raw text.
-			body: `{"errorCode":4000,"errorLabel":"BAD ` + key + `","violations":[{"fieldName":"` + shaped + `","message":"saw ` + key + `"},{"fieldName":"x","message":"saw not-a-prefixed-fixture-value"}]}`,
+			body:   `{"errorCode":4000,"errorLabel":"BAD ` + key + `","violations":[{"fieldName":"` + shaped + `","message":"saw ` + key + `"},{"fieldName":"x","message":"saw not-a-prefixed-fixture-value"}]}`,
 			want: map[string]any{"code": float64(4000), "label": "BAD [REDACTED_PLAKY_API_KEY]", "violations": []any{
 				map[string]any{"fieldName": "[REDACTED_PLAKY_API_KEY]", "message": "saw [REDACTED_PLAKY_API_KEY]"},
 				map[string]any{"fieldName": "x", "message": "saw [REDACTED_PLAKY_API_KEY]"},
@@ -493,7 +457,6 @@ func TestErrorEnvelopeCarriesStructuredAPIErrorFields(t *testing.T) {
 			if code != ExitAPI || stdout.Len() != 0 || strings.Contains(stderr.String(), key) || strings.Contains(stderr.String(), shaped) {
 				t.Fatalf("exit %d, stdout %q, stderr %s", code, &stdout, &stderr)
 			}
-			// Every key the envelope had before is still there with its meaning.
 			if got["category"] != "api" || got["status"] != float64(test.status) || got["requestId"] != "req-1" || got["retryAfterMs"] != float64(2000) ||
 				!strings.HasPrefix(got["message"].(string), "plaky API error (status=") {
 				t.Fatalf("earlier envelope keys changed: %v", got)
@@ -514,7 +477,6 @@ func TestErrorEnvelopeCarriesStructuredAPIErrorFields(t *testing.T) {
 		})
 	}
 
-	// A download-link failure states nothing from the response body.
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusForbidden)
 		_, _ = w.Write([]byte(`{"errorCode":4030,"errorLabel":"FORBIDDEN","violations":[{"fieldName":"f","message":"m"}]}`))
@@ -529,8 +491,6 @@ func TestErrorEnvelopeCarriesStructuredAPIErrorFields(t *testing.T) {
 	}
 }
 
-// A key can also come back outside an error body: in a success body that does
-// not decode, or in a response that is not HTTP at all.
 func TestConfiguredAPIKeyIsRedactedFromEveryClientError(t *testing.T) {
 	const key = "not-a-prefixed-fixture-value"
 	undecodable := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -686,8 +646,6 @@ func TestRunJSONEnvelopeCarriesExportContinuation(t *testing.T) {
 }
 
 func TestRunExitCodesSeparateLocalAPIAndUncertainWriteFailures(t *testing.T) {
-	// The space ID selects the response: an HTTP status, a truncated JSON body
-	// (200), or a connection closed without a response (599).
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		switch strings.Split(r.URL.Path, "/")[4] {
@@ -797,8 +755,6 @@ func TestRunExitCodesSeparateLocalAPIAndUncertainWriteFailures(t *testing.T) {
 	}
 }
 
-// Every generated per-field response check: a read that fails one is a failed
-// API exchange (3), and a write that fails one was already sent (4).
 func TestRunExitStatusOfGeneratedResponseFieldChecks(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")

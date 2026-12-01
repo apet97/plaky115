@@ -1,6 +1,3 @@
-// Coupled traces for the MutationReceipts model: what a generated mutation tool delivers after the write
-// completed (Respond and ToToolErrorResponse) and before anything was sent (FailedBeforeSend).
-// scripts/verify-formal.mjs binds these exact titles. Plaky is a local fixture and MCP runs over loopback HTTP.
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import { test } from "node:test";
@@ -36,8 +33,6 @@ async function fixture(t, reply) {
   });
   t.after(server.close);
   let id = 0;
-  // One tools/call exchange. The result is returned with the size of the response body as sent.
-  // `rewrite` edits the serialized request, for JSON text that no JavaScript value serializes to.
   async function call(name, args, rewrite = text => text) {
     const _meta = {
       "io.modelcontextprotocol/protocolVersion": revision,
@@ -64,7 +59,6 @@ async function fixture(t, reply) {
 const receiptFacts = receipts => receipts.map(receipt =>
   [receipt.operation, receipt.status, receipt.phase, receipt.attempted, receipt.mayHaveCommitted, receipt.targetIds]);
 
-// A failure delivered after the write completed: the completed receipt, its exact target IDs and no retry advice.
 function completedButUndelivered(result, operation, targetIds, label) {
   assert.equal(result.isError, true, label);
   const { error } = result.structuredContent;
@@ -75,8 +69,6 @@ function completedButUndelivered(result, operation, targetIds, label) {
 }
 
 const createdId = "9223372036854775807";
-// The raw tools that accept includeRaw and return an item: a create, which adds the created ID to its receipt,
-// and an update of an existing target.
 const writes = [
   { name: "plaky_create_item", operation: "createItem", args: { spaceId: 1, boardId: 2, body: {} }, status: 201,
     targetIds: { spaceId: "1", boardId: "2", itemId: createdId }, wire: "POST /v1/public/spaces/1/boards/2/items" },
@@ -132,8 +124,6 @@ test("includeRaw on a completed write that fails output validation or compaction
   const { requests, call } = await fixture(t, () => payload);
   const tools = selectTools("generated");
   for (const write of writes) {
-    // Compaction keeps none of the keys an item output schema constrains, so no Plaky payload makes a compacted
-    // result invalid. The failure is injected at the schema: a closed one that has no raw key.
     const tool = tools.find(candidate => candidate.name === write.name);
     const declared = tool.outputSchema;
     const body = { id: createdId, title: "Fixture", fields: [] };
@@ -151,7 +141,6 @@ test("includeRaw on a completed write that fails output validation or compaction
     }
     assert.equal(requests.length - before, 2, write.name);
 
-    // A page-shaped body from a completed write is refused by compaction.
     before = requests.length;
     payload = { status: write.status, body: { id: 12, data: "not-a-page", hasMore: false } };
     const result = await call(write.name, { ...write.args, includeRaw: true });
@@ -176,7 +165,6 @@ test("a success body that fails the tool's own response schema is delivered as a
 });
 
 test("a success body with null in place of an optional array is delivered as completed", { timeout: 30_000 }, async t => {
-  // Plaky may answer null where the contract lists an optional array. The write is done and the caller is told so.
   const { requests, call } = await fixture(t, entry => entry.method === "POST"
     ? { status: entry.path.endsWith("/comments") ? 200 : 201, body: { id: 12, fields: null, reactions: null, replies: null } }
     : { status: 200, body: { id: 3, fields: null, reactions: null, replies: null } });
@@ -200,7 +188,6 @@ test("an incomplete update-field or override-subscriptions body is refused befor
   const { requests, call } = await fixture(t, entry => entry.method === "PUT" ? { status: 200, text: "" } : { status: 200, body: { id: 3 } });
   const field = body => ["plaky_update_item_field", { ...ids, itemFieldKey: "status", body }];
   const subscriptions = body => ["plaky_override_subscriptions", { ...ids, body }];
-  // One row per refused request. A surface that gains the same rule adds its rows here.
   for (const [name, args] of [
     field({}),
     field({ values: "Done" }),
@@ -220,7 +207,6 @@ test("an incomplete update-field or override-subscriptions body is refused befor
       assert.deepEqual(requests, [], label);
     }
   }
-  // The complete bodies are sent, including the null that clears a field and the empty arrays that remove everyone.
   for (const [[name, args], operation, wire] of [
     [field({ value: null }), "updateItemField", "PATCH /v1/public/spaces/1/boards/2/items/3/fields/status"],
     [subscriptions({ userIds: [], teamIds: [] }), "overrideSubscriptions", "PUT /v1/public/spaces/1/boards/2/items/3/subscriptions"],
@@ -237,36 +223,27 @@ test("a tool body that cannot be sent as written is refused before any request",
   const { requests, call } = await fixture(t, entry => entry.path.endsWith("/subscriptions") ? { status: 200, text: "" }
     : { status: entry.method === "POST" ? 201 : 200, body: { id: 3, title: "Entity", name: "Entity", fields: [], groups: [] } });
   const board = { spaceId: 1, boardId: 2 };
-  // JSON.parse reads the literal 1e999 as Infinity, and "\ud800" as an unpaired surrogate.
   const overflow = text => text.replaceAll('"1e999"', "1e999");
-  // A number written with digits that no JavaScript number holds: the placeholder becomes that JSON text.
   const literal = digits => text => text.replaceAll('"@number"', digits);
   const workflow = (workflowId, input, dryRun) => ["plaky_execute_mutation_workflow", { workflowId, input, dryRun }];
-  // One row per refused request: [tool, arguments, rewrite of the serialized request].
   const exact = "9223372036854775807";
   const refused = [
-    // Values the SDK serializer refuses (refuseUnfaithfulValue in serializeBody and snapshotBody).
     ["plaky_update_item_field", { ...ids, itemFieldKey: "number-1", body: { value: "1e999" } }, overflow],
     ["plaky_update_item_fields", { ...ids, body: { "number-1": { nested: ["1e999"] } } }, overflow],
     ["plaky_create_item", { ...board, body: { title: "t", fields: { "number-1": "1e999" } } }, overflow],
     ["plaky_update_item_fields", { ...ids, body: { "text-1": "a\ud800b" } }],
     ["plaky_update_item_fields", { ...ids, body: { "a\ud800b": "text" } }],
     ["plaky_create_item", { ...board, body: { title: "a\ud800b" } }],
-    // Arrays of int64 IDs the metadata names (request.idArrayProperties, enforced by int64IdArrays).
     ["plaky_create_item", { ...board, body: { title: "t", subscribedUserIds: ["x"] } }],
     ["plaky_create_item", { ...board, body: { title: "t", subscribedTeamIds: [1.5] } }],
     ["plaky_create_item", { ...board, body: { title: "t", subscribedUserIds: null } }],
     ["plaky_create_item", { ...board, body: { title: "t", subscribedUserIds: ["9223372036854775808"] } }],
     ["plaky_override_subscriptions", { ...ids, body: { userIds: [1], teamIds: ["-1"] } }],
     ["plaky_override_subscriptions", { ...ids, body: { userIds: "1", teamIds: [] } }],
-    // A stored file name (request.fileNameProperties, enforced by uploadFileName).
     ["plaky_update_item_file", { ...ids, itemFileId: 6, body: { name: "a/b.txt" } }],
     ["plaky_update_item_file", { ...ids, itemFileId: 6, body: { name: ".." } }],
-    // An upload whose file name or media type the multipart part would not carry as written.
     ["plaky_upload_item_file", { ...ids, fileName: "a\ud800b.txt", fileBase64: "eA==" }],
     ["plaky_upload_item_file", { ...ids, fileName: "a.txt", fileBase64: "eA==", contentType: 'text/plain; name="é"' }],
-    // A body the server could not send as the caller wrote it (refuseInexactJson, through exactJson): an integer
-    // the JSON parser has already rounded, and an own "__proto__" key, which a copy of the object would drop.
     ["plaky_update_item_field", { ...ids, itemFieldKey: "number-1", body: { value: 9007199254740992 } }],
     ["plaky_update_item_field", { ...ids, itemFieldKey: "number-1", body: { value: -9007199254740992 } }],
     ["plaky_update_item_field", { ...ids, itemFieldKey: "number-1", body: { value: "@number" } }, literal("9007199254740993")],
@@ -278,7 +255,6 @@ test("a tool body that cannot be sent as written is refused before any request",
     ["plaky_update_item_fields", { ...ids, body: { "text-1": { nested: [{ ["__proto__"]: "x" }] } } }],
     ["plaky_create_item", { ...board, body: { title: "t", ["__proto__"]: null } }],
     ["plaky_create_item_comment", { ...ids, body: { text: "x", ["__proto__"]: "y" } }],
-    // The curated workflows refuse the same bodies for a preview and for an execution, whole.
     ...[true, false].flatMap(dryRun => [
       workflow("items.overrideSubscriptions", { ...ids, userIds: [] }, dryRun),
       workflow("items.overrideSubscriptions", { ...ids, teamIds: [] }, dryRun),
@@ -303,8 +279,6 @@ test("a tool body that cannot be sent as written is refused before any request",
     assert.deepEqual(requests, [], label);
   }
 
-  // The bodies beside them are sent once, exactly as written: the largest and smallest safe integers, fractions,
-  // and property names that only resemble "__proto__".
   const field = "PATCH /v1/public/spaces/1/boards/2/items/3/fields/number-1";
   for (const [name, args, rewrite, operation, wire, sent] of [
     ["plaky_update_item_field", { ...ids, itemFieldKey: "number-1", body: { value: 9007199254740991 } }, undefined,
@@ -342,11 +316,9 @@ test("a tool body that cannot be sent as written is refused before any request",
 
 test("a rejected write with a hostile error body still delivers the bounded definite rejection receipt", { timeout: 30_000 }, async t => {
   let payload;
-  // The first item of a batch is updated. Every other write gets the hostile answer.
   const { requests, call } = await fixture(t, entry => entry.path.endsWith("/items/3/fields") ? { status: 200, body: {} } : payload);
   const long = "v".repeat(4 * 1024);
   const single = () => call("plaky_update_item_field", { ...ids, itemFieldKey: "status", body: { value: "Done" }, includeRaw: true });
-  // A curated batch that stops on the same answer at its second item and never sends its third.
   const batch = () => call("plaky_execute_mutation_workflow", { workflowId: "items.bulkUpdate", dryRun: false,
     input: { spaceId: "1", boardId: "2", updates: ["3", "4", "5"].map(itemId => ({ itemId, body: { Status: "Done" } })) } });
   const item = itemId => ({ spaceId: "1", boardId: "2", itemId });
@@ -378,7 +350,6 @@ test("a rejected write with a hostile error body still delivers the bounded defi
     bounded(result, label);
     assert.equal(requests.length - before, 1, label);
 
-    // The batch reports the same status, code, label and bounded violations beside its own receipts.
     const stopped = await batch();
     assert.equal(stopped.isError, true, label);
     const partial = stopped.structuredContent.error;
@@ -395,8 +366,6 @@ test("a rejected write with a hostile error body still delivers the bounded defi
       ["PATCH /v1/public/spaces/1/boards/2/items/3/fields", "PATCH /v1/public/spaces/1/boards/2/items/4/fields"], label);
   }
 
-  // A rate-limit answer may have been applied. Neither the single write nor the batch is marked retryable, and
-  // the delay Plaky named is passed on as it was received.
   payload = { status: 429, body: { errorLabel: long }, headers: { "retry-after": "7" } };
   const before = requests.length;
   const limited = await single();
@@ -424,7 +393,6 @@ test("a response body or transport failure that quotes the configured key leaves
   const { requests, call } = await fixture(t, () => payload);
   const upstreamFetch = globalThis.fetch;
   let transportDetail;
-  // The MCP server and this trace share the process, so only requests that carry the Plaky key are intercepted.
   t.mock.method(globalThis, "fetch", (input, init) => {
     const toPlaky = new Headers(init?.headers).has("x-api-key");
     if (!toPlaky || transportDetail === undefined) return upstreamFetch(input, init);

@@ -808,7 +808,6 @@ test("streaming CSV keeps the ItemResponse columns and the seed schema when resu
   assert.equal(first.body.split("\n")[0], header);
   assert.equal(second.body.split("\n")[0], header);
   assert.match(second.body.split("\n")[1], /^false,/);
-  // Only the first entry of a key has a column; one that is no object or has no label has none.
   assert.match(second.body.split("\n")[1], /,late,$/);
   assert.deepEqual(requests.map(r => r.page), [1, 1, 2]);
 });

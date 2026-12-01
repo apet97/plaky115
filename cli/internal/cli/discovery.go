@@ -28,8 +28,6 @@ func newFindCommand(getClient clientFactory) *cobra.Command {
 				return err
 			}
 			needle := strings.ToLower(query)
-			// Only an item search reads these three, and every search refuses
-			// a value an item search would refuse.
 			limit, _ := cmd.Flags().GetInt("limit")
 			if limit <= 0 {
 				return fmt.Errorf("--limit must be a positive integer")
@@ -185,8 +183,6 @@ func searchableScalars(value any) []string {
 	case string:
 		return []string{typed}
 	case float64:
-		// Decoded safe integers arrive as float64; %v would print 1234567 as
-		// 1.234567e+06 and hide it from a search for its digits.
 		return []string{strconv.FormatFloat(typed, 'f', -1, 64)}
 	case bool, json.Number:
 		return []string{fmt.Sprint(typed)}

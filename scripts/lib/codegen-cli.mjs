@@ -1,12 +1,8 @@
 import { spawnSync } from "node:child_process";
 import { assertRequestDescriptorKeys, describeOperation } from "./codegen-common.mjs";
 
-// The header is sent as given. Plaky created two comments from two requests
-// with one key on 2026-11-29, so the help must not promise deduplication.
 const idempotencyKeyHelp = "Forwarded as the Idempotency-Key header. Printable ASCII only (U+0020 to U+007E). Plaky was observed not to deduplicate on it (2026-11-29). The CLI never retries a write.";
 
-// Every CLI output is generated from an operation that passed through here, so
-// a request descriptor key this generator does not classify stops all of them.
 function describeForCli(op) {
   assertRequestDescriptorKeys(op, "cli");
   const descriptor = describeOperation(op);
@@ -14,13 +10,7 @@ function describeForCli(op) {
   return descriptor;
 }
 
-// The parameter keys the generated Go reads, and per type the schema keywords
-// it applies in full. Raw MCP builds a Zod rule from more keywords than these
-// (pattern, lengths, exclusive bounds, multipleOf, item counts, an enum that
-// is not a list of strings, bounds on a number), so a keyword the Go code
-// would drop stops generation, as goBodySchema does for a request body.
 const parameterKeys = new Set(["name", "in", "required", "description", "schema", "style", "explode"]);
-// Neither generator sends a default: the API applies it when the parameter is absent.
 const ignoredSchemaKeywords = ["default"];
 
 function enforcedSchemaKeywords(parameter) {
@@ -29,7 +19,6 @@ function enforcedSchemaKeywords(parameter) {
   switch (schema.type) {
     case "string": return ["enum"];
     case "integer": return schema.format === "int64" ? ["format"] : ["format", "minimum", "maximum"];
-    // The uniqueness check compares flag values, which a comma-joined array has not split.
     case "array": return parameter.explode === false ? ["items"] : ["items", "uniqueItems"];
     default: return [];
   }
@@ -72,8 +61,6 @@ function assertParameter(op, parameter) {
 export function buildCobraCommand(op) {
   const descriptor = describeForCli(op);
   const { pathParameters, queryParameters } = descriptor;
-  // The raw MCP tool description is the same text; neither surface may ship
-  // an operation without it.
   if (typeof op.description !== "string" || op.description.trim() === "") {
     throw new Error(`${op.operationId}: description must be a non-empty string`);
   }
@@ -146,9 +133,6 @@ export function buildRawRoot(ops) {
   lines.push(`type ClientFactory func(*cobra.Command) (*plakysdk.Client, error)`);
   lines.push(``);
   lines.push(`func NewRawRoot(getClient ClientFactory) *cobra.Command {`);
-  // Cobra answers a mistyped subcommand of a group that has no Run function by
-  // printing help and exiting 0. A runnable group that takes no positional
-  // arguments reports an unknown command; the bare group still prints its help.
   lines.push(`\troot := &cobra.Command{`);
   lines.push(`\t\tUse: "raw",`);
   lines.push(`\t\tShort: "Direct Plaky API operations (one command per OpenAPI operation).",`);
@@ -363,12 +347,6 @@ function formatGoPath(path, params) {
   return expr;
 }
 
-// A query flag the caller gave is sent or refused, never read back as "not
-// given". The zero value of an optional string or int32 option stands for
-// "not given" only where the schema refuses that value: an enum without "", a
-// minimum of at least 1. The runner refuses such a flag given as "" or 0.
-// Where the schema admits the zero value the option is a pointer, set when
-// the flag was given. A required one is always sent as it is.
 function admitsEmptyString({ schema }) {
   return schema.type === "string" && !(schema.enum && !schema.enum.includes(""));
 }
@@ -383,8 +361,6 @@ function isGivenPointer(parameter) {
   return isInt32(parameter) && !(parameter.schema.minimum >= 1);
 }
 
-// The checks of one option in the operation method, after the pointer of an
-// option that tells "given" apart has been found set.
 function optionValidation(parameter, descriptor) {
   const field = `opts.${cap(parameter.name)}`;
   if (!isGivenPointer(parameter)) return queryValidation(parameter, field, descriptor);
@@ -438,14 +414,10 @@ function needsQueryValidation({ schema }) {
   return schema.type === "string" && schema.enum || schema.type === "array" && (schema.uniqueItems || schema.items?.enum);
 }
 
-// A comma-serialized array arrives as one flag value or several, so each value
-// is split before its entries are compared with the documented item enum.
 function splitsItemEnum({ schema, explode }) {
   return schema.type === "array" && Array.isArray(schema.items?.enum) && explode === false;
 }
 
-// `given` is true where the value is one the caller gave: in the runner under
-// Changed, and behind a pointer. Elsewhere "" is the option that was not set.
 function queryValidation(parameter, field, descriptor, given = !descriptor) {
   if (!needsQueryValidation(parameter)) return [];
   const errorReturn = message => {
@@ -532,8 +504,6 @@ function runnerFlagRead(parameter, required) {
     }
   }
   const helperArguments = [`cmd`, flag];
-  // The helper takes a minimum, or a minimum and a maximum. A maximum that
-  // stands alone is enforced by the operation method.
   if (!required && isInt32(parameter)) {
     const bounds = integerBounds(parameter.schema);
     if (bounds?.minimum !== undefined) {
@@ -570,9 +540,6 @@ function goNumberLiteral(value) {
   return JSON.stringify(value);
 }
 
-// The request-body constraints the raw MCP Zod schema enforces, stated for
-// BodySchema.Normalize. A keyword Normalize cannot enforce identically stops
-// generation instead of being dropped.
 function goBodySchema(op, descriptor) {
   const fail = (name, reason) => {
     throw new Error(`${op.operationId}: request body property ${name} ${reason}; extend BodySchema before generating`);
@@ -604,7 +571,6 @@ function goBodySchema(op, descriptor) {
     if (schema.maxLength === 0) fail(name, "has maxLength 0");
     const bounds = ["minLength", "maxLength"].filter((key) => schema[key] !== undefined && schema[key] !== 0)
       .map((key) => `, ${cap(key)}: ${schema[key]}`).join("");
-    // The upload file-name rule applies after the length the schema states.
     const fileName = fileNames.includes(name) ? ", FileName: true" : "";
     return `{Name: ${JSON.stringify(name)}, Required: true, Kind: BodyString${bounds}${fileName}}`;
   });
@@ -616,22 +582,16 @@ function goBodySchema(op, descriptor) {
   }
   const name = `${cap(op.operationId)}Body`;
   const required = op.request.required === true ? "Required: true" : "";
-  const lines = [`// ${name} states the request-body constraints of ${op.operationId}.`];
-  if (fields.length === 0) return [...lines, `var ${name} = BodySchema{${required}}`];
+  if (fields.length === 0) return [`var ${name} = BodySchema{${required}}`];
   return [
-    ...lines,
     `var ${name} = BodySchema{${required ? `${required}, ` : ""}Fields: []BodyField{`,
     ...fields.map((field) => `\t${field},`),
     `}}`,
   ];
 }
 
-// The body descriptors BodySchema enforces beyond the required properties and
-// their scalar schemas: request.idArrayProperties and request.fileNameProperties.
 const bodyPropertyDescriptors = ["idArrayProperties", "fileNameProperties"];
 
-// A descriptor is absent or a non-empty list of distinct property names. Any
-// other shape stops generation: the CLI would otherwise send what raw MCP refuses.
 function bodyPropertyList(op, descriptorName) {
   const names = op.request[descriptorName];
   if (names === undefined) return [];
@@ -673,8 +633,6 @@ function cobraFlagLine(parameter) {
   const schema = parameter.schema;
   switch (schema.type) {
     case "string": return `\tcmd.Flags().String(${name}, "", ${description})`;
-    // pflag's Int and Int64 parse with base detection, so "0x10", "0b1" and
-    // "1_0" would be sent as 16, 1 and 10.
     case "integer": return schema.format === "int64"
       ? `\tcmd.Flags().Var(plakydx.DecimalInt64(), ${name}, ${description})`
       : `\tcmd.Flags().Var(plakydx.DecimalInt(), ${name}, ${description})`;

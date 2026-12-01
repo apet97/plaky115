@@ -22,7 +22,6 @@ export async function buildHeaders(req: RawRequest, opts: PlakyRequestOptions, k
   try {
     headers.set("X-API-Key", apiKey);
   } catch {
-    // The platform error quotes the rejected header value, which is the key.
     throw new Error(INVALID_API_KEY);
   }
 
@@ -39,8 +38,6 @@ export async function buildHeaders(req: RawRequest, opts: PlakyRequestOptions, k
 
 const defaultArrayFormat: NonNullable<RawRequest["queryArrayFormat"]> = { expand: "comma" };
 
-// URL and URLSearchParams replace an unpaired surrogate with U+FFFD without
-// saying so, so a path, query name or query value that has one is refused.
 export function buildUrl(server: string, path: string, query?: QueryParams, arrayFormat?: RawRequest["queryArrayFormat"]): string {
   if (!path.isWellFormed()) throw unpairedSurrogate("path contains");
   const base = server.endsWith("/") ? server : `${server}/`;
@@ -81,10 +78,6 @@ export function mergeHeadersInto(target: Headers, source?: HeadersInput): void {
   });
 }
 
-// Headers accepts every control character except NUL, CR and LF, and fetch refuses them only once it is called.
-// By then the request counts as dispatched, so a write that never left would be reported as possibly committed.
-// Read here, after the interceptor and before the dispatch hook, and fetch is given what was judged. An empty
-// Idempotency-Key is sent empty, as given: only the headers option removes a header by an empty value.
 export function assertDispatchableHeaders(init: RequestInit): void {
   const source: unknown = init.headers;
   if (source === undefined || source === null) return;
@@ -98,11 +91,6 @@ export function assertDispatchableHeaders(init: RequestInit): void {
   init.headers = headers;
 }
 
-// Reads a source once, as text, because a list or a pair in it may be an iterator, a property may be a getter and a
-// value may answer differently each time. The platform then refuses what it would have refused in the source. The
-// runtimes differ in whether they read a property that is not enumerable. It is read here, since leaving it out
-// would drop a header that was given. The idempotency key is judged before the platform takes the spaces off it. A
-// Headers is a list of pairs like any other, whose platform has taken them off already.
 function readHeaders(source: unknown, assertKey: (value: string) => void): Headers {
   if (typeof source !== "object" || source === null) throw invalidHeaders();
   const pairs = Symbol.iterator in source
@@ -117,7 +105,6 @@ function readHeaders(source: unknown, assertKey: (value: string) => void): Heade
   return platformHeaders(pairs as [string, string][]);
 }
 
-// A symbol has no text.
 function headerText(value: unknown): string {
   try {
     return `${value as string}`;
@@ -126,7 +113,6 @@ function headerText(value: unknown): string {
   }
 }
 
-// The platform's own error quotes the value it refuses, which is the caller's and may be a secret.
 function platformHeaders(source: HeadersInput): Headers {
   try {
     return new Headers(source);
@@ -142,12 +128,10 @@ function invalidHeaders(): TypeError {
 export function serializeBody(body: unknown, headers: Headers, operationId?: string): BodyInput | undefined {
   if (body === undefined || body === null) return undefined;
   if (isBodyInit(body)) {
-    // fetch encodes a string body as UTF-8 and would replace the surrogate with U+FFFD.
     if (typeof body === "string" && !body.isWellFormed()) throw unpairedSurrogate("body is a string with");
     return body;
   }
 
-  // A view is not one of the body types above, so it would be encoded as JSON.
   if (ArrayBuffer.isView(body)) throw binaryBody();
   if (!headers.has("Content-Type")) {
     headers.set("Content-Type", "application/json");
@@ -177,40 +161,10 @@ export function serializeBody(body: unknown, headers: Headers, operationId?: str
   return `{${entries.join(",")}}`;
 }
 
-// The one JSON encoder for request bodies and for the plan snapshots taken of
-// them. It refuses, during the single serialization pass, two kinds of value
-// that would not arrive as the caller wrote them.
-//
-// JSON.stringify writes null for values JSON cannot carry: NaN or Infinity, an
-// invalid Date (its toJSON returns null), and undefined, a function or a symbol
-// as an array element. The API reads null as a request to clear the value. An
-// object property that holds undefined, a function or a symbol is omitted from
-// the output, not sent as null, and is left alone.
-//
-// A string or property name with an unpaired surrogate is not well-formed
-// Unicode. JSON.stringify escapes the surrogate and other encoders replace it
-// with U+FFFD, so what is stored would depend on the surface that sent it.
-//
-// Binary data has no JSON form: a typed array becomes an object of indexes, a
-// Buffer `{ type, data }`, and an ArrayBuffer, a Blob or a File `{}`.
-//
-// Any other object whose own state JSON cannot see becomes {} whatever it holds:
-// a Map, a Set, a RegExp, an Error, a Promise, a stream, an instance that keeps
-// its state in private fields. A plain object, an array, a boxed primitive, an
-// object with toJSON and an instance with enumerable properties are not affected.
-//
-// JSON.rawJSON writes its text into the output as it is, so that text is held to
-// the same rules: a number outside the range of a double and an unpaired
-// surrogate are refused. Digits a double cannot hold are sent as written.
-//
-// The replacer returns every value unchanged, so all other output is what
-// JSON.stringify alone produces.
 export function stringifyJsonBody(value: unknown): string {
   return JSON.stringify(value, refuseUnfaithfulValue);
 }
 
-// JSON.stringify calls the replacer with the holder as `this` and with the
-// value after toJSON has run, so `this[key]` is still the original value.
 function refuseUnfaithfulValue(this: unknown, key: string, value: unknown): unknown {
   if (isRawJson(value)) {
     const read: unknown = JSON.parse(value.rawJSON);
@@ -246,14 +200,12 @@ function refuseUnfaithfulValue(this: unknown, key: string, value: unknown): unkn
 const BODY_PROPERTY_NAME = "body contains a property name with";
 
 type RawJson = { readonly rawJSON: string };
-// Absent from a runtime without JSON.rawJSON, where no caller can have made such a value.
 const rawJson = JSON as { rawJSON?: (text: string) => RawJson; isRawJSON?: (value: unknown) => value is RawJson };
 
 export function isRawJson(value: unknown): value is RawJson {
   return rawJson.isRawJSON?.(value) === true;
 }
 
-/** The number `value`, or its own text when JSON.stringify would write it differently. */
 export function exactNumber(value: number, source: string | undefined): number | object {
   return source === undefined || JSON.stringify(value) === source ? value : rawJson.rawJSON?.(source) ?? value;
 }
@@ -272,8 +224,6 @@ function isBinary(value: unknown): boolean {
     (typeof Blob !== "undefined" && value instanceof Blob);
 }
 
-// A prototype whose own prototype is null is the Object.prototype of some realm, so a plain object of another
-// realm is plain here too. JSON.stringify unwraps a boxed primitive, and Array.isArray holds across realms.
 function hasNoJsonForm(value: unknown): boolean {
   if (value === null || typeof value !== "object" || Array.isArray(value)) return false;
   if (value instanceof Number || value instanceof String || value instanceof Boolean) return false;
@@ -281,8 +231,6 @@ function hasNoJsonForm(value: unknown): boolean {
   return prototype !== null && Object.getPrototypeOf(prototype) !== null && Object.keys(value).length === 0;
 }
 
-// What Buffer.prototype.toJSON returns. The replacer sees this in place of the
-// Buffer, so the holder is read again only for a value of this shape.
 function isSerializedBuffer(value: unknown): boolean {
   if (value === null || typeof value !== "object") return false;
   const { type, data } = value as { type?: unknown; data?: unknown };
@@ -311,7 +259,6 @@ const INVALID_API_KEY = "PlakyClient: api key provider returned an invalid value
 
 function setContentTypeIfNeeded(body: unknown, headers: Headers): void {
   if (typeof FormData !== "undefined" && body instanceof FormData) {
-    // Only fetch knows the multipart boundary; an inherited value would drop it.
     headers.delete("Content-Type");
   } else if (!isBodyInit(body) && !headers.has("Content-Type")) {
     headers.set("Content-Type", "application/json");

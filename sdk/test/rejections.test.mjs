@@ -1,5 +1,3 @@
-// A method that returns a promise reports every refusal as a rejection, so `.catch` and
-// `await` in a try block both see it. The methods are enumerated from the objects themselves.
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import * as sdk from "../esm/index.js";
@@ -42,7 +40,6 @@ test("every client and resource method that returns a promise is an async functi
   const methods = publicMethods(client);
   assert.equal(new Set(methods.map(method => method.object)).size, 10, "the client and its nine resources");
   const notAsync = methods.filter(method => !isAsync(method.object[method.name]));
-  // These return a value at once: a client, an options object, or an iterator whose reads are promises.
   assert.deepEqual([...new Set(notAsync.map(method => method.name))].sort(), ["iterate", "requestOptions", "withOptions"]);
   for (const { label, name, object } of notAsync) {
     const result = name === "iterate" ? object.iterate({ spaceId: 1, boardId: 2, itemId: 3 }) : object[name]({});
@@ -57,7 +54,6 @@ test("no client or resource method throws synchronously on an invalid ID, missin
   for (const { label, name, object } of publicMethods(client)) {
     if (!isAsync(object[name]) && name !== "iterate") continue;
     for (const [kind, args] of [["invalid IDs", [invalidIds]], ["a negative ID", [-1]], ["no arguments", []], ["unreadable", [unreadable, unreadable]]]) {
-      // iterate returns its iterator at once, so it reads its own arguments synchronously; the reads it starts are promises.
       if (name === "iterate" && kind !== "invalid IDs") continue;
       const before = fetches();
       let result;
@@ -67,7 +63,6 @@ test("no client or resource method throws synchronously on an invalid ID, missin
       else assert.ok(outcome.error instanceof Error, `${label} with ${kind} neither sent a request nor rejected`);
     }
   }
-  // Only a method with no required ID reaches the transport with these inputs.
   assert.deepEqual(reached.map(entry => entry.split(" with ")[0]).filter((entry, index, all) => all.indexOf(entry) === index).sort(), [
     "spaces.iterate", "spaces.list", "spaces.listAll", "teams.iterate", "teams.list", "teams.listAll",
     "users.iterate", "users.list", "users.listAll", "users.me",
@@ -105,7 +100,6 @@ test("every read of an iterator made with an invalid ID rejects, and iterate its
   const { client, fetches } = fixture();
   const iterating = publicMethods(client).filter(method => method.name === "iterate");
   assert.ok(iterating.length >= 6, String(iterating.length));
-  // With these IDs only a list that needs no ID sends a request.
   const needsNoId = ["spaces.iterate", "teams.iterate", "users.iterate"];
   const reads = {
     next: iterator => iterator.next(),
@@ -123,9 +117,7 @@ test("every read of an iterator made with an invalid ID rejects, and iterate its
       if (needsNoId.includes(label)) assert.equal(outcome.error, undefined, `${label} ${read}`);
       else assert.ok(outcome.error instanceof RangeError && fetches() === before, `${label} ${read}: ${outcome.error}`);
     }
-    // The iterator is returned at once, so its own limit and page size are checked when it is made.
     assert.throws(() => object.iterate({ ...invalidIds, limit: -1 }), RangeError, label);
-    // The comment list is not paged and takes no page size.
     if (label !== "comments.iterate") assert.throws(() => object.iterate({ ...invalidIds, pageSize: 0 }), RangeError, label);
   }
 });

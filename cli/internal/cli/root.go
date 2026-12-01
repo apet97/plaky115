@@ -34,11 +34,6 @@ func NewRootCommand() (*cobra.Command, error) {
 	return root, err
 }
 
-// newRootCommand builds the command tree. args is the command line, searched
-// for keys. onWriteDispatch, when set, runs each time a command hands a write to
-// the HTTP client, which lets the caller tell a failure before any write apart
-// from one that may have been applied. The second result presents errors with
-// the keys this run was given.
 func newRootCommand(args []string, onWriteDispatch func()) (*cobra.Command, func() errorPrinter, error) {
 	root := &cobra.Command{
 		Use:           "plaky115",
@@ -87,7 +82,6 @@ func newRootCommand(args []string, onWriteDispatch func()) (*cobra.Command, func
 	printer := func() errorPrinter {
 		spellings := keys.all()
 		for _, key := range spellings {
-			// As %q spells it in an error, which differs from JSON for a character that does not print.
 			quoted := strconv.Quote(key)
 			spellings = append(spellings, quoted[1:len(quoted)-1])
 		}
@@ -117,10 +111,6 @@ func newRootCommand(args []string, onWriteDispatch func()) (*cobra.Command, func
 	return root, printer, nil
 }
 
-// keySource holds where the API key of a run comes from. A run uses one key and
-// may have been given others, on a command line that was refused before its flags
-// were applied for example, and no error may print any of them. It is settled
-// once the CLI has the key it uses, which is before any request.
 type keySource struct {
 	root    *cobra.Command
 	args    []string
@@ -129,19 +119,14 @@ type keySource struct {
 	settled bool
 }
 
-// stdinKey is the outcome of the one read of --api-key-stdin. The lines are what
-// was on it, whether or not they were accepted as a key.
 type stdinKey struct {
 	key   string
 	lines []string
 	err   error
 }
 
-// lateStdinWait bounds the read that an error makes up for, so that a pipe its
-// writer holds open does not withhold the error.
 const lateStdinWait = time.Second
 
-// fromStdin reads the key of --api-key-stdin once.
 func (s *keySource) fromStdin() (string, error) {
 	if s.stdin == nil {
 		s.stdin = readAPIKey(s.root)
@@ -149,7 +134,6 @@ func (s *keySource) fromStdin() (string, error) {
 	return s.stdin.key, s.stdin.err
 }
 
-// apiKeyFlag keeps every value --api-key was given. The last one is the key of the run.
 type apiKeyFlag struct{ given []string }
 
 func (f *apiKeyFlag) Set(value string) error { f.given = append(f.given, value); return nil }
@@ -161,8 +145,6 @@ func (f *apiKeyFlag) String() string {
 	return f.given[len(f.given)-1]
 }
 
-// all returns every key this run was given. Before the key is settled the flags
-// may have been parsed in part, so what the arguments spell counts as well.
 func (s *keySource) all() []string {
 	var keys []string
 	if !s.settled {
@@ -175,10 +157,6 @@ func (s *keySource) all() []string {
 	return append(keys, os.Getenv("PLAKY115_API_KEY"), os.Getenv("PLAKY115_API_KEY_AUTH"))
 }
 
-// spelled returns what the arguments give as a key. An error can precede the read
-// of --api-key-stdin, so that read is made up for here, except from a terminal,
-// where nothing has been typed yet. When no line was read, any argument may be the
-// key.
 func (s *keySource) spelled() []string {
 	var keys []string
 	stdin := false
@@ -202,7 +180,6 @@ func (s *keySource) spelled() []string {
 			if given, err := strconv.ParseBool(value); !assigned || (err == nil && given) {
 				stdin = true
 			}
-			// A key given as if this flag took a value is an argument of the command.
 			if !assigned && !strings.HasPrefix(next, "-") && !isCommandName(s.root, next) {
 				keys = append(keys, next)
 			}
@@ -223,8 +200,6 @@ func (s *keySource) spelled() []string {
 	return keys
 }
 
-// values returns the arguments, and the values assigned to a flag in one, that
-// do not name a command, with and without the @ that marks a file.
 func (s *keySource) values() []string {
 	var values []string
 	for _, arg := range s.args {
@@ -253,7 +228,6 @@ func isTerminal(input any) bool {
 	return err == nil && info.Mode()&os.ModeCharDevice != 0
 }
 
-// givenAPIKey is the key given by flag or by environment.
 func givenAPIKey(root *cobra.Command) string {
 	if key, _ := root.PersistentFlags().GetString("api-key"); key != "" {
 		return key
@@ -302,7 +276,6 @@ func clientOptions(keys *keySource) (plakysdk.ClientOptions, error) {
 	if timeoutText != "" {
 		parsed, err := time.ParseDuration(timeoutText)
 		if err != nil {
-			// Its own error escapes a character byte by byte, as nothing else here does.
 			return plakysdk.ClientOptions{}, fmt.Errorf("invalid --timeout: invalid duration %q", timeoutText)
 		}
 		if parsed < 0 {
@@ -318,9 +291,6 @@ func clientOptions(keys *keySource) (plakysdk.ClientOptions, error) {
 	return plakysdk.ClientOptions{APIKey: apiKey, ServerURL: serverURL, Timeout: timeout, UserAgent: userAgent, MaxRetries: &maxRetries}, nil
 }
 
-// warnDeprecatedFlag prints a warning on stderr: a text line, or under --json
-// one JSON object on a line of its own, so that every stderr line stays
-// machine-readable.
 func warnDeprecatedFlag(root *cobra.Command, flag, message string) {
 	if asJSON, _ := root.PersistentFlags().GetBool("json"); !asJSON {
 		_, _ = fmt.Fprintln(root.ErrOrStderr(), "warning: "+message)
@@ -357,10 +327,6 @@ func parseAPIKey(data []byte) (string, error) {
 	return key, nil
 }
 
-// validateHeaderFlags runs before every command that has the flag, raw or
-// curated, so a --dry-run refuses the key that execution would refuse. Go would
-// send any other character as UTF-8 bytes, where a fetch client sends Latin-1
-// or refuses the value, and a value with spaces around it without them.
 func validateHeaderFlags(cmd *cobra.Command) error {
 	if flag := cmd.Flags().Lookup("idempotency-key"); flag != nil && !plakysdk.IsPrintableASCII(flag.Value.String()) {
 		return fmt.Errorf("--idempotency-key must use printable ASCII only")
@@ -381,10 +347,6 @@ func validateHeaderFlags(cmd *cobra.Command) error {
 	return nil
 }
 
-// validateFlagValues runs before every command, raw or curated, and refuses a
-// value that is itself a flag of the command. pflag takes whatever follows a
-// flag as its value, so in --title $UNSET --dry-run the title would be
-// "--dry-run" and the write would be sent.
 func validateFlagValues(cmd *cobra.Command) error {
 	names := map[string]bool{"-h": true, "--help": true}
 	cmd.Flags().VisitAll(func(flag *pflag.Flag) { names["--"+flag.Name] = true })
@@ -403,10 +365,6 @@ func validateFlagValues(cmd *cobra.Command) error {
 	return err
 }
 
-// validateRepeatedFlags runs before every command, raw or curated, and refuses
-// an empty entry of any flag that takes a list. pflag reads a list holding one
-// empty string back as an empty list, so a value from an unset shell variable
-// would otherwise drop a filter or stand for "no subscribers".
 func validateRepeatedFlags(cmd *cobra.Command) error {
 	var err error
 	cmd.Flags().VisitAll(func(flag *pflag.Flag) {
@@ -418,12 +376,6 @@ func validateRepeatedFlags(cmd *cobra.Command) error {
 	return err
 }
 
-// validateEmptyStringFlags runs before every command, raw or curated, and
-// refuses an empty value given to a string flag. Read back, "" is also what a
-// flag that was not given holds, so the command would go on as if it had not
-// been: without the header, under the default name or server, with no filter.
-// A flag whose empty value is a value of its own carries the annotation
-// plakydx.EmptyValueAllowed, and its command tells the two apart by Changed.
 func validateEmptyStringFlags(cmd *cobra.Command) error {
 	var err error
 	cmd.Flags().VisitAll(func(flag *pflag.Flag) {

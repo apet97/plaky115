@@ -438,8 +438,6 @@ test("an interrupted live sweep settles its create, then deletes the exact creat
   assert.ok(events.length > 2 && events.slice(2).every(event => event.startsWith("GET ")));
 });
 
-// The fake replaces fetch inside the sweep process only. The CLI section spawns a binary that would call
-// its configured host, so this runner never enables it.
 function runFakeAPISweep(options = {}, { mcp = false } = {}) {
   const fake = new URL("./live/fake-plaky.mjs", import.meta.url).href;
   const preload = "data:text/javascript," + encodeURIComponent(
@@ -484,7 +482,6 @@ test("a board without a NUMBER, STRING or RICH_TEXT field skips its field writes
   for (const operation of commentWrites) assert.equal(statuses[`api ${operation}`], "ok", operation);
 });
 
-// The MCP section runs the built server in process, so these tests build both packages once.
 let liveBuilds;
 function runFakeMcpSweep(options = {}) {
   liveBuilds ??= ["sdk", "mcp-server"].map(prefix => execFileSync("npm", ["--prefix", prefix, "run", "build"], { cwd: root, stdio: "pipe" }));
@@ -500,7 +497,6 @@ test("the MCP sweep reads board fields, field values and comment updatedAt from 
   ]) {
     assert.equal(statuses[`mcp ${operation}`], "ok", operation);
   }
-  // The only check the MCP surface cannot make: its void tools return an ok receipt, never the response body.
   assert.deepEqual(
     operations.filter(entry => entry.status === "SKIP_UNSUPPORTED")
       .map(({ surface, operation, surfaceDiscardsVoidBody }) => ({ surface, operation, surfaceDiscardsVoidBody })),

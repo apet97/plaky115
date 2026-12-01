@@ -105,9 +105,6 @@ try {
       "void board; void user;",
     ].join("\n"),
   );
-  // The published declarations are checked too (no skipLibCheck), as a strict
-  // consumer would compile them: in a browser-style project with the DOM lib
-  // under each module resolution, and in a Node-only project without it.
   const web = { lib: ["ES2022", "DOM", "DOM.Iterable"], types: [] };
   const typeChecks = [
     { name: "node16", module: "Node16", moduleResolution: "Node16", ...web },

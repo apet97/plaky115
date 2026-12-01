@@ -44,7 +44,6 @@ test("SEP-2640 serves both manifests and their verified reference files", async 
     assert.deepEqual(await skills.get(skill.uri), { skill, ttlMs: 300_000, cacheScope: "public" });
     const manifest = await skills.read(skill);
     assert.deepEqual(manifest.frontmatter, { name, description: spec.description });
-    // Both skills say that results are compact and how to get the payload back.
     assert.match(manifest.text, /compact by default/i, name);
     assert.match(manifest.text, /includeRaw: true/, name);
     if (name === "plaky-workspace-discovery") assert.match(manifest.text, /rawOmitted: true[^.]*\. Retry a list with a smaller pageSize/);

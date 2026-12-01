@@ -89,7 +89,6 @@ test("scopes, hints and confirmation are bound to the HTTP method, as in the met
     validateOperationMetadata(metadata([{ ...operation("fixture"), ...accepted }]));
   }
   const cases = [
-    // The three a hand-edited file could use to generate an unguarded surface.
     [{ ...removal, scopes: ["read"] }, /operation fixture at scopes: a mutation requires the write scope without the read scope/],
     [{ ...write, readOnly: true }, /operation fixture at readOnly: must be true exactly for GET operations/],
     [{ ...removal, confirmation: "none" }, /operation fixture at confirmation: must be destructive exactly when the destructive scope is present/],
@@ -114,7 +113,6 @@ test("scopes, hints and confirmation are bound to the HTTP method, as in the met
   for (const [changes, message] of cases) {
     assert.throws(() => validateOperationMetadata(metadata([{ ...operation("fixture"), ...changes }])), message, JSON.stringify(changes));
   }
-  // The accepted file, with one fact changed at a time, fails the same way.
   const accepted = JSON.parse(readFileSync(join(root, "openapi/plaky115-operation-metadata.json"), "utf8"));
   for (const [operationId, changes, message] of [
     ["deleteItem", { scopes: ["read"] }, /operation deleteItem at scopes/],
@@ -147,7 +145,6 @@ test("a metadata file is loaded only when it holds exactly the expected operatio
   })), /metadata at operations: 36 operations do not match the expected inventory of 35; unexpected GET \/v1\/public\/spaces-again listSpacesAgain/);
   assert.throws(await load((operations) => { operations.find((entry) => entry.operationId === "getItem").path = "/v1/public/items/{itemId}"; }),
     /missing GET .* getItem; unexpected GET \/v1\/public\/items\/\{itemId\} getItem/);
-  // Without the inventory file there is nothing to hold the metadata to, so loading stops.
   await rm(join(directory, "openapi/plaky115-expected-operations.json"));
   assert.throws(await load(() => {}), /plaky115-expected-operations\.json/);
   await rm(directory, { recursive: true, force: true });

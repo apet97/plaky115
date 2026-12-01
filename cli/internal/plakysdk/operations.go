@@ -212,7 +212,6 @@ type ListItemGroupsOptions struct {
 	PageSize int
 }
 
-// CreateItemGroupBody states the request-body constraints of createItemGroup.
 var CreateItemGroupBody = BodySchema{Required: true, Fields: []BodyField{
 	{Name: "title", Required: true, Kind: BodyString, MinLength: 1, MaxLength: 255},
 	{Name: "color", Required: true, Kind: BodyString},
@@ -299,7 +298,6 @@ type GetItemGroupOptions struct {
 	ItemGroupId string
 }
 
-// UpdateItemGroupBody states the request-body constraints of updateItemGroup.
 var UpdateItemGroupBody = BodySchema{Required: true, Fields: []BodyField{
 	{Name: "title", Required: true, Kind: BodyString, MinLength: 1, MaxLength: 255},
 	{Name: "ranking", Required: true, Kind: BodyString, MinLength: 1},
@@ -439,7 +437,6 @@ type ListItemsOptions struct {
 	PageSize          int
 }
 
-// CreateItemBody states the request-body constraints of createItem.
 var CreateItemBody = BodySchema{Required: true, Fields: []BodyField{
 	{Name: "groupId", Kind: BodyID},
 	{Name: "parentId", Kind: BodyID},
@@ -577,7 +574,6 @@ type ListItemCommentsOptions struct {
 	ItemId  string
 }
 
-// CreateItemCommentBody states the request-body constraints of createItemComment.
 var CreateItemCommentBody = BodySchema{Required: true, Fields: []BodyField{
 	{Name: "text", Required: true, Kind: BodyString, MinLength: 1},
 	{Name: "repliesToId", Kind: BodyID},
@@ -647,7 +643,6 @@ type DeleteItemCommentOptions struct {
 	ItemCommentId string
 }
 
-// UpdateItemCommentBody states the request-body constraints of updateItemComment.
 var UpdateItemCommentBody = BodySchema{Required: true, Fields: []BodyField{
 	{Name: "text", Required: true, Kind: BodyString, MinLength: 1},
 	{Name: "repliesToId", Kind: BodyID},
@@ -696,7 +691,6 @@ type UpdateItemCommentOptions struct {
 	IdempotencyKey string
 }
 
-// ReplaceCommentReactionsBody states the request-body constraints of replaceCommentReactions.
 var ReplaceCommentReactionsBody = BodySchema{Required: true, Fields: []BodyField{
 	{Name: "reactions", Required: true},
 }}
@@ -741,7 +735,6 @@ type ReplaceCommentReactionsOptions struct {
 	IdempotencyKey string
 }
 
-// UpdateItemFieldsBody states the request-body constraints of updateItemFields.
 var UpdateItemFieldsBody = BodySchema{Required: true}
 
 func (c *Client) UpdateItemFields(ctx context.Context, opts UpdateItemFieldsOptions) (any, error) {
@@ -783,7 +776,6 @@ type UpdateItemFieldsOptions struct {
 	IdempotencyKey string
 }
 
-// UpdateItemFieldBody states the request-body constraints of updateItemField.
 var UpdateItemFieldBody = BodySchema{Required: true, Fields: []BodyField{
 	{Name: "value", Required: true},
 }}
@@ -949,7 +941,6 @@ type GetItemFileOptions struct {
 	ItemFileId string
 }
 
-// UpdateItemFileBody states the request-body constraints of updateItemFile.
 var UpdateItemFileBody = BodySchema{Required: true, Fields: []BodyField{
 	{Name: "name", Required: true, Kind: BodyString, MinLength: 1, MaxLength: 255, FileName: true},
 }}
@@ -1026,7 +1017,6 @@ type GetItemFileDownloadOptions struct {
 	ItemFileId string
 }
 
-// MoveItemToGroupBody states the request-body constraints of moveItemToGroup.
 var MoveItemToGroupBody = BodySchema{Required: true, Fields: []BodyField{
 	{Name: "itemGroupId", Required: true, Kind: BodyID},
 }}
@@ -1164,7 +1154,6 @@ type GetSubscriptionsOptions struct {
 	ItemId  string
 }
 
-// OverrideSubscriptionsBody states the request-body constraints of overrideSubscriptions.
 var OverrideSubscriptionsBody = BodySchema{Required: true, Fields: []BodyField{
 	{Name: "userIds", Required: true, Kind: BodyIDArray},
 	{Name: "teamIds", Required: true, Kind: BodyIDArray},

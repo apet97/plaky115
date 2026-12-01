@@ -494,8 +494,6 @@ actions:
         scopes: [write]
         readOnlyHint: false
         destructiveHint: true
-        # Live-observed 2026-11-29: three updates with the same text each changed the
-        # comment's updatedAt and no other property.
         idempotentHint: false
         openWorldHint: true
 
@@ -899,8 +897,6 @@ actions:
         scopes: [write]
         readOnlyHint: false
         destructiveHint: true
-        # Live-observed 2026-11-29: every call changed the item's ranking, including a repeat
-        # of the same call and a move to the group the item was already in.
         idempotentHint: false
         openWorldHint: true
 
@@ -959,16 +955,10 @@ actions:
     update:
       required: [title, ranking, color]
 
-  # Toolkit policy, stricter than the API. Live-observed 2026-11-29: {} returns 200 and
-  # clears the stored value. Requiring the key keeps a mistyped body from doing that;
-  # {"value": null} remains the explicit way to clear.
   - target: $.components.schemas["FieldValueChangeRequest"]
     update:
       required: [value]
 
-  # Toolkit policy, stricter than the API. Live-observed 2026-11-29: an omitted array
-  # behaves as an empty one, so {} removes every subscriber. Requiring both keys makes
-  # that an explicit choice; empty arrays are still accepted.
   - target: $.components.schemas["ItemSubscriptionRequest"]
     update:
       required: [userIds, teamIds]
@@ -983,8 +973,6 @@ actions:
         maxUtf8Bytes: 255
         evidence: conservative-local-policy
 
-  # A stored name is what a client later saves a download under, so a rename
-  # follows the upload file-name rule.
   - target: $.paths["/v1/public/spaces/{spaceId}/boards/{boardId}/items/{itemId}/files/{itemFileId}"].put
     update:
       x-plaky115-file-name-properties: [name]
@@ -1154,23 +1142,16 @@ actions:
     update:
       type: [array, "null"]
 
-  # Toolkit policy, stricter than the API. Live-observed 2026-11-29: the API accepted
-  # an empty text on create and on update, and a whitespace-only text on update.
   - target: $.components.schemas["CommentRequest"].properties["text"]
     update: { type: string, minLength: 1 }
   - target: $.components.schemas["CommentResponse"].properties["content"]
     update: { type: string }
-  # Live-observed 2026-11-29: a comment that was never edited returns updatedAt null.
   - target: $.components.schemas["CommentResponse"].properties["updatedAt"]
     update:
       type: [string, "null"]
-  # Live-observed 2026-11-29: a file uploaded without a description returns description null.
   - target: $.components.schemas["ItemFileResponse"].properties["description"]
     update:
       type: [string, "null"]
-  # Live-observed 2026-11-29: item responses report DEPENDENCY fields, which the
-  # board-side ItemAttributeDefinition type already lists. Their values are not
-  # writable through the public API and the value schema is left as documented.
   - target: $.components.schemas["ItemFieldResponse"].properties["type"]
     update:
       enum: [STRING, NUMBER, DATE_TIME, STATUS, TAG, PERSON, RICH_TEXT, TIMELINE, LINK, DEPENDENCY]

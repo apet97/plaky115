@@ -199,8 +199,6 @@ function classifyToolError(
   const attempted = state?.attempted === true;
   if (error instanceof PlakyPartialMutationError || error instanceof McpMutationAttemptError) {
     const detail: McpToolError = { category: "plaky", name: error.name, message: redact(error.message), retryable: false };
-    // A batch stops at its first failure, so the API error that stopped it belongs to the one receipt that is
-    // neither completed nor planned. The receipts themselves are delivered unchanged.
     return error instanceof PlakyPartialMutationError && error.cause instanceof PlakyApiError
       ? withApiDetails(error.cause, detail, state)
       : withAttemptDetails(detail, state);
@@ -288,7 +286,6 @@ const MAX_ERROR_VIOLATIONS = 8;
 const MAX_VIOLATION_FIELD_LENGTH = 128;
 const MAX_VIOLATION_MESSAGE_LENGTH = 256;
 
-// The upstream body is untrusted: keep only the two documented string keys, redacted and bounded.
 function apiViolations(value: unknown): McpToolErrorViolation[] {
   const violations: McpToolErrorViolation[] = [];
   if (!Array.isArray(value)) return violations;
@@ -307,8 +304,6 @@ function apiViolations(value: unknown): McpToolErrorViolation[] {
 function withAttemptDetails(detail: McpToolError, state: McpAttemptSnapshot | undefined): McpToolError {
   detail.message = redact(detail.message).slice(0, 2048);
   detail.name = redactEnvelopeValue(detail.name).slice(0, 128);
-  // A detail with an HTTP status describes a response, and its code is the API's. Without one, the code and
-  // path are constants of a refusal made here.
   const own = detail.status === undefined ? redactEnvelopeValue : redact;
   if (detail.path) detail.path = own(detail.path).slice(0, 256);
   if (detail.requestId) detail.requestId = redact(detail.requestId).slice(0, 128);

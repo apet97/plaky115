@@ -31,7 +31,6 @@ func TestOpenUploadRejectsFIFOWithoutBlocking(t *testing.T) {
 			t.Fatalf("err = %v", err)
 		}
 	case <-time.After(time.Second):
-		// Opening the write end releases the blocked open so the goroutine ends.
 		if writer, err := os.OpenFile(path, os.O_WRONLY|syscall.O_NONBLOCK, 0); err == nil {
 			writer.Close()
 		}

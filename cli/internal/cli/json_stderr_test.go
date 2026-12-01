@@ -15,9 +15,6 @@ const (
 	apiKeyWarningJSON = `{"warning":{"category":"deprecated","flag":"--api-key","message":"--api-key exposes credentials through argv; prefer PLAKY115_API_KEY or --api-key-stdin"}}` + "\n"
 )
 
-// Under --json every line on stderr is one JSON object: the deprecation
-// warning for --api-key is an object with the single key "warning", printed
-// before the result, and an error is an object with the single key "error".
 func TestEveryStderrLineUnderJSONIsOneJSONObject(t *testing.T) {
 	batch := filepath.Join(t.TempDir(), "batch.json")
 	if err := os.WriteFile(batch, []byte(`[{"spaceId":1,"boardId":2,"itemId":3,"body":{}}]`), 0600); err != nil {
@@ -73,7 +70,6 @@ func TestEveryStderrLineUnderJSONIsOneJSONObject(t *testing.T) {
 	}
 }
 
-// Without --json the warning stays the text line it was.
 func TestTheAPIKeyWarningIsATextLineWithoutJSON(t *testing.T) {
 	for _, args := range [][]string{{"--api-key", "ci-stub", "doctor"}, {"--json=false", "--api-key", "ci-stub", "doctor"}} {
 		useWorkflowTransport(t, func(*http.Request) (*http.Response, error) { return workflowResponse(200, "{}"), nil })

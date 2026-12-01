@@ -11,8 +11,6 @@ import (
 	"strings"
 )
 
-// itemResponseColumns are the top-level columns every export has: the
-// ItemResponse keys other than fields, whose entries are the per-field columns.
 var itemResponseColumns = []string{
 	"archived", "board", "commentCount", "createdAt", "createdBy", "deleted", "deletedAt",
 	"fileCount", "group", "id", "parent", "ranking", "space", "subitems",

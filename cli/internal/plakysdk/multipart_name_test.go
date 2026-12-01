@@ -7,9 +7,6 @@ import (
 	"testing"
 )
 
-// A multipart file name is written the way fetch writes it: raw UTF-8 in a
-// quoted filename, with a double quote, CR and LF percent-encoded. RFC 7578
-// section 4.2 rules out the filename* form mime.FormatMediaType produces.
 func TestMultipartFileNameIsWrittenInTheFormFetchSends(t *testing.T) {
 	for name, want := range map[string]string{
 		"report.pdf":      `form-data; name="file"; filename="report.pdf"`,

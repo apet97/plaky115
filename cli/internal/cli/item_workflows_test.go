@@ -44,7 +44,6 @@ func TestCuratedItemCommandsOnWire(t *testing.T) {
 		{"items-override-subscriptions", "PUT", item + "/subscriptions", `{"teamIds":[],"userIds":[0,9223372036854775807]}`, "once", []string{"--item-id", "3", "--user-id", "0", "--user-id", "9223372036854775807", "--idempotency-key", "once", "--confirm"}},
 		{"items-override-subscriptions", "PUT", item + "/subscriptions", `{"teamIds":[5,6],"userIds":[]}`, "", []string{"--item-id", "3", "--team-id", "5", "--team-id", "6", "--confirm"}},
 		{"items-override-subscriptions", "PUT", item + "/subscriptions", `{"teamIds":[],"userIds":[]}`, "", []string{"--item-id", "3", "--clear", "--confirm"}},
-		// Duplicates and order are the caller's, as for a raw body.
 		{"items-override-subscriptions", "PUT", item + "/subscriptions", `{"teamIds":[9007199254740993],"userIds":[7,5,5]}`, "", []string{"--item-id", "3", "--user-id", "7", "--user-id", "5", "--user-id", "5", "--team-id", "9007199254740993", "--confirm"}},
 		{"items-create-simple", "POST", strings.TrimSuffix(item, "/3"), `{"subscribedTeamIds":[7],"subscribedUserIds":[9223372036854775807,4],"title":"hello"}`, "", []string{"--title", "hello", "--subscribed-team-id", "7", "--subscribed-user-id", "9223372036854775807", "--subscribed-user-id", "4"}},
 		{"items-create-simple", "POST", strings.TrimSuffix(item, "/3"), `{"subscribedUserIds":[1],"title":"hello"}`, "", []string{"--title", "hello", "--subscribed-user-id", "1"}},
@@ -347,11 +346,6 @@ func TestBulkSetupFailurePrecedesDispatch(t *testing.T) {
 	}
 }
 
-// A --dry-run plan describes the request execution would send, so a body the
-// operation's schema refuses fails the preview exactly as it fails execution:
-// same text, same exit status, no request. The curated flags let through
-// nothing the generated schemas refuse today, so each case installs a schema
-// that refuses the command's body.
 func TestCuratedDryRunFailsWhereExecutionFails(t *testing.T) {
 	batch := filepath.Join(t.TempDir(), "batch.json")
 	if err := os.WriteFile(batch, []byte(`[{"spaceId":1,"boardId":2,"itemId":3,"body":{"name":"n"}}]`), 0600); err != nil {
@@ -359,10 +353,8 @@ func TestCuratedDryRunFailsWhereExecutionFails(t *testing.T) {
 	}
 	item := []string{"--space-id", "1", "--board-id", "2", "--item-id", "3"}
 	for _, test := range []struct {
-		schema *plakysdk.BodySchema
-		args   []string
-		// wantBody is the body the generated schema lets through, as both
-		// the plan and the request state it.
+		schema   *plakysdk.BodySchema
+		args     []string
 		wantBody string
 	}{
 		{&plakysdk.CreateItemBody, []string{"items-create-simple", "--space-id", "1", "--board-id", "2", "--title", "t", "--subscribed-user-id", "5"}, `{"subscribedUserIds":[5],"title":"t"}`},
@@ -407,7 +399,6 @@ func TestCuratedDryRunFailsWhereExecutionFails(t *testing.T) {
 			t.Cleanup(func() { *test.schema = generated })
 			code, stdout, stderr := run()
 			dryCode, dryStdout, dryStderr := run("--dry-run")
-			// The bulk report quotes the refusal inside a JSON string.
 			if code != ExitError || !strings.Contains(strings.ReplaceAll(stdout+stderr, `\"`, `"`), `JSON body property "probe" is required`) || rec.calls.Load() != 0 {
 				t.Fatalf("execution: exit %d, %d request(s), stdout %s, stderr %s", code, rec.calls.Load(), stdout, stderr)
 			}

@@ -18,9 +18,6 @@ const options = {
 const jsonOperations = metadata.operations.filter((operation) => operation.request.kind === "json");
 const board = { spaceId: "1", boardId: "2" };
 
-// The tool call travels as JSON text, as it does from a real client. Each [marker, literal] pair puts a
-// spelling into that text which no JavaScript value serializes to: an own "__proto__" key, or a number
-// literal the parser cannot read exactly.
 async function harness(t, reply = () => Response.json({ id: 3, fields: [] })) {
   const upstream = [];
   t.mock.method(globalThis, "fetch", async (input, init) => {
@@ -227,9 +224,6 @@ test("a write response without its created ID, or with a non-array in an array p
   }
 });
 
-// The check runs on every JSON body before its schema, so its own cost must not grow with the paths it would
-// report. It is run in a child process with a heap a few times the size of the parsed body: a check that keeps a
-// path per element, or copies the path at each level, exhausts that heap or the time allowed.
 test("the exact-body check on a wide, deep or deep and wide body costs no more than reading it", { timeout: 60_000 }, async () => {
   const module = new URL("../esm/runtime/exact-json.js", import.meta.url).href;
   const shapes = {
@@ -264,8 +258,6 @@ test("the exact-body check reports the first eight findings in document order wi
   assert.deepEqual(root, [[]]);
 });
 
-// Every array the caller supplies whose length no schema limits, filled with elements it refuses up to the default
-// request size. The whole call runs in a child process with a 256 MB heap, which an issue per element exhausts.
 test("an array of elements the tool refuses is refused with at most eight of them reported, whatever its length", { timeout: 120_000 }, async () => {
   const at = '"spaceId":1,"boardId":2';
   const plan = (workflowId, input) => ["plaky_plan_mutation", `{"workflowId":"${workflowId}","input":{${at},${input}}}`];
@@ -314,7 +306,6 @@ test("a bounded array reports bad elements at their own index and leaves good on
   assert.deepEqual(issues(Array(21).fill(good)), [""]);
   for (const value of [undefined, null, "text", {}, { 0: good, length: 1 }]) assert.deepEqual(issues(value), [""], String(value));
   assert.deepEqual(z.toJSONSchema(schema, { io: "input" }), z.toJSONSchema(z.array(z.strictObject({ name: z.string().min(1) })).max(20), { io: "input" }));
-  // As a property it is published as the plain array is, and required where that is.
   const published = wrap => {
     const array = () => wrap(z.array(z.string()).max(3));
     return z.toJSONSchema(z.strictObject({ plain: array(), described: array().describe("d"), transformed: array().transform(value => value).describe("d"), optional: array().optional() }), { io: "input" });

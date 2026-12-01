@@ -9,8 +9,6 @@ import (
 	"github.com/apet97/plaky115-cli/internal/plakysdk"
 )
 
-// FormatError and PrintError redact by key shape. A command and RunContext use
-// the errorPrinter of their run, which also knows the configured key.
 func FormatError(err error) string { return errorPrinter{}.format(err) }
 
 func PrintError(w io.Writer, err error, asJSON bool) {
@@ -24,9 +22,6 @@ func PrintError(w io.Writer, err error, asJSON bool) {
 	fmt.Fprintln(w, FormatError(err))
 }
 
-// errorPrinter presents errors with the configured key removed. The client
-// removes it from what a response contributes; an error the CLI builds itself
-// can quote it too, from the caller's input or from a response.
 type errorPrinter struct{ redactor plakysdk.Redactor }
 
 func (p errorPrinter) format(err error) string {
@@ -36,9 +31,6 @@ func (p errorPrinter) format(err error) string {
 	return p.redactor.SafeErrorText(err.Error())
 }
 
-// printJSON writes the error envelope. writeSent and uncertain describe the
-// single write of the failed command: once it was handed to the HTTP client the
-// envelope states attempted and whether it may have been applied.
 func (p errorPrinter) printJSON(w io.Writer, err error, writeSent, uncertain bool) {
 	envelope := map[string]any{"message": p.format(err)}
 	if writeSent {
@@ -55,7 +47,6 @@ func (p errorPrinter) printJSON(w io.Writer, err error, writeSent, uncertain boo
 		if apiErr.RequestID != "" {
 			envelope["requestId"] = p.redactor.SafeErrorText(apiErr.RequestID)
 		}
-		// The API's own error fields.
 		if apiErr.Code != nil {
 			envelope["code"] = *apiErr.Code
 		}
@@ -101,8 +92,6 @@ func (p errorPrinter) printJSON(w io.Writer, err error, writeSent, uncertain boo
 		envelope["category"] = "partial"
 		envelope["incomplete"] = partial.Incomplete
 		envelope["total"] = partial.Total
-		// Derived from the report rows: whether any entry's write was sent,
-		// and whether any sent entry has no confirmed outcome.
 		envelope["attempted"] = partial.Attempted > 0
 		envelope["mayHaveCommitted"] = partial.uncertain()
 	}

@@ -48,7 +48,6 @@ async function main(): Promise<void> {
     throw new UsageError("--port must be an integer between 0 and 65535.");
   }
   const maxBodyBytes = values["max-body-bytes"];
-  // Canonical decimal only, and short enough that Number() is exact before the range check.
   if (maxBodyBytes !== undefined && (!/^[1-9]\d{0,7}$/.test(maxBodyBytes) || Number(maxBodyBytes) > MAX_MCP_HTTP_BODY_BYTES)) {
     throw new UsageError(`--max-body-bytes must be an integer between 1 and ${MAX_MCP_HTTP_BODY_BYTES}.`);
   }

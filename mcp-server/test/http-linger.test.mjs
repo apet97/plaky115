@@ -1,5 +1,3 @@
-// How a connection closes whose caller is still sending behind the response it is owed.
-// The trace for the receipt itself is in formal-http.test.mjs.
 import assert from "node:assert/strict";
 import { subscribe, unsubscribe } from "node:diagnostics_channel";
 import { createServer } from "node:http";
@@ -21,7 +19,6 @@ const body = JSON.stringify({
     _meta: { "io.modelcontextprotocol/protocolVersion": revision, "io.modelcontextprotocol/clientInfo": { name: "linger", version: "1" }, "io.modelcontextprotocol/clientCapabilities": {} },
   },
 });
-// A loop with a deadline of its own: one that never ends would outlive the time limit of its test.
 const until = async (predicate, step = () => turns(1)) => {
   for (const started = performance.now(); !predicate(); await step()) {
     if (performance.now() - started > 20_000) throw new Error(`still waiting for ${predicate}`);
@@ -29,7 +26,6 @@ const until = async (predicate, step = () => turns(1)) => {
 };
 const turns = async count => { for (let turn = 0; turn < count; turn++) await new Promise(resolve => setImmediate(resolve)); };
 
-// An upstream that answers each write when told to, and a listener in front of it.
 async function fixture(t, extra = {}) {
   const held = [];
   const upstream = createServer((req, res) => { req.resume().on("end", () => held.push(() => res.writeHead(201, { "content-type": "application/json" }).end('{"id":77}'))); });
@@ -52,7 +48,6 @@ async function fixture(t, extra = {}) {
   };
 }
 
-// A client that keeps its own side open when the server ends the other, as a caller that is still sending does.
 function client(t, server, { allowHalfOpen = true } = {}) {
   const socket = connect({ port: server.port, host: "127.0.0.1", allowHalfOpen });
   const state = { socket, text: "", ended: false, closed: false };
@@ -65,14 +60,12 @@ function client(t, server, { allowHalfOpen = true } = {}) {
 }
 
 const block = Buffer.alloc(MiB, "x");
-// Resolves when the socket takes more, or will not.
 const push = socket => new Promise(resolve => {
   if (socket.write(block) || socket.destroyed) return setImmediate(resolve);
   const done = () => { socket.off("drain", done).off("close", done); resolve(); };
   socket.on("drain", done).on("close", done);
 });
 const timers = () => process.getActiveResourcesInfo().filter(kind => kind === "Timeout").length;
-// Takes the timers of the discard bounds and no other: fetch has timers of its own, which must not be held.
 function boundTimers(t) {
   const set = globalThis.setTimeout;
   const held = [];
@@ -85,7 +78,6 @@ function boundTimers(t) {
   });
   return held;
 }
-// The listener's side of each connection that is accepted from now on.
 function accepted(t) {
   const sockets = [];
   const note = ({ socket }) => sockets.push(socket);
@@ -206,7 +198,6 @@ for (const [label, rest] of Object.entries(behind)) {
   });
 }
 
-// What is answered before it is admitted holds no connection open, whatever the connection carried before.
 for (const [label, make] of Object.entries({
   "an expectation": head => head(64 * MiB).replace("\r\n\r\n", "\r\nexpect: something\r\n\r\n"),
   "a wrong bearer": head => head(64 * MiB, `${token}x`),
@@ -231,7 +222,6 @@ for (const [label, make] of Object.entries({
   });
 }
 
-// Nothing behind the end of a connection is parsed. A CONNECT that is parsed destroys the socket with the receipt.
 for (const [label, rest] of Object.entries({ "a CONNECT": () => "CONNECT x:1 HTTP/1.1\r\nhost: x\r\n\r\n", "a whole write": (_head, call) => call, ...behind })) {
   test(`${label} that arrives after the listener ended an idle connection changes nothing`, { timeout: 30_000 }, async t => {
     const { server, head, call, dispatched, answer, unanswered } = await fixture(t);
@@ -241,7 +231,6 @@ for (const [label, rest] of Object.entries({ "a CONNECT": () => "CONNECT x:1 HTT
     await dispatched();
     answer();
     await until(() => /"completed"/.test(caller.text));
-    // What the idle timer of node:http does.
     sockets[0].emit("timeout");
     await until(() => caller.ended);
     const { bytesRead } = sockets[0];
@@ -264,7 +253,6 @@ test("a request that ran out of time behind a call in flight gets no answer when
   caller.socket.write(call.slice(0, 20));
   await until(() => sockets[0].bytesRead === call.length + 20);
   await turns(5);
-  // What node:http does when the headers are late.
   sockets[0].server.emit("clientError", Object.assign(new Error("late"), { code: "ERR_HTTP_REQUEST_TIMEOUT" }), sockets[0]);
   caller.socket.write(call.slice(20));
   await until(() => sockets[0].bytesRead === 2 * call.length);
@@ -310,7 +298,6 @@ test("the body of a refused request and what follows it share the time bound", {
   assert.equal(caller.closed, true);
 });
 
-// A timer that fires late leaves less than no time, which is no reason to warn.
 test("a refused body that is cut at the time bound leaves no time for what follows it", { timeout: 30_000 }, async t => {
   const { server, head } = await fixture(t);
   const bounds = boundTimers(t);
@@ -347,7 +334,6 @@ for (const [label, text] of Object.entries({
     const sockets = accepted(t);
     const caller = client(t, server);
     await until(() => sockets.length === 1);
-    // The end of this side never leaves.
     sockets[0].end = () => sockets[0];
     const bounds = boundTimers(t);
     caller.socket.write(text);
@@ -359,8 +345,6 @@ for (const [label, text] of Object.entries({
   });
 }
 
-// What a caller can still send behind the response of a write that it has not read: a prefix and a unit that is
-// repeated. The listener decides on the prefix and goes on receiving the unit.
 const matrix = {
   "nothing": () => ["", ""],
   "nothing at first, then bytes that are no request": () => ["", "q"],
@@ -379,7 +363,6 @@ const matrix = {
   "a CONNECT": () => ["CONNECT x:1 HTTP/1.1\r\nhost: x\r\n\r\n", " "],
   "an upgrade": head => [head({ "content-length": 4 * MiB, connection: "upgrade", upgrade: "websocket" }), " "],
 };
-// The cells that may lose the receipt, each with its reason. Every other cell reads it.
 const later = "a later request is served on its own, and one that is not admitted, or not yet, holds no connection open";
 const leaves = "a CONNECT counts as a caller that has left";
 const exceptions = new Map([
@@ -390,7 +373,6 @@ const exceptions = new Map([
   ["a CONNECT / before / keep-alive", leaves],
   ["a CONNECT / after / keep-alive", leaves],
 ]);
-// Node's own idle timer for a connection, which closes one this much later than `keepAliveTimeout` at the latest.
 const longerThanIdle = 7_000;
 
 const pause = milliseconds => new Promise(resolve => setTimeout(resolve, milliseconds));
@@ -454,7 +436,6 @@ test("a caller that still sends behind the response of a write reads it, but for
   for (const [index, cell] of cells.entries()) cell.id = index + 1;
   const lost = [];
   const name = ({ kind, when, connection, responseMode, idle }) => `${kind} / ${when} / ${connection} / ${responseMode} / ${idle}`;
-  // The cells that wait run side by side with the others, a few at a time.
   const queue = async some => { for (const cell of some) if (!await run(cell)) lost.push(cell); };
   const quick = cells.filter(cell => cell.idle === 0);
   const slow = cells.filter(cell => cell.idle !== 0);
@@ -463,7 +444,6 @@ test("a caller that still sends behind the response of a write reads it, but for
     ...Array.from({ length: 16 }, (_, lane) => queue(slow.filter((_cell, index) => index % 16 === lane))),
   ]);
   assert.deepEqual(lost.filter(({ kind, when, connection }) => !exceptions.has(`${kind} / ${when} / ${connection}`)).map(name), []);
-  // Nothing behind a write was dispatched, and no write twice.
   assert.deepEqual(cells.map(({ id }) => dispatched.get(String(id))?.length), cells.map(() => 1));
   assert.equal(dispatched.size, cells.length);
 });

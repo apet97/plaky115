@@ -196,25 +196,6 @@ function withoutRaw(options: McpRespondOptions): McpRespondOptions {
   return options.includeRaw === true ? { ...options, includeRaw: false } : options;
 }
 
-// The words the server itself writes in a result: the property names and enum
-// values of its envelope. A configured key that equals one of them, or occurs
-// inside one, would otherwise rename `receipts` or replace a receipt's
-// `status`, and the outcome of a completed write could not be read. A string
-// that is exactly one of these words in its own position is the server's
-// constant and says nothing about the key, so it is left as it is. Everything
-// else is redacted as before: free text, an ID equal to the key, and a listed
-// word in the other position.
-//
-// The same holds for what the server writes inside a receipt and an error from
-// its own code: an operation ID, the property name of a target ID, the name of
-// an error class, and the code and path of its own refusals. What the caller
-// or the API supplies is never listed: a target ID's value, a message, an API
-// error code and an unknown workflow ID are searched for the key as before.
-//
-// The compiler holds the receipt and error words to their types: a new field
-// or enum value fails the build until it is listed. test/redaction.test.mjs
-// holds the rest to every tool's output schema, the operation metadata and
-// the error classes.
 const present = true;
 const errorEnvelope = { error: present } satisfies Record<keyof McpToolErrorEnvelope, true>;
 const toolError = {
@@ -240,44 +221,35 @@ const uploadCode = {
   "invalid-filename": present, "invalid-media-type": present, "invalid-base64": present, "upload-too-large": present,
   "invalid-limit": present,
 } satisfies Record<UploadValidationCode, true>;
-// An error the SDK throws is named after its class.
 const sdkErrorNames = Object.values(sdk).flatMap((member) =>
   typeof member === "function" && member.prototype instanceof Error ? [member.name] : []);
 
 export const MCP_ENVELOPE_NAMES: ReadonlySet<string> = new Set([
   ...[errorEnvelope, toolError, violation, receipt, errorSummary].flatMap((words) => Object.keys(words)),
-  // Declared by a tool output schema, or written beside the receipts by a mutation workflow.
   "boards", "complete", "continuation", "data", "destructive", "dryRun", "expiresInSeconds", "fields", "groups", "hasMore", "hits",
   "id", "input", "kind", "matched", "members", "nextPage", "note", "ok", "page", "preview", "raw", "rawOmitted", "reactions",
   "replies", "requiredScopes", "result", "scanned", "score", "teams", "text", "title", "truncated", "url", "users", "workflowId",
   "writeCount",
-  // The property names of target IDs: the path parameters and body ID properties of an operation, and the ID a create returns.
   "spaceId", "boardId", "itemId", "itemGroupId", "itemCommentId", "itemFileId", "itemFieldKey", "teamId", "commentId", "groupId",
   "parentId", "repliesToId",
 ]);
 
 export const MCP_ENVELOPE_VALUES: ReadonlySet<string> = new Set([
   ...[receiptStatus, mutationPhase, errorCategory, scope].flatMap((words) => Object.keys(words)),
-  // The mutation workflow IDs a plan echoes.
   "comments.add", "itemFiles.update", "itemFiles.upload", "itemGroups.create", "itemGroups.update", "items.bulkUpdate", "items.create",
   "items.moveToGroup", "items.overrideSubscriptions", "items.updateFields",
-  // The 35 operation IDs, and the name a refused workflow call is recorded under.
   "listSpaces", "getSpace", "listBoards", "getBoard", "listItemGroups", "createItemGroup", "deleteItemGroup", "getItemGroup",
   "updateItemGroup", "archiveItemGroup", "listItems", "createItem", "deleteItem", "getItem", "listItemComments", "createItemComment",
   "deleteItemComment", "updateItemComment", "replaceCommentReactions", "updateItemFields", "updateItemField", "listItemFiles",
   "uploadItemFile", "deleteItemFile", "getItemFile", "updateItemFile", "getItemFileDownload", "moveItemToGroup", "listSubitems",
   "getSubscriptions", "overrideSubscriptions", "listTeams", "getTeam", "listUsers", "getCurrentUser",
   "executeMutationWorkflow",
-  // Error names: the SDK's classes, the server's own, and the built-in ones a refusal carries.
   ...sdkErrorNames, "McpMutationAttemptError", "McpResponseLimitError", "UsageError", "MutationError", "DownloadError", "ZodError",
   "Error", "TypeError", "RangeError", "SyntaxError",
-  // The codes and paths of refusals made here or in the SDK, never by the API.
   ...Object.keys(uploadCode), "response-too-large", "output-limit", "materialization-limit",
   "fileName", "contentType", "fileBase64", "maxBytes", "file",
 ]);
 
-// For one string in a position where the server usually writes a word of its
-// own: that word is left as it is, and any other text is searched for the key.
 export function redactEnvelopeName(text: string): string {
   return MCP_ENVELOPE_NAMES.has(text) ? text : redact(text);
 }
@@ -288,9 +260,6 @@ export function redactEnvelopeValue(text: string): string {
 
 const ENVELOPE_WORDS = { keepNames: MCP_ENVELOPE_NAMES, keepValues: MCP_ENVELOPE_VALUES };
 
-// The value is redacted as decoded data and serialized afterwards. Redacting
-// the serialized text instead lets a configured key match inside a number or
-// across JSON syntax, which corrupts the result of a write that completed.
 export function serializeForMcp(value: unknown): string {
   const serialized = JSON.stringify(redactRecord(value ?? null, ENVELOPE_WORDS));
   if (utf8ByteLength(serialized) > MAX_MCP_STRUCTURED_BYTES) throw new McpResponseLimitError();

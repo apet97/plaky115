@@ -373,7 +373,6 @@ test("a JSON number that overflows to Infinity is refused unattempted, never pla
   });
   const handler = createPlakyHttpHandler({ ...options, mode: "all" });
   t.after(handler.close);
-  // JSON.parse reads the literal 1e999 as Infinity, so no client-side serializer is involved.
   const call = async (name, args, literal = "1e999") => {
     const { headers, body } = rpc("tools/call", { name, arguments: args });
     const sent = body.replaceAll('"1e999"', literal);
@@ -410,7 +409,6 @@ test("a JSON number that overflows to Infinity is refused unattempted, never pla
   assert.match((await call("plaky_list_items", { ...board, page: "1e999" })).content[0].text, /expected number, received Infinity/);
   assert.deepEqual(writes, []);
 
-  // A finite integer-valued double beyond 2^53 is refused too: JSON cannot have carried it exactly.
   const unsafe = (await call("plaky_update_item_field", field, "1e308")).structuredContent.error;
   assert.deepEqual(unsafe.receipts.map(receipt => [receipt.status, receipt.attempted, receipt.mayHaveCommitted]), [["failed", false, false]]);
   assert.deepEqual(writes, []);
@@ -486,7 +484,6 @@ test("shutdown lets a dispatched write finish and delivers its receipt", { timeo
 test("shutdown does not wait for a listen stream", { timeout: 8000 }, async t => {
   const server = await startPlakyHttpServer({ ...options, host: "127.0.0.1", port: 0 });
   t.after(server.close);
-  // A listen request that asks for nothing is answered and ended at once.
   const listen = rpc("subscriptions/listen", { notifications: { toolsListChanged: true } });
   const stream = Promise.withResolvers();
   const listening = nodeRequest(server.url, { method: "POST", headers: listen.headers }, stream.resolve);
@@ -506,7 +503,6 @@ test("shutdown does not wait for a listen stream", { timeout: 8000 }, async t =>
 test("shutdown aborts a hung write at the grace deadline beside a listen stream", { timeout: 5000 }, async t => {
   const server = await startPlakyHttpServer({ ...options, host: "127.0.0.1", port: 0 });
   t.after(server.close);
-  // A listen request that asks for nothing is answered and ended at once.
   const listen = rpc("subscriptions/listen", { notifications: { toolsListChanged: true } });
   const stream = Promise.withResolvers();
   const listening = nodeRequest(server.url, { method: "POST", headers: listen.headers }, stream.resolve);
@@ -544,8 +540,6 @@ test("shutdown aborts a hung write at the grace deadline beside a listen stream"
   assert.equal(calls.length, 1);
 });
 
-// One connection, several requests. These use a fixture Plaky upstream and raw sockets, because an HTTP client
-// library neither pipelines nor writes the next request in the same tick as the previous response's last byte.
 const createdItem = { status: 201, body: { id: "7" } };
 const itemsPath = "POST /v1/public/spaces/1/boards/2/items";
 const itemWrite = rpc("tools/call", { name: "plaky_create_item", arguments: { spaceId: "1", boardId: "2", body: {} } });
@@ -668,12 +662,10 @@ test("a write pipelined behind a response that closes the connection sends no Pl
     return value === token ? { token: value, clientId: "fixture", scopes: [] } : undefined;
   } });
   const { server } = fixture;
-  // The first exchange also opens the pooled upstream connection, so a later dispatch reaches the fixture at once.
   await writeOnNewConnection(t, server);
   const expected = [itemsPath];
   for (const [label, first, status] of [
     ["chunked body over the limit, admitted slowly", overLimitChunked(server, itemWrite), 413],
-    // The listener answers, then discards this upload and refuses the write it parses behind it.
     ["declared body over the limit, write in a later read", rawRequest(server, itemWrite, { "content-length": 200000 }, "x".repeat(200000)), 413],
     ["unsupported Expect", rawRequest(server, itemWrite, { expect: "fixture" }), 417],
   ]) {
@@ -709,7 +701,6 @@ test("a dispatched write keeps its receipt when another request is pipelined beh
     socket.write(write + second);
     await fixture.arrival(dispatched++);
     hold.resolve();
-    // The listener closes the connection itself, well inside the 5 second keep-alive timeout.
     const responses = await Promise.race([closed, delay(2000, undefined, { ref: false })]);
     assert.ok(responses, `${label}: the connection was left open`);
     const [first, ...rest] = responses;
@@ -753,7 +744,6 @@ test("sequential keep-alive requests on one connection are all served", { timeou
   const calls = Array.from({ length: 40 }, (_, index) => index % 2 === 0 ? spaceRead : itemWrite);
   const finished = Promise.withResolvers();
   const responses = [];
-  // Each next request is written in the same tick as the previous response's last byte arrives.
   const { socket, closed } = rawConnection(t, server, response => {
     responses.push(response);
     if (responses.length < calls.length) socket.write(rawRequest(server, calls[responses.length]));

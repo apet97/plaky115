@@ -1,7 +1,3 @@
-// Coupled traces for the MutationReceipts model: a body the SDK cannot send as its caller wrote it is refused in
-// FailedBeforeSend, ahead of the request interceptor, the dispatch callback and fetch (NoAttemptBeforeSend), and a
-// batch that holds one keeps its completed prefix (CompletedPrefixPreserved).
-// scripts/verify-formal.mjs binds these exact titles.
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { bulkUpdateItems, PlakyClient, PlakyPartialMutationError } from "../esm/index.js";
@@ -13,7 +9,6 @@ const lone = "a\ud800b";
 const sparse = [1];
 sparse[2] = 3;
 
-// A client that counts what a write reaches: the request interceptor, the dispatch callback and fetch.
 function observed(extra = {}) {
   const seen = { intercepted: 0, dispatched: 0, sent: [] };
   const client = new PlakyClient({
@@ -29,7 +24,6 @@ function observed(extra = {}) {
   return { client, seen, options: { onBeforeDispatch() { seen.dispatched++; } } };
 }
 
-// Values JSON would send as null, or that another encoder would send as different text.
 const unsendable = [
   ["NaN", { n: NaN }],
   ["Infinity", { n: Infinity }],
@@ -43,17 +37,14 @@ const unsendable = [
   ["a symbol in an array", { a: [Symbol("s")] }],
   ["an unpaired surrogate in a value", { t: lone }],
   ["an unpaired surrogate in a property name", { [lone]: 1 }],
-  // Binary data has no JSON form: JSON.stringify would send an object of indexes, or an empty object.
   ["a typed array", { b: new Uint8Array([1, 2]) }],
   ["a Buffer", { b: Buffer.from("x") }],
   ["an ArrayBuffer", { b: new ArrayBuffer(2) }],
   ["a DataView nested in an array", { b: [new DataView(new ArrayBuffer(2))] }],
   ["a Blob", { b: new Blob(["x"]) }],
-  // Objects whose own state JSON cannot see: JSON.stringify would send an empty object.
   ["a Map", { m: new Map([["a", 1]]) }],
   ["a Set nested in an array", { m: [new Set([1])] }],
   ["an Error", { m: new Error("lost") }],
-  // Text that JSON.stringify writes into the body as it is.
   ["a raw JSON number outside the range of a double", { n: JSON.rawJSON("1e400") }],
   ["a raw JSON number in a property named with an unpaired surrogate", { ["a\ud800b"]: JSON.rawJSON("1.50") }],
   ["a raw JSON string with an unpaired surrogate", { t: [JSON.rawJSON('"a\\ud800b"')] }],
@@ -76,7 +67,6 @@ test("a body the SDK cannot send as written is refused before the interceptor, t
     ["updateField whose field key has an unpaired surrogate", (client, options) => client.items.updateField({ ...ids, itemFieldKey: lone, body: { value: 1 } }, options), TypeError],
     ["updateFields with a typed array as the whole body", fields(new Uint8Array([1, 2])), TypeError],
     ["updateFields with a Buffer as the whole body", fields(Buffer.from("{}")), TypeError],
-    // JSON.rawJSON makes an object, but what it writes is a number: no JSON object a write could send.
     ...["1", "1.0", "9007199254740993", '"text"', "null"].flatMap(text => [false, true].flatMap(dryRun => [
       ["create", body => (client, options) => client.items.create({ spaceId: 1, boardId: 2, body, ...(dryRun ? { dryRun } : {}) }, options)],
       ["updateFields", body => (client, options) => client.items.updateFields({ ...ids, body, ...(dryRun ? { dryRun } : {}) }, options)],
@@ -96,7 +86,6 @@ test("a body the SDK cannot send as written is refused before the interceptor, t
   ];
   for (const [label, write, family] of refused) {
     const { client, seen, options } = observed();
-    // The refusal arrives as a rejection, so a caller that attaches a handler to the returned promise sees it.
     let pending;
     assert.doesNotThrow(() => { pending = write(client, options); }, label);
     const error = await pending.then(() => assert.fail(label + ": expected a refusal"), caught => caught);
@@ -105,7 +94,6 @@ test("a body the SDK cannot send as written is refused before the interceptor, t
     assert.deepEqual(seen, { intercepted: 0, dispatched: 0, sent: [] }, label);
   }
 
-  // The values beside them that JSON carries are sent as written, through the same interceptor and callback.
   const item = "/v1/public/spaces/1/boards/2/items/3";
   for (const [label, write, wire] of [
     ["updateFields", fields({ n: 1e308, d: new Date(0), a: [null], t: "a\u{1f600}b", dropped: undefined }),
@@ -119,8 +107,6 @@ test("a body the SDK cannot send as written is refused before the interceptor, t
   }
 });
 
-// The body is judged and sent from one copy taken when the call is made (jsonBody, fieldValueBody). A change the
-// caller makes afterwards is neither sent nor able to turn a judged body into one that cannot be sent as written.
 test("a write sends the body as it was when the call was made, read once", { timeout: 30_000 }, async () => {
   const item = "/v1/public/spaces/1/boards/2/items/3";
   const rows = [
@@ -147,7 +133,6 @@ test("a write sends the body as it was when the call was made, read once", { tim
       `PATCH ${item}/fields {"n":9007199254740993,"f":[0.12345678901234567890123,1.50]}`],
   ];
   for (const [label, write, make, spoil, wire] of rows) {
-    // Changed as soon as the call returns, before anything was awaited.
     let { client, seen, options } = observed();
     let body = make();
     let pending = write(body)(client, options);
@@ -155,14 +140,12 @@ test("a write sends the body as it was when the call was made, read once", { tim
     await pending;
     assert.deepEqual(seen, { intercepted: 1, dispatched: 1, sent: [wire] }, label + " changed after the call");
 
-    // Changed while the key is being resolved, which is the last await before the body is encoded.
     body = make();
     ({ client, seen, options } = observed({ apiKey: async () => { spoil(body); return apiKey; } }));
     await write(body)(client, options);
     assert.deepEqual(seen, { intercepted: 1, dispatched: 1, sent: [wire] }, label + " changed during key resolution");
   }
 
-  // A property that answers differently each time it is read is read once, and that answer is sent.
   let reads = 0;
   const { client, seen, options } = observed();
   await fields({ get n() { return ++reads; } })(client, options);
@@ -180,7 +163,6 @@ test("a batch holding a body that cannot be sent keeps its completed prefix and 
   for (const [label, body] of unsendable) {
     const updates = () => [{ itemId: 3, body: { n: 3 } }, { itemId: 4, body }, { itemId: 5, body: { n: 5 } }];
 
-    // Stopping at the first failure: the earlier write stays completed and the later one is never started.
     let { client, seen } = observed();
     const partial = await bulkUpdateItems(client, { space: 1, board: 2, updates: updates(), throwOnError: true })
       .then(() => assert.fail(label + ": expected a stopped batch"), caught => caught);
@@ -188,14 +170,12 @@ test("a batch holding a body that cannot be sent keeps its completed prefix and 
     assert.deepEqual(receiptFacts(partial.receipts), [completed("3"), refused, planned("5")], label);
     assert.deepEqual(seen.sent, [patch(3)], label);
 
-    // Continuing past it: the refused index is still never sent.
     ({ client, seen } = observed());
     const receipts = await bulkUpdateItems(client, { space: 1, board: 2, updates: updates() });
     assert.deepEqual(receiptFacts(receipts), [completed("3"), refused, completed("5")], label);
     assert.equal(receipts[1].error.name, "TypeError", label);
     assert.deepEqual(seen.sent, [patch(3), patch(5)], label);
 
-    // A preview reports the same refusal and sends no write.
     ({ client, seen } = observed());
     const preview = await bulkUpdateItems(client, { space: 1, board: 2, updates: updates(), dryRun: true });
     assert.deepEqual(receiptFacts(preview), [planned("3"), refused, planned("5")], label);
@@ -203,8 +183,6 @@ test("a batch holding a body that cannot be sent keeps its completed prefix and 
   }
 });
 
-// The transport's own checks, reached directly. URL, URLSearchParams and fetch would each replace an unpaired
-// surrogate with U+FFFD without saying so, and the write would go to another target or carry other text.
 test("a write whose path, query, text body or property name holds an unpaired surrogate is refused before the interceptor, the dispatch callback and fetch", { timeout: 30_000 }, async () => {
   const seen = { intercepted: 0, dispatched: 0, sent: [] };
   const options = {
@@ -233,7 +211,6 @@ test("a write whose path, query, text body or property name holds an unpaired su
     }
   }
 
-  // The same places holding a surrogate pair are sent once, as written.
   const pair = "a\u{1f600}b";
   const encoded = encodeURIComponent(pair);
   await request({ method: "POST", path: `${path}/${encoded}`, query: { [pair]: pair, note: ["fine", pair] }, body: pair }, options);
@@ -244,7 +221,6 @@ test("a write whose path, query, text body or property name holds an unpaired su
   ] });
 });
 
-// Header checks that fetch makes only once it is called would report a write that never left as possibly committed.
 test("a header or idempotency key HTTP cannot carry is refused before the dispatch callback and fetch, from the caller and from the interceptor", { timeout: 30_000 }, async () => {
   const value = text => ({ "X-Team": "a" + text + "b" });
   for (const bad of ["\u0001", "\b", "\u001b", "\u007f", "\0", "\n", "\r\n", "\u0100"]) {

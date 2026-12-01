@@ -757,7 +757,6 @@ test("subscriber reads, destructive replacement plans, and PUT receipts use exac
   assert.deepEqual((await workflow(client, read, "items.getSubscriptions", item)).structuredContent, {
     users: [{ id: "7", name: "Ada" }, { id: exact }], teams: [{ id: "9", title: "Test team" }],
   });
-  // Both arrays are published as required, because leaving one out would remove everyone in it.
   const { tools } = await client.listTools();
   const requirements = node => node === null || typeof node !== "object" ? []
     : [...(node.properties?.userIds ? [node.required] : []), ...Object.values(node).flatMap(requirements)];
@@ -1057,11 +1056,9 @@ test("an upload media type with a character outside printable ASCII is refused i
     }
   }
   assert.deepEqual(sent, []);
-  // Spaces around the value are trimmed, and the printable ASCII media type is sent as normalized.
   const accepted = await client.callTool({ name: "plaky_upload_item_file", arguments: { ...upload, contentType: " Text/Plain; Charset=UTF-8 " } });
   assert.equal(accepted.structuredContent.receipts[0].status, "completed");
   assert.deepEqual(sent, ["text/plain;charset=utf-8"]);
-  // A plan states the media type that its execution sends, which a Blob carries in lower case.
   const planned = (await workflow(client, plan, "itemFiles.upload", { ...upload, contentType: 'Text/Plain; Note="A b"' })).structuredContent;
   assert.deepEqual([planned.input.contentType, planned.preview.mediaType], Array(2).fill('text/plain;note="a b"'));
   await workflow(client, execute, "itemFiles.upload", { ...upload, contentType: 'Text/Plain; Note="A b"' }, { dryRun: false });

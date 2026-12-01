@@ -41,8 +41,6 @@ class OperationMetadataV2Test < Minitest::Test
     }
     destructive = %w[deleteItem deleteItemComment deleteItemGroup archiveItemGroup deleteItemFile overrideSubscriptions]
     additive = %w[createItem createItemComment createItemGroup uploadItemFile]
-    # The hint is true only where a live repeat left the read-back unchanged (2026-11-29): a repeated
-    # move changed the item's ranking, and a repeated comment update with the same text changed updatedAt.
     repeatable = operations.map { |operation| operation.fetch("operationId") } - additive - %w[moveItemToGroup updateItemComment]
     operations.each do |operation|
       id = operation.fetch("operationId")
@@ -89,7 +87,6 @@ class OperationMetadataV2Test < Minitest::Test
       patterns.each { |pattern| assert_match pattern, descriptions.fetch(id), id }
     end
 
-    # pageSize 1000 was accepted and 1001 rejected on all seven paged operations, so all seven say the same thing.
     paged = %w[listSpaces listBoards listItems listItemGroups listSubitems listTeams listUsers]
     descriptions.each do |id, description|
       assert_equal paged.include?(id), description.end_with?(" The API rejected pageSize above 1000 on 2026-11-29."), id
@@ -102,7 +99,6 @@ class OperationMetadataV2Test < Minitest::Test
     required = operations.to_h { |operation| [operation.fetch("operationId"), operation.dig("request", "requiredProperties")] }
     assert_equal ["value"], required.fetch("updateItemField")
     assert_equal %w[userIds teamIds], required.fetch("overrideSubscriptions")
-    # The multi-field update stays open: {} is a valid no-op for the API and for the toolkit.
     assert_equal [], required.fetch("updateItemFields")
   end
 
@@ -114,7 +110,6 @@ class OperationMetadataV2Test < Minitest::Test
       "overrideSubscriptions" => %w[teamIds userIds],
     }, arrays)
 
-    # The schema type decides, never the property name.
     spec = fixture("metadata-json.yaml")
     spec["components"]["schemas"]["WatcherId"] = { "type" => "integer", "format" => "int64" }
     spec.dig("components", "schemas", "WidgetInput", "properties").merge!(
@@ -143,8 +138,6 @@ class OperationMetadataV2Test < Minitest::Test
     end
   end
 
-  # A misspelt extension used to be skipped without a word, so the descriptor it should have produced
-  # was silently missing from every generated surface.
   def test_a_misspelt_extension_in_a_scratch_overlay_stops_generation
     overlay = File.read(File.join(ROOT, "overlays/plaky115-dx.overlay.yaml"))
     mcp_line = "        name: plaky_update_item_file\n"
@@ -188,7 +181,6 @@ class OperationMetadataV2Test < Minitest::Test
     schema = ->(spec) { spec.dig("components", "schemas", "WidgetInput") }
     {
       /unknown extension x-plaky115-confirm on operation fixtureCreateWidget/ => ->(spec) { operation.call(spec)["x-plaky115-confirm"] = "none" },
-      # A schema extension on an operation, and an operation extension on a schema, are both out of place.
       /unknown extension x-plaky115-evidence on operation fixtureCreateWidget/ => ->(spec) { operation.call(spec)["x-plaky115-evidence"] = "unverified" },
       %r{unknown extension x-plaky115-confirmation at #/components/schemas/WidgetInput} => ->(spec) { schema.call(spec)["x-plaky115-confirmation"] = "none" },
       %r{unknown extension x-plaky115-mcp at #/paths/~1fixture~1widgets~1\{widgetId\}} =>
@@ -670,7 +662,6 @@ class OperationMetadataV2Test < Minitest::Test
       refute status.success?, keyword
       assert_match(/parameter state .*#{keyword}/, stderr)
     end
-    # Words that only describe a parameter stay allowed, and nothing of them is needed in the metadata.
     described = query.call({ "description" => "d", "example" => "OPEN" }, text.merge("description" => "d", "title" => "t", "example" => "OPEN"))
     assert_equal({ "type" => "string" }, generate_document(described).fetch("operations").fetch(0).fetch("parameters").last.fetch("schema"))
   end
@@ -686,8 +677,6 @@ class OperationMetadataV2Test < Minitest::Test
     assert_match(/request property title has unsupported keyword const/, stderr)
   end
 
-  # The surfaces read a body by its properties, their types and the required list.
-  # A shape that states one of those elsewhere would be dropped without a word.
   def test_a_request_body_shape_the_metadata_does_not_carry_stops_generation
     id = { "type" => "integer", "format" => "int64" }
     body = lambda do |property: nil, root: {}, name: "value", media: "application/json"|
@@ -741,7 +730,6 @@ class OperationMetadataV2Test < Minitest::Test
       [{ property: map.call({ "$ref" => "#/components/schemas/Id", "minimum" => 1 }) }, /keyword minimum beside \$ref/],
       [{ root: { "additionalProperties" => { "type" => "string", "const" => "x" } } }, /request additionalProperties has unsupported keyword const/],
     ]
-    # An ID is checked as a property of the body named for one and as an element of an array property of the body.
     inside = ->(name, schema) { { "type" => "object", "properties" => { name => schema } } }
     ids = { "type" => "array", "items" => id }
     refused += [
@@ -781,7 +769,6 @@ class OperationMetadataV2Test < Minitest::Test
     end
   end
 
-  # A reference is replaced by its target, and a list of types matches no rule: either would drop what it states.
   def test_a_keyword_beside_a_reference_or_a_list_of_types_stops_generation
     build = lambda do |property, item: nil, response: nil|
       spec = fixture("metadata-json.yaml")
@@ -807,7 +794,6 @@ class OperationMetadataV2Test < Minitest::Test
       refute status.success?, message.inspect
       assert_match(message, stderr)
     end
-    # A description beside a reference only describes, and what the target states reaches the metadata.
     described = generate_document(build.call(id.merge("description" => "The group."))).fetch("operations").fetch(0)
     assert_equal ["groupId"], described.dig("request", "targetIdProperties")
     assert_equal ["memberIds"], described.dig("request", "idArrayProperties")

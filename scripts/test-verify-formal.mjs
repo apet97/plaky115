@@ -30,8 +30,6 @@ function start(args, env) {
     child.on("close", status => resolve({ status, ...output }));
   });
 }
-// The JVM default is replaced by a path that cannot be written, which stands for a host temp directory that
-// another TLC process is deleting from. Only a run that names its own java.io.tmpdir can parse Naturals.
 function unusableJavaTmp(dir) {
   return { JAVA_TOOL_OPTIONS: "-Djava.io.tmpdir=" + join(dir, "shared-java-tmp") };
 }
@@ -194,10 +192,8 @@ test("the full verifier exits cleanly with both complete graphs and every named 
   ]) {
     assert.ok(result.stdout.includes(path + ": " + count + " coupled traces passed\n"), path);
   }
-  // No trace file holds a todo trace now. One that did would be reported with its state and not among the passed traces.
   assert.ok(result.stdout.includes("\nopen-finding traces: none in 9 trace files\n"));
   assert.doesNotMatch(result.stdout, /open-finding traces, \d+ still failing/);
-  // The PowerShell runtime trace either ran or said that it did not.
   const installers = result.stdout.split("\n").filter(line => line.startsWith("scripts/test-installers.mjs: "));
   const skipped = result.stdout.includes("PowerShell runtime trace skipped: pwsh unavailable\n");
   assert.deepEqual(installers, ["scripts/test-installers.mjs: 5 coupled traces passed",

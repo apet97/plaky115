@@ -1,7 +1,3 @@
-// A request refused while its body is still arriving, over the limit or for any other reason, must reach a caller
-// that is still uploading. Closing the socket under an upload resets the connection, and the reset can overtake
-// the response. Every exchange here uses a real client over a real loopback socket, and the Plaky upstream is a
-// local fixture.
 import assert from "node:assert/strict";
 import { createServer, request as nodeRequest } from "node:http";
 import { connect as openSocket } from "node:net";
@@ -15,16 +11,12 @@ const apiKey = "body-limit-plaky-fixture-key";
 const token = "body-limit-bearer-fixture-value";
 const revision = "2026-07-28";
 const MiB = 1024 * 1024;
-// The reported race lost five answers in six. Twelve attempts per client and body shape would pass by chance
-// about once in two billion runs at that rate.
 const ATTEMPTS = 12;
 const refusal = '{"error":"Payload too large"}';
 const rpcError = (code, message) => JSON.stringify({ jsonrpc: "2.0", error: { code, message }, id: null });
 const mediaType = rpcError(-32000, "Unsupported Media Type: Content-Type must be application/json");
 const notAllowed = rpcError(-32000, "Method not allowed.");
 
-// A complete, valid write. JSON allows trailing whitespace, so a listener that admitted the padded body would
-// dispatch it and the fixture upstream would see a POST.
 const write = JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: {
   name: "plaky_create_item", arguments: { spaceId: 1, boardId: 2, body: {} },
   _meta: {
@@ -55,10 +47,8 @@ async function fixture(t, extra = {}) {
   return { server, requests, upstreamUrl: `http://127.0.0.1:${upstream.address().port}` };
 }
 
-// Each client reports what a caller would see: the status and body, or the transport error code.
 const failure = error => ({ error: error.cause?.code ?? error.code ?? error.message });
 
-// A request differs from the valid write in its method, in its headers (undefined removes one) or in its first bytes.
 const headersOf = request => Object.fromEntries(Object.entries({ ...callHeaders, ...request.headers }).filter(([, value]) => value !== undefined));
 const methodOf = request => request.method ?? "POST";
 const headOf = request => Buffer.from(request.body ?? write);
@@ -94,7 +84,6 @@ async function fetchChunked(server, size, request = {}) {
   }
 }
 
-// node:http with backpressure. `sent` counts the bytes the client handed to its socket before the exchange ended.
 function nodeHttp(server, size, framing, request = {}) {
   return new Promise(resolve => {
     const head = headOf(request);
@@ -155,7 +144,6 @@ function rawHead(server, headers, method = "POST", path = server.path) {
   return `${method} ${path} HTTP/1.1\r\n${lines.join("")}\r\n`;
 }
 
-// A sender that never looks at the response: it writes until the listener closes the connection.
 function uploadUntilClosed(t, server, head) {
   const socket = openSocket(server.port, "127.0.0.1");
   t.after(() => socket.destroy());
@@ -192,19 +180,15 @@ function rawExchange(t, server, text) {
 
 const turns = async count => { for (let turn = 0; turn < count; turn++) await new Promise(resolve => setImmediate(resolve)); };
 
-// The two tests that mock setTimeout run first. A discard still finishing from an earlier test would clear its
-// real timer through the mock, and the uncleared timer would hold this process open for the full time bound.
 test("the discard ends after its time bound when the caller stops sending", { timeout: 30_000 }, async t => {
   const { server, requests } = await fixture(t, { maxRequestBodySize: 2048 });
   t.mock.timers.enable({ apis: ["setTimeout"] });
-  // One hundred bytes of a declared body that never arrives in full, or one open chunk of a body that never ends.
   const prefix = "x".repeat(100);
   const openChunk = `${(1024).toString(16)}\r\n${"x".repeat(1024)}\r\n`;
   const inLimit = { ...callHeaders, "content-length": 1024 };
   const chunked = { ...callHeaders, "transfer-encoding": "chunked" };
   for (const [label, status, ending, method, headers, sent] of [
     ["declared length over the limit", 413, refusal, "POST", { ...callHeaders, "content-length": 4096 }, prefix],
-    // This chunked body is cut off after it passed the limit.
     ["chunked body over the limit", 413, refusal, "POST", chunked, `${(4096).toString(16)}\r\n${"x".repeat(4096)}\r\n`],
     ["text/plain, declared length", 415, mediaType, "POST", { ...inLimit, "content-type": "text/plain" }, prefix],
     ["text/plain, chunked", 415, mediaType, "POST", { ...chunked, "content-type": "text/plain" }, openChunk],
@@ -239,7 +223,6 @@ test("a request refused before it is authenticated is answered without the liste
     if (value === token + "-rejects") return Promise.reject(new Error("fixture verifier failure"));
     return Promise.resolve(value === token ? { token: value, clientId: "fixture", scopes: [] } : undefined);
   } });
-  // With the timer mocked, a discard would hold the connection open until the test advanced the clock.
   t.mock.timers.enable({ apis: ["setTimeout"] });
   const over = { ...callHeaders, "content-length": 4096 };
   const within = { ...callHeaders, "content-length": 1024 };
@@ -258,7 +241,6 @@ test("a request refused before it is authenticated is answered without the liste
       ["TRACE, declared over the limit", 413, over, "TRACE"],
       ["other route, declared over the limit", 404, over, "POST", "/other"],
       ["no bearer, chunked", 401, { ...callHeaders, authorization: undefined, "transfer-encoding": "chunked" }],
-      // Every row below carries the valid bearer token unless it says otherwise, and its body is within the limit.
       ["other route", 404, within, "POST", "/other"],
       ["malformed Host", 403, { ...within, host: "exa_mple" }],
       ["foreign Host", 403, { ...within, host: "plaky.example" }],
@@ -272,7 +254,6 @@ test("a request refused before it is authenticated is answered without the liste
       ["HEAD with a body", 400, within, "HEAD"],
       ["unsupported Expect", 417, { ...within, expect: "fixture" }],
     ]) {
-      // One hundred bytes of a body that never completes, as a declared prefix or as an open chunk.
       const exchange = rawExchange(t, server, rawHead(server, headers, method, path) + (headers["transfer-encoding"] ? "1000\r\n" : "") + "x".repeat(100));
       await exchange.closed;
       assert.match(exchange.text(), new RegExp(`^HTTP/1\\.1 ${status} `), label);
@@ -287,7 +268,6 @@ test("a request refused before it is authenticated is answered without the liste
 test("a caller that sends a body over the default limit reads the 413 on every attempt", { timeout: 120_000 }, async t => {
   const limit = DEFAULT_MCP_HTTP_MAX_BODY_BYTES;
   const { server, requests } = await everyAttemptReads413(t, {}, [limit + 1, limit + 1024, 5 * MiB, 8 * MiB]);
-  // The listener is still serving, and a body exactly at the limit is admitted and dispatched once.
   const admitted = await fetchDeclared(server, limit);
   assert.equal(admitted.status, 200, admitted.text);
   assert.equal(JSON.parse(admitted.text).result.structuredContent.receipts[0].status, "completed");
@@ -302,8 +282,6 @@ test("a caller that sends a body over a raised limit reads the 413 on every atte
   assert.deepEqual(requests, ["POST /v1/public/spaces/1/boards/2/items"]);
 });
 
-// The handler refuses these from the headers alone, so the answer is written while a 3 MiB body within the limit
-// is still arriving.
 const refusedEarly = [
   ["a text/plain body", 415, mediaType, { headers: { "content-type": "text/plain" } }],
   ["no Content-Type", 415, mediaType, { headers: { "content-type": undefined } }],
@@ -333,7 +311,6 @@ test("a caller refused for its method or media type while still uploading reads 
   assert.equal(admitted.status, 200, admitted.text);
   assert.deepEqual(requests, ["POST /v1/public/spaces/1/boards/2/items"]);
 
-  // In the unauthenticated loopback mode a caller with an allowed Host and Origin is admitted without a bearer.
   const anonymous = await fixture(t, { authToken: undefined, allowUnauthenticatedLocalhost: true });
   const seen = [];
   for (let attempt = 0; attempt < ATTEMPTS; attempt++) {
@@ -360,14 +337,12 @@ test("a refusal that needs the body is answered after the whole body and keeps t
       body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "plaky_create_item", arguments: {} } }) }],
     ["unknown JSON-RPC method", 404, { headers: { "mcp-method": "fixture/unknown", "mcp-name": undefined }, body: unknown }],
   ]) {
-    // Sent with only the first hundred body bytes, the request is not answered: the refusal needs the rest.
     const partial = rawExchange(t, server, rawHead(server, { ...headersOf(request), "content-length": 3 * MiB }) + headOf(request).subarray(0, 100).toString("latin1"));
     await delay(100);
     assert.deepEqual([partial.text(), partial.isClosed], ["", false], label);
     partial.socket.destroy();
     for (const [client, send, connection] of [
       ["fetch", fetchDeclared, "keep-alive"],
-      // node:http without an agent asks for the close itself.
       ["node:http", clients["node:http, declared length"], "close"],
     ]) {
       const seen = [];
@@ -393,14 +368,10 @@ test("a write pipelined behind the body of a refused media type or method is ref
     assert.match(exchange.text(), new RegExp(`^HTTP/1\\.1 ${status} `), label);
     assert.equal(exchange.text().match(/HTTP\/1\.1 /g).length, 1, `${label}: ${exchange.text()}`);
   }
-  // The open response keeps the connection claimed. A served request would have reached the verifier at once,
-  // before the connection closed under it.
   assert.equal(verified, refusedEarly.length, "a pipelined request was served");
   assert.deepEqual(requests, []);
 });
 
-// The listener passes a request that declares too large a body to the handler with its headers and no body, to
-// learn whether the caller is authenticated. Whatever the headers name, that consultation must do no work.
 const declaredOver = [
   ["POST", {}],
   ...["tools/list", "resources/list", "resources/read", "resources/templates/list", "prompts/list", "prompts/get", "completion/complete",
@@ -414,7 +385,6 @@ test("a request that declares a body over the limit does no work, whatever its m
   let verified = 0;
   const { server, requests } = await fixture(t, { maxRequestBodySize: 2048, responseMode: "auto", authToken: undefined,
     tokenVerifier: async value => { verified++; return value === token ? { token: value, clientId: "fixture", scopes: [] } : undefined; } });
-  // The body is the complete valid write, so a listener that read and served it would reach the fixture upstream.
   const body = padded(4096).toString("latin1");
   const declared = async (method, headers) => {
     const exchange = rawExchange(t, server, rawHead(server, { ...callHeaders, ...headers, "content-length": 4096 }, method) + body);
@@ -432,7 +402,6 @@ test("a request that declares a body over the limit does no work, whatever its m
   assert.equal(verified, declaredOver.length, "the verifier is asked once for each request");
   assert.deepEqual(requests, []);
 
-  // Shutdown waits for every exchange the listener still holds, up to its grace period. None is left.
   const started = performance.now();
   await server.close();
   assert.ok(performance.now() - started < 1000, "the listener still held an exchange at shutdown");
@@ -444,12 +413,10 @@ test("the handler answers a declared over-limit request itself and leaves its bo
   t.after(handler.close);
   for (const [method, headers] of declaredOver) {
     const init = { method, headers: { ...headersOf({ headers }), host: "127.0.0.1", "content-length": "4096" } };
-    // Headers and no body is what the listener passes. The second request carries the complete valid write.
     const shapes = [new Request("http://127.0.0.1/mcp", init)];
     if (method !== "GET" && method !== "HEAD") shapes.push(new Request("http://127.0.0.1/mcp", { ...init, body: write }));
     for (const request of shapes) {
       const response = await handler.fetch(request);
-      // The MCP library would answer its own 413 as a JSON-RPC error. This is the answer given before it is called.
       assert.deepEqual([response.status, await response.text(), request.bodyUsed], [413, refusal, false], `${method} ${JSON.stringify(headers)}`);
     }
   }
@@ -476,12 +443,10 @@ test("the MCP client reports the 413 for an 8 MiB tool call instead of a failed 
 test("a body far beyond the discard bound is answered and is not read to its end", { timeout: 120_000 }, async t => {
   const { server, requests } = await fixture(t);
   const size = 1024 * MiB;
-  // What a sender counts as written beyond the bound sits unread in the socket buffers between the two ends.
   const ceiling = MCP_HTTP_REFUSED_BODY_DISCARD_BYTES + 32 * MiB;
   for (const [label, status, ending, framing, opening] of [
     ["declared length", 413, refusal, { "content-length": size }, ""],
     ["chunked", 413, refusal, { "transfer-encoding": "chunked" }, `${size.toString(16)}\r\n`],
-    // No declared length bounds a chunked body that is refused for another reason, so the discard bound does.
     ["chunked text/plain", 415, mediaType, { "content-type": "text/plain", "transfer-encoding": "chunked" }, `${size.toString(16)}\r\n`],
   ]) {
     const { text, written } = await uploadUntilClosed(t, server, rawHead(server, { ...callHeaders, ...framing }) + opening);
@@ -491,8 +456,6 @@ test("a body far beyond the discard bound is answered and is not read to its end
     assert.ok(written > MCP_HTTP_REFUSED_BODY_DISCARD_BYTES, `${label}: the listener closed after ${written} bytes`);
     assert.ok(written < ceiling, `${label}: the listener was sent ${written} bytes`);
   }
-  // Real clients stop on their own. node:http ends its upload when the response ends, and fetch settles on the
-  // response while its upload is cut off behind it.
   for (const framing of ["declared", "chunked"]) {
     for (let attempt = 0; attempt < 3; attempt++) {
       const outcome = await nodeHttp(server, size, framing);
@@ -512,7 +475,6 @@ test("a body far beyond the discard bound is answered and is not read to its end
     });
     const response = await fetch(server.url, { method: "POST", headers: callHeaders, body, duplex: "half" });
     assert.deepEqual([response.status, await response.text()], [413, refusal], "fetch, chunked");
-    // Node 22 and 24 stop pulling the body without cancelling it, so wait until nothing more is produced.
     for (let before = -1; before !== produced;) {
       before = produced;
       await delay(100);

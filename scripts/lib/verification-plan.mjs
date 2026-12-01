@@ -18,7 +18,6 @@ export const verificationPlan = Object.freeze([
   npmGate("release-network", "release:network:test"),
   npmGate("npm-publication", "npm:publication:test"),
   npmGate("compatibility-inventory", "compatibility:inventory:test"),
-  // Both complete TLC graphs and every control run in this gate, whose own child processes may take ten minutes each.
   npmGate("formal-tests", "verify:formal:test", { timeoutMs: 1_200_000 }),
   npmGate("installers", "installer:test"),
   npmGate("contract-source", "contract:source:test"),

@@ -170,7 +170,6 @@ test("Go body schemas carry every constraint the metadata states and refuse what
     targetIdProperties: ["groupId", "parentId"],
   })]);
   assert.ok(operations.includes([
-    "// MoveWidgetBody states the request-body constraints of moveWidget.",
     "var MoveWidgetBody = BodySchema{Required: true, Fields: []BodyField{",
     '\t{Name: "title", Required: true, Kind: BodyString, MinLength: 1, MaxLength: 255},',
     '\t{Name: "color", Required: true, Kind: BodyString},',
@@ -218,7 +217,6 @@ test("Go body schemas enforce the ID-array and file-name descriptors and refuse 
     idArrayProperties: ["teamIds", "userIds"],
     fileNameProperties: ["name"],
   })]);
-  // Required properties keep the metadata order; an optional ID array follows them.
   assert.ok(operations.includes([
     "var RenameWidgetBody = BodySchema{Required: true, Fields: []BodyField{",
     '\t{Name: "name", Required: true, Kind: BodyString, MinLength: 1, MaxLength: 255, FileName: true},',
@@ -247,13 +245,11 @@ test("Go body schemas enforce the ID-array and file-name descriptors and refuse 
   ]) {
     assert.throws(() => buildGoOperations([widget(request)]), reason, JSON.stringify(request));
   }
-  // A descriptor on a body that is not a JSON object has nothing to apply to.
   assert.throws(() => buildGoOperations([operation({
     operationId: "renameWidget", method: "PUT", mutation: true, success: { status: 200, kind: "void" },
     request: { kind: "none", idArrayProperties: ["userIds"] },
   })]), /renameWidget: request\.idArrayProperties needs a JSON object body/);
 
-  // The accepted contract: exactly these operations carry the descriptors.
   const metadata = JSON.parse(readFileSync(join(root, "openapi/plaky115-operation-metadata.json"), "utf8")).operations;
   const generated = buildGoOperations(metadata);
   for (const line of [
@@ -321,7 +317,6 @@ test("both generators refuse a request descriptor key that is not classified for
       /renameWidget: the cli generator does not classify request\.futureRule; add it to requestDescriptorKeys in scripts\/lib\/codegen-common\.mjs/, name);
   }
 
-  // A key one generator enforces is unknown to the other until it is classified there too.
   const oneSided = { ...requestDescriptorKeys, mcpOnlyRule: { mcp: "enforces" }, cliOnlyRule: { cli: "ignores", why: "fixture" } };
   assert.doesNotThrow(() => assertRequestDescriptorKeys(widget({ mcpOnlyRule: true }), "mcp", oneSided));
   assert.throws(() => assertRequestDescriptorKeys(widget({ mcpOnlyRule: true }), "cli", oneSided), /the cli generator does not classify request\.mcpOnlyRule/);
@@ -329,7 +324,6 @@ test("both generators refuse a request descriptor key that is not classified for
   assert.throws(() => assertRequestDescriptorKeys(widget({ cliOnlyRule: true }), "mcp", oneSided), /the mcp generator does not classify request\.cliOnlyRule/);
   assert.throws(() => assertRequestDescriptorKeys(widget(), "sdk"), /unknown generator sdk/);
 
-  // An ignored key may still state something the generated code would not honour.
   for (const [request, reason] of [
     [{ rootKind: "array" }, /renameWidget: request\.rootKind states what neither generator produces: a JSON request body is generated as an object/],
     [{ mediaType: "application/merge-patch+json" }, /renameWidget: request\.mediaType states what neither generator produces/],
@@ -339,7 +333,6 @@ test("both generators refuse a request descriptor key that is not classified for
     assert.throws(() => buildGoOperations([widget(request)]), reason, JSON.stringify(request));
   }
 
-  // The tracked table classifies every key for both generators and says why a key is ignored.
   for (const [key, handling] of Object.entries(requestDescriptorKeys)) {
     for (const generator of ["cli", "mcp"]) assert.ok(["enforces", "ignores"].includes(handling[generator]), `${key} for ${generator}`);
     const ignored = handling.cli === "ignores" || handling.mcp === "ignores";
@@ -364,7 +357,6 @@ test("the CLI generator refuses a parameter keyword the generated Go would not e
   const one = (schema, location = "query", explode = true) => parameter("value", location, schema, location === "path", "A value.", explode);
   const strings = { type: "array", items: { type: "string" } };
 
-  // Every shape the generated Go applies in full, `default` among them: neither generator sends a default.
   for (const [schema, location, explode] of [
     [{ type: "string" }], [{ type: "string", enum: ["OPEN", "DONE"], default: "OPEN" }],
     [{ type: "integer" }], [{ type: "integer", format: "int32", minimum: 1, maximum: 2147483647, default: 50 }], [{ type: "integer", format: "int64" }],
@@ -376,7 +368,6 @@ test("the CLI generator refuses a parameter keyword the generated Go would not e
     for (const [name, build] of Object.entries(cliBuilders)) assert.doesNotThrow(() => build(metadata), `${name} ${JSON.stringify(schema)}`);
   }
 
-  // Raw MCP turns each of these into a Zod rule, or would: the Go output was the same with and without them.
   for (const [schema, keyword, location, explode] of [
     [{ type: "string", pattern: "^[a-z]+$" }, "schema keyword pattern"],
     [{ type: "string", maxLength: 10 }, "schema keyword maxLength"],
@@ -410,7 +401,6 @@ test("the CLI generator refuses a parameter keyword the generated Go would not e
     }
   }
 
-  // A value the generated Go cannot state, and a key beside the schema.
   for (const [value, reason] of [
     [one({ type: "string", enum: [] }), /query parameter value has an enum that is not a list of distinct strings/],
     [one({ type: "string", enum: ["a", 1] }), /query parameter value has an enum that is not a list of distinct strings/],
@@ -427,7 +417,6 @@ test("the CLI generator refuses a parameter keyword the generated Go would not e
     for (const [name, build] of Object.entries(cliBuilders)) assert.throws(() => build(widgets(value, value.in)), reason, `${name} ${JSON.stringify(value)}`);
   }
 
-  // The tracked metadata uses nothing the generated Go drops.
   const tracked = JSON.parse(readFileSync(join(root, "openapi/plaky115-operation-metadata.json"), "utf8")).operations;
   for (const entry of tracked) assert.doesNotThrow(() => buildCobraCommand(entry), entry.operationId);
 });
@@ -453,7 +442,6 @@ test("the CLI generator enforces a required query parameter", () => {
   assertGofmt(runners);
   assertGofmt(operations);
 
-  // The command refuses to run without the flag, whatever its type.
   for (const flag of ["term", "limit", "after", "score", "open", "labels", "kinds"]) {
     assert.ok(runners.includes(`\tif !cmd.Flags().Changed("${flag}") {\n\t\treturn fmt.Errorf("--${flag} is required")\n\t}\n`), `runner requires --${flag}:\n${runners}`);
     assert.match(command, new RegExp(`"${flag}", [^\\n]*\\(required\\)"\\)`));
@@ -464,7 +452,6 @@ test("the CLI generator enforces a required query parameter", () => {
   }
   assert.match(runners, /^\t"fmt"$/m);
 
-  // The request always carries it: a required string or integer is sent even when it is "" or 0.
   assert.ok(operations.includes('\tquery.Set("term", opts.Term)\n'), operations);
   assert.doesNotMatch(operations, /if opts\.Term != ""/);
   assert.ok(operations.includes('\tquery.Set("limit", fmt.Sprintf("%d", opts.Limit))\n'));
@@ -476,11 +463,9 @@ test("the CLI generator enforces a required query parameter", () => {
   for (const [field, name] of [["Labels", "labels"], ["Kinds", "kinds"]]) {
     assert.ok(operations.includes(`\tif len(opts.${field}) == 0 {\n\t\treturn nil, fmt.Errorf("searchWidgets: ${name} is required")\n\t}\n`), `${name}:\n${operations}`);
   }
-  // An optional parameter is sent when it was given: the next test states how each kind tells.
   assert.ok(operations.includes('\tif opts.Note != nil {\n\t\tquery.Set("note", *opts.Note)\n\t}\n'));
   assert.ok(operations.includes("\tif opts.Page != 0 && opts.Page < 1 {\n"));
 
-  // A required array of plain strings is the only fmt user in its file.
   const labelsOnly = operation({ operationId: "labelWidgets", success: { status: 200, kind: "void" },
     parameters: [parameter("labels", "query", { type: "array", items: { type: "string" } }, true, "Labels.")] });
   assert.match(buildGoOperations([labelsOnly]), /^\t"fmt"$/m);
@@ -488,10 +473,6 @@ test("the CLI generator enforces a required query parameter", () => {
   assert.match(buildGoRunners([labelsOnly]), /^\t"fmt"$/m);
 });
 
-// A query flag the caller gave is sent or refused, never read back as "not
-// given". The zero value of an option can stand for "not given" only where
-// the schema refuses that value; everywhere else the option is a pointer the
-// runner sets when the flag was given.
 test("the CLI generator sends an optional parameter given as \"\" or 0 where the schema admits it", () => {
   const metadata = operation({
     operationId: "searchWidgets",
@@ -514,7 +495,6 @@ test("the CLI generator sends an optional parameter given as \"\" or 0 where the
   assertGofmt(operations);
   assertGofmt(command);
 
-  // "" is a value of note and of mode, and 0 of offset, shift and below (which refuses it by its maximum).
   for (const [field, name] of [["Note", "note"], ["Mode", "mode"]]) {
     assert.match(operations, new RegExp(`^\\t${field} +\\*string$`, "m"), operations);
     assert.ok(operations.includes(`\tif opts.${field} != nil {\n\t\tquery.Set("${name}", *opts.${field})\n\t}\n`), operations);
@@ -531,15 +511,11 @@ test("the CLI generator sends an optional parameter given as \"\" or 0 where the
   assert.ok(operations.includes("\tif opts.Offset != nil && *opts.Offset > 100 {\n"), operations);
   assert.ok(operations.includes("\tif opts.Below != nil && *opts.Below > -1 {\n"), operations);
 
-  // The root command refuses an empty value of a string flag unless the flag says "" is a value.
   for (const flag of ["note", "mode", "term"]) {
     assert.ok(command.includes(`\t_ = cmd.Flags().SetAnnotation("${flag}", plakydx.EmptyValueAllowed, []string{"true"})\n`), command);
   }
   for (const flag of ["kind", "widget-key", "offset", "page"]) assert.ok(!command.includes(`SetAnnotation("${flag}"`), command);
 
-  // The enum of kind refuses "" and the minimum of page refuses 0, so the
-  // zero value of each is free to mean "not given", and the runner refuses it
-  // when the flag was given.
   assert.match(operations, /^\tKind +string$/m);
   assert.match(operations, /^\tPage +int$/m);
   assert.ok(operations.includes('\tif opts.Kind != "" {\n\t\tquery.Set("kind", opts.Kind)\n\t}\n'));
@@ -547,7 +523,6 @@ test("the CLI generator sends an optional parameter given as \"\" or 0 where the
   assert.ok(runners.includes('\tif cmd.Flags().Changed("kind") {\n\t\tswitch kind {\n\t\tcase "a", "b":\n'), runners);
   assert.ok(runners.includes('\tpage, err := optionalIntFlag(cmd, "page", 1, 10)\n'), runners);
 
-  // No tracked operation has an optional parameter whose schema admits "" or 0: nothing drifts.
   const tracked = JSON.parse(readFileSync(join(root, "openapi/plaky115-operation-metadata.json"), "utf8")).operations;
   assert.doesNotMatch(buildGoOperations(tracked), /^\t\w+ +\*(?:string|int)$/m);
   assert.doesNotMatch(buildGoRunners(tracked), /PointerFlag/);
@@ -557,7 +532,6 @@ test("the CLI generator sends an optional parameter given as \"\" or 0 where the
 test("the shared normalization refuses a parameter serialization neither generator emits", () => {
   const widgets = (overrides, location = "query") => operation({
     operationId: "listWidgets",
-    // The raw MCP generator reads these two beside what the CLI generator reads.
     mcpName: "plaky_list_widgets",
     destructiveHint: false,
     path: location === "path" ? "/v1/widgets/{value}" : "/v1/widgets",
@@ -565,7 +539,6 @@ test("the shared normalization refuses a parameter serialization neither generat
   });
   const builders = { describeOperation, ...cliBuilders, buildRawToolModule };
 
-  // Both generators write a query parameter in the form style, repeated or comma-joined, and a path parameter as one segment.
   for (const [overrides, location] of [
     [{ style: "form", explode: true }], [{ style: "form", explode: false }], [{ style: undefined, explode: undefined }], [{ style: undefined, explode: false }],
     [{ style: "simple", explode: false }, "path"], [{ style: "simple", explode: true }, "path"], [{ style: undefined, explode: undefined }, "path"],
@@ -590,11 +563,9 @@ test("the shared normalization refuses a parameter serialization neither generat
     }
   }
 
-  // A pagination input is a query parameter like any other.
   const paged = operation({ operationId: "listWidgets", pagination: { inputs: [{ ...parameter("page", "query", { type: "integer" }, false, "Page."), style: "pipeDelimited" }] } });
   assert.throws(() => describeOperation(paged), /^Error: listWidgets: query parameter page has style pipeDelimited/);
 
-  // The tracked metadata states only what is emitted.
   const tracked = JSON.parse(readFileSync(join(root, "openapi/plaky115-operation-metadata.json"), "utf8")).operations;
   for (const entry of tracked) assert.doesNotThrow(() => describeOperation(entry), entry.operationId);
 });

@@ -177,10 +177,6 @@ function aggregatePhase(receipts: readonly MutationReceipt[]): MutationPhase {
   return "preflight";
 }
 
-// A target ID is redacted as one token (redactRecord), so an ID that merely
-// contains the digits of a configured key stays exact. An operation, the name
-// of a target ID and an error name are left as they are when they are a word
-// the server writes itself. Other text is redacted wherever the key occurs.
 function boundText(value: string, limit = MAX_ATTEMPT_TEXT_LENGTH, redactText: (text: string) => string = redact): string {
   const redacted = redactText(value);
   let safe = "";

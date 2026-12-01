@@ -6,7 +6,6 @@ import (
 	"testing"
 )
 
-// unicodeEscapes spells the JSON escapes of the given UTF-16 code units.
 func unicodeEscapes(units ...string) string {
 	text := ""
 	for _, unit := range units {
@@ -15,8 +14,6 @@ func unicodeEscapes(units ...string) string {
 	return text
 }
 
-// A JSON string is checked as written, because encoding/json repairs one that
-// is not well-formed Unicode and the decoded value no longer shows it.
 func TestParseBodyRefusesStringsThatAreNotWellFormedUnicode(t *testing.T) {
 	cmd := helperCommand()
 	u := unicodeEscapes
@@ -50,7 +47,6 @@ func TestParseBodyRefusesStringsThatAreNotWellFormedUnicode(t *testing.T) {
 			if err == nil || !strings.HasSuffix(err.Error(), ": "+test.want) {
 				t.Fatalf("error = %v, want suffix %q", err, test.want)
 			}
-			// The refusal names the place and never the text.
 			if strings.ContainsRune(err.Error(), 0xfffd) || strings.Contains(err.Error(), "x") {
 				t.Fatalf("error echoes the string: %v", err)
 			}
@@ -84,8 +80,6 @@ func TestParseBodyRefusesStringsThatAreNotWellFormedUnicode(t *testing.T) {
 	}
 }
 
-// The media type goes into a multipart part header, where Go would rewrite a
-// character outside printable ASCII as an RFC 2231 extended parameter.
 func TestValidateUploadMetadataRefusesAMediaTypeOutsidePrintableASCII(t *testing.T) {
 	for _, mediaType := range []string{"text/plain; note=\"é\"", "text/plain; note=\"日本\"", "text/plain; note=\"a\xffb\"", "text/pläin", "text/plain; note=\" \""} {
 		if _, err := ValidateUploadMetadata("note.txt", mediaType); err == nil || err.Error() != "upload content type must use printable ASCII only" {

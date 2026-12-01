@@ -1,5 +1,3 @@
-// Coupled trace for the MutationReceipts model: the dispatch guard behind NoDispatchAfterDisconnect.
-// scripts/verify-formal.mjs binds this exact title.
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { PlakyClient } from "plaky115";

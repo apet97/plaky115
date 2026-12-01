@@ -1,5 +1,3 @@
-// Coupled traces for the MutationReceipts model over the loopback MCP HTTP listener.
-// scripts/verify-formal.mjs binds these exact titles. The Plaky upstream is a local fixture.
 import assert from "node:assert/strict";
 import { subscribe, unsubscribe } from "node:diagnostics_channel";
 import { createServer, request as httpRequest } from "node:http";
@@ -129,7 +127,6 @@ function rawRequest(server, call, headers = {}) {
   return `POST ${server.path} HTTP/1.1\r\n${lines.join("")}\r\n${call.body}`;
 }
 
-// The complete responses at the start of the bytes one connection has delivered so far.
 function wireResponses(received) {
   const responses = [];
   let rest = received.toString("latin1");
@@ -159,8 +156,6 @@ function wireResponses(received) {
   }
 }
 
-// One client connection that the test writes to in steps. `closed` settles with every complete response once the
-// connection has ended, and `responses(count)` once that many have arrived.
 function rawConnection(t, server, options = {}) {
   const socket = connect({ port: server.port, host: "127.0.0.1", ...options });
   const closed = Promise.withResolvers();
@@ -196,8 +191,6 @@ function pipelined(t, server, text) {
 
 const refusal = { error: "Pipelined requests are not supported" };
 const receiptsOf = response => decode(response).message.result.structuredContent.receipts;
-// Long enough for the listener to read and answer bytes already written on loopback, and far inside every
-// server timeout. A request that is only parsed after this would be served as keep-alive reuse and fail the trace.
 const settled = () => new Promise(resolve => setTimeout(resolve, 150));
 
 test("HTTP rejections before tool dispatch send no upstream request", { timeout: 15_000 }, async t => {
@@ -335,7 +328,6 @@ test("HTTP body limit rejects before dispatch and never replaces a dispatched re
   assert.deepEqual(upstream.wire(), [post1, post1, post1]);
 });
 
-// A reply that waits until the trace releases it, so a write is dispatched and unanswered while the trace acts.
 function heldReplies() {
   let gate = Promise.withResolvers();
   return {
@@ -383,8 +375,6 @@ test("HTTP request pipelined behind a dispatched write is refused undispatched a
 test("HTTP write pipelined behind a response that closes the connection is never dispatched", { timeout: 30_000 }, async t => {
   const upstream = await upstreamFixture(t);
   const limit = 2048;
-  // The verifier holds the first request of a connection, so its closing response is still owed while the write
-  // behind it is parsed and, were it served, verified and dispatched.
   const gates = [];
   let consulted = 0;
   const server = await mcpFixture(t, upstream, { maxRequestBodySize: limit, responseMode: "json", authToken: undefined,
@@ -412,8 +402,6 @@ test("HTTP write pipelined behind a response that closes the connection is never
     assert.deepEqual([closing?.status, closing?.connection, rest.length], [status, "close", 0], label);
     await settled();
     assert.deepEqual(upstream.wire(), [], label);
-    // The write behind is refused before any check: authentication is consulted for the request ahead of it
-    // alone, and an unsupported Expect is answered before authentication.
     assert.equal(consulted, held ? 1 : 0, label);
   }
   assert.deepEqual((await result(server, call)).structuredContent.receipts, completedCreate);
@@ -433,14 +421,11 @@ test("HTTP refusal keeps an admitted caller's connection claimed until its body 
   const atStart = timers();
   const call = toolCall("plaky_create_item", createItem);
   const behind = rawRequest(server, toolCall("plaky_create_item", createItem, { id: 2 }));
-  // A complete, valid create padded with JSON whitespace to twice the limit. `head` is the request line and
-  // headers; the body follows in two parts so the trace can look at the connection between them.
   const body = call.body + " ".repeat(2 * limit - Buffer.byteLength(call.body));
   const head = headers => rawRequest(server, { ...call, body: "" }, headers);
   const declared = { "content-length": Buffer.byteLength(body) };
   const chunked = { "content-length": undefined, "transfer-encoding": "chunked" };
   const chunk = text => `${Buffer.byteLength(text).toString(16)}\r\n${text}\r\n`;
-  // The same create within the limit, refused for its media type or its method while half of it is still unsent.
   const within = call.body + " ".repeat(limit - Buffer.byteLength(call.body));
   const fits = { "content-length": Buffer.byteLength(within) };
   const other = (method, headers) => head({ ...fits, ...headers }).replace(/^POST /, method + " ");
@@ -464,12 +449,8 @@ test("HTTP refusal keeps an admitted caller's connection claimed until its body 
     const [refused] = await connection.responses(1);
     assert.deepEqual([refused?.status, refused?.connection], [status, "close"], label);
     if (status === 413) assert.deepEqual(JSON.parse(refused.text), { error: "Payload too large" }, label);
-    // The caller has its answer while the rest of its body is still unsent. Only an authenticated caller's
-    // connection stays open to have that body read and dropped.
     const state = await Promise.race([connection.closed.then(() => "closed"), settled().then(() => "open")]);
     assert.equal(state, discarded ? "open" : "closed", label);
-    // The rest of the body, and a write behind it in the same bytes. The connection closes when the body ends,
-    // and the write behind is refused before any check or never read.
     connection.write(rest + behind);
     const [, ...later] = await connection.closed;
     assert.deepEqual(later.map(response => [response.status, JSON.parse(response.text)]), later.map(() => [400, refusal]), label);
@@ -478,7 +459,6 @@ test("HTTP refusal keeps an admitted caller's connection claimed until its body 
     assert.deepEqual(upstream.wire(), [], label);
   }
 
-  // A response to HEAD has no body to write, and its headers are sent at once all the same.
   const headOnly = rawConnection(t, server);
   headOnly.write(head(declared).replace(/^POST /, "HEAD ") + body.slice(0, 1024));
   await settled();
@@ -488,8 +468,6 @@ test("HTTP refusal keeps an admitted caller's connection claimed until its body 
   await headOnly.closed;
   assert.equal(headOnly.text().match(/HTTP\/1\.1 /g).length, 1);
 
-  // A caller that leaves while its body is being discarded takes the discard's timer with it.
-  // The listener sees the callers above close a moment after they do, and their timers go with them.
   await settled();
   const idle = timers();
   assert.equal(idle, atStart);
@@ -501,7 +479,6 @@ test("HTTP refusal keeps an admitted caller's connection claimed until its body 
   await settled();
   assert.equal(timers(), idle);
 
-  // Malformed bytes in a body that is being discarded: the 413 already written stays the only answer.
   const connection = rawConnection(t, server);
   connection.write(head(chunked) + chunk(body.slice(0, limit + 1)));
   await connection.responses(1);
@@ -537,7 +514,6 @@ test("HTTP write whose caller left while its token verifier was pending is never
     settle(pending);
     await settled();
     assert.deepEqual(upstream.wire(), [], label);
-    // The exchange ended with its caller, so shutdown has nothing to wait for.
     const started = performance.now();
     await server.close();
     assert.ok(performance.now() - started < MCP_HTTP_SHUTDOWN_GRACE_MS / 2, label);
@@ -559,8 +535,6 @@ test("HTTP disconnect is still observed behind a refused request whose body is u
   assert.deepEqual(upstream.wire(), ["GET /v1/public/spaces", "POST /v1/public/spaces/1/boards/2/items"]);
 });
 
-// What a caller can leave behind a request in flight that would keep the listener from noticing that it has gone:
-// bytes that are never read, more refusals than one connection may queue, and a message that ends early.
 const leftBehind = server => {
   const call = { ...toolCall("plaky_create_item", createItem, { id: 2 }), body: "x".repeat(1 << 20) };
   const refused = rawRequest(server, call);
@@ -616,8 +590,6 @@ test("HTTP disconnect is observed, and a connected caller answered, behind whate
     assert.equal(upstream.requests.length, before + 1, label);
     connection.socket.destroy();
   }
-  // One refusal a connection, however many requests follow, and what follows it is not parsed: bytes that are no
-  // request would end the connection before the refusal is sent.
   for (const [label, parts] of [
     ["many requests", [rawRequest(server, { ...toolCall("plaky_create_item", createItem), body: "" }).repeat(400)]],
     ["bytes that are not a request", [rawRequest(server, toolCall("plaky_create_item", createItem)), "NOT HTTP\r\n\r\n"]],
@@ -647,11 +619,9 @@ test("HTTP bytes already written to a caller are still flushed when its side end
   subscribe("http.server.request.start", started);
   t.after(() => unsubscribe("http.server.request.start", started));
   const call = rawRequest(server, toolCall("plaky_list_items", { spaceId: 1, boardId: 2, includeRaw: true }));
-  // The first row is the caller's side ending between messages, which node:http handles by itself.
   for (const behind of ["", "POST "]) {
     const connection = rawConnection(t, server, { allowHalfOpen: true });
     connection.socket.pause();
-    // The caller reads nothing, so one of these responses cannot leave the listener's socket.
     for (let owed = false, sent = 0; !owed; sent += 1) {
       assert.ok(sent < 40, "the socket never filled");
       const before = upstream.requests.length;
@@ -695,8 +665,6 @@ test("HTTP malformed bytes behind a dispatched write do not cost the write its r
   }
 });
 
-// Closing a socket that still receives resets it, and the reset discards what its caller has not read yet. The caller
-// here reads nothing until it has sent everything.
 test("HTTP caller still sending when its write completes reads the receipt, and one that was not admitted is closed at once", { timeout: 60_000 }, async t => {
   const hold = heldReplies();
   const upstream = await upstreamFixture(t, hold.reply);
@@ -706,7 +674,6 @@ test("HTTP caller still sending when its write completes reads the receipt, and 
   const total = 24 * block.length;
   const behind = rawRequest(server, { ...call, body: "" }, { "content-length": String(total) });
   const badChunk = rawRequest(server, { ...call, body: "zz\r\n" }, { "content-length": undefined, "transfer-encoding": "chunked" });
-  // Sends in steps that wait for the socket to take them. Resolves to the number of blocks it took.
   const send = async (socket, from, to) => {
     for (let sent = from; sent < to; sent++) {
       if (socket.destroyed) return sent;

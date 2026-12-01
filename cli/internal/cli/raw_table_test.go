@@ -651,8 +651,6 @@ func TestRawCommandsTableDriven(t *testing.T) {
 	}
 }
 
-// A raw JSON body is checked against the operation's generated schema however
-// it is supplied, and a rejected body never reaches the API.
 func TestRawBodyConstraintsApplyToEveryBodySource(t *testing.T) {
 	group := []string{"raw", "create-item-group", "--space-id", "1", "--board-id", "2"}
 	move := []string{"raw", "move-item-to-group", "--space-id", "1", "--board-id", "2", "--item-id", "3"}
@@ -668,15 +666,11 @@ func TestRawBodyConstraintsApplyToEveryBodySource(t *testing.T) {
 		{name: "long title", args: group, body: `{"title":"` + strings.Repeat("a", 256) + `","color":"#123456"}`, wantErr: `"title" must have at most 255 character(s)`},
 		{name: "numeric title", args: group, body: `{"title":5,"color":"#123456"}`, wantErr: `"title" must be a string`},
 		{name: "text ID", args: move, body: `{"itemGroupId":"abc"}`, wantErr: `"itemGroupId" must be a non-negative int64 ID`},
-		// {} would clear the field, and an omitted array would remove those
-		// subscribers, so neither is sent on the caller's behalf.
 		{name: "field update without value", args: field, body: `{}`, wantErr: `"value" is required`},
 		{name: "field update with another property", args: field, body: `{"other":1}`, wantErr: `"value" is required`},
 		{name: "subscriptions without either array", args: subscriptions, body: `{}`, wantErr: `"userIds" is required`},
 		{name: "subscriptions without teamIds", args: subscriptions, body: `{"userIds":[]}`, wantErr: `"teamIds" is required`},
 		{name: "subscriptions without userIds", args: subscriptions, body: `{"teamIds":[]}`, wantErr: `"userIds" is required`},
-		// request.idArrayProperties: the property is an array and every
-		// element is an int64 ID. One bad element refuses the whole body.
 		{name: "null userIds", args: subscriptions, body: `{"userIds":null,"teamIds":[]}`, wantErr: `"userIds" must be an array of non-negative int64 IDs`},
 		{name: "null teamIds", args: subscriptions, body: `{"userIds":[],"teamIds":null}`, wantErr: `"teamIds" must be an array of non-negative int64 IDs`},
 		{name: "userIds as a string", args: subscriptions, body: `{"userIds":"5","teamIds":[]}`, wantErr: `"userIds" must be an array of non-negative int64 IDs`},
@@ -684,7 +678,6 @@ func TestRawBodyConstraintsApplyToEveryBodySource(t *testing.T) {
 		{name: "null element after a valid one", args: subscriptions, body: `{"userIds":[5,null],"teamIds":[]}`, wantErr: `"userIds" must be an array of non-negative int64 IDs`},
 		{name: "null subscribedUserIds", args: create, body: `{"title":"x","subscribedUserIds":null}`, wantErr: `"subscribedUserIds" must be an array of non-negative int64 IDs`},
 		{name: "fractional subscribedTeamIds element", args: create, body: `{"title":"x","subscribedTeamIds":[1.5]}`, wantErr: `"subscribedTeamIds" must be an array of non-negative int64 IDs`},
-		// request.fileNameProperties: the upload file-name rule.
 		{name: "dot-segment file name", args: rename, body: `{"name":".."}`, wantErr: `"name" must not be a dot segment`},
 		{name: "file name with a slash", args: rename, body: `{"name":"a/b"}`, wantErr: `"name" must be a safe UTF-8 name of at most 255 bytes`},
 		{name: "file name with a backslash", args: rename, body: `{"name":"a\\b"}`, wantErr: `"name" must be a safe UTF-8 name of at most 255 bytes`},
@@ -717,26 +710,20 @@ func TestRawBodyConstraintsApplyToEveryBodySource(t *testing.T) {
 		args       []string
 		body, want string
 	}{
-		// An ID above 2^53 keeps every digit, as a JSON number.
 		{move, `{"itemGroupId":9223372036854775807}`, `{"itemGroupId":9223372036854775807}`},
 		{move, `{"itemGroupId":"9223372036854775807"}`, `{"itemGroupId":9223372036854775807}`},
 		{move, `{"itemGroupId":9007199254740993}`, `{"itemGroupId":9007199254740993}`},
 		{move, `{"itemGroupId":1e3}`, `{"itemGroupId":1000}`},
 		{move, `{"itemGroupId":-0}`, `{"itemGroupId":0}`},
-		// A field value is sent as written whatever its type. null clears it.
 		{field, `{"value":null}`, `{"value":null}`},
 		{field, `{"value":""}`, `{"value":""}`},
 		{field, `{"value":0}`, `{"value":0}`},
 		{field, `{"value":false}`, `{"value":false}`},
 		{field, `{"value":9007199254740993}`, `{"value":9007199254740993}`},
-		// Two empty arrays state the removal of every subscriber.
 		{subscriptions, `{"userIds":[],"teamIds":[]}`, `{"teamIds":[],"userIds":[]}`},
-		// A digit-string element is sent as a JSON number, exact above 2^53.
-		// Duplicates and order are the caller's.
 		{subscriptions, `{"userIds":["5",5,"9223372036854775807",7],"teamIds":[9007199254740993]}`, `{"teamIds":[9007199254740993],"userIds":[5,5,9223372036854775807,7]}`},
 		{create, `{"title":"x","subscribedUserIds":["7"],"subscribedTeamIds":[]}`, `{"subscribedTeamIds":[],"subscribedUserIds":[7],"title":"x"}`},
 		{create, `{"title":"x"}`, `{"title":"x"}`},
-		// A file name inside the rule is sent byte for byte.
 		{rename, `{"name":"résumé 日本語.txt"}`, `{"name":"résumé 日本語.txt"}`},
 		{rename, `{"name":"` + strings.Repeat("é", 127) + `a"}`, `{"name":"` + strings.Repeat("é", 127) + `a"}`},
 	} {
@@ -759,8 +746,6 @@ func TestRawBodyConstraintsApplyToEveryBodySource(t *testing.T) {
 	}
 }
 
-// The file-name rule has one byte limit, and it is the one the metadata states
-// for an upload. A rename has no limit of its own.
 func TestFileNameByteLimitIsTheMetadataUploadPolicy(t *testing.T) {
 	policies := 0
 	for id, operation := range loadRawOperations(t) {
@@ -778,8 +763,6 @@ func TestFileNameByteLimitIsTheMetadataUploadPolicy(t *testing.T) {
 	}
 }
 
-// Go's base-prefix and underscore integer spellings are not decimal integers,
-// and the raw MCP schema accepts none of them.
 func TestRawIntegerFlagsAcceptOnlyCanonicalDecimals(t *testing.T) {
 	base := []string{"raw", "list-items", "--space-id", "1", "--board-id", "2"}
 	for _, flag := range []string{"--parent-id", "--board-view-id", "--page", "--page-size"} {
@@ -834,7 +817,6 @@ func TestRawIntegerFlagsAcceptOnlyCanonicalDecimals(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// pflag prints both int and int64 flags as "int".
 	for _, line := range []string{"--parent-id int ", "--board-view-id int ", "--page int ", "--page-size int "} {
 		if !strings.Contains(help, line) || strings.Contains(help, "(default 0)") {
 			t.Fatalf("help changed for %q:\n%s", line, help)
@@ -842,17 +824,12 @@ func TestRawIntegerFlagsAcceptOnlyCanonicalDecimals(t *testing.T) {
 	}
 }
 
-// collectFlags gathers what a flag set's VisitAll visits. The element type is
-// inferred, so the test needs no import of the flag package.
 func collectFlags[F any](visitAll func(func(F))) []F {
 	var flags []F
 	visitAll(func(flag F) { flags = append(flags, flag) })
 	return flags
 }
 
-// No integer flag anywhere in the command tree, hand-written or generated,
-// falls back to Go's base-prefix, underscore, leading-zero or plus-sign
-// spellings. The hand-written ones keep their names and defaults.
 func TestEveryIntegerFlagAcceptsOnlyCanonicalDecimals(t *testing.T) {
 	root, err := NewRootCommand()
 	if err != nil {
@@ -896,8 +873,6 @@ func TestEveryIntegerFlagAcceptsOnlyCanonicalDecimals(t *testing.T) {
 		}
 	}
 
-	// End to end: the command stops before any request, and help still
-	// states the type and the default.
 	for _, command := range [][]string{
 		{"find", "--type", "item", "--query", "x", "--space-id", "1", "--board-id", "2", "--limit"},
 		{"find", "--type", "item", "--query", "x", "--space-id", "1", "--board-id", "2", "--page"},
@@ -921,8 +896,6 @@ func TestEveryIntegerFlagAcceptsOnlyCanonicalDecimals(t *testing.T) {
 			})
 		}
 	}
-	// The bounds are the ones each command already stated. A negative int64
-	// is now refused when the flag is parsed, as for the generated flags.
 	export := []string{"items-export", "--space-id", "1", "--board-id", "2"}
 	find := []string{"find", "--type", "item", "--query", "x", "--space-id", "1", "--board-id", "2"}
 	for _, test := range []struct {
@@ -1317,11 +1290,6 @@ func TestRawHelpIsDeterministicAndListsAllOperations(t *testing.T) {
 	}
 }
 
-// Plaky ignored the header when it was observed, so the help must not suggest
-// that a key makes a repeated write safe.
-// The operation description is the one text that carries the live safety
-// facts. `raw <op> --help` prints it as it stands in the metadata, where the
-// raw MCP tool description and the docs index also read it.
 func TestRawHelpStatesTheOperationDescription(t *testing.T) {
 	operations := loadRawOperations(t)
 	if len(operations) != 35 {

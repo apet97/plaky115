@@ -17,8 +17,6 @@ const cases = corpus.cases.map((entry) => {
   };
 });
 
-// The SDK remembers configured keys for the life of the module and offers no
-// reset, so each run configures its keys in a worker, which loads its own copy.
 const sdkUrl = new URL("../esm/index.js", import.meta.url).href;
 const workerSource = `
   const { parentPort, workerData } = require("node:worker_threads");
@@ -63,9 +61,6 @@ for (const [order, keys] of [["file order", cases.map((entry) => entry.key)], ["
   });
 }
 
-// The corpus case digits-only-key-in-text is a plain-text case: redact() does
-// not know JSON and replaces the key's digits inside the number. The tests
-// below hold redactRecord to the structured rule for the same key and text.
 test("redactRecord keeps the number that the plain-text digits-only case rewrites", () => {
   const { key, input, expected } = cases.find((entry) => entry.name === "digits-only-key-in-text");
   const marker = corpus.marker;

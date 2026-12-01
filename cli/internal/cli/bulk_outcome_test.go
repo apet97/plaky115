@@ -15,8 +15,6 @@ import (
 	"testing"
 )
 
-// cancelOnClose is a response body that cancels the run once the client has
-// read and closed it: the entry it answers completes and the next is not sent.
 type cancelOnClose struct {
 	io.Reader
 	cancel context.CancelFunc
@@ -24,9 +22,6 @@ type cancelOnClose struct {
 
 func (b cancelOnClose) Close() error { b.cancel(); return nil }
 
-// The exit status and the --json envelope of items-bulk-update are derived
-// from the report rows. Each entry below names the answer its write receives;
-// "invalid" is an entry the CLI refuses before any request.
 func TestBulkUpdateOutcomeDecidesTheExitStatusAndTheEnvelope(t *testing.T) {
 	for _, test := range []struct {
 		name     string
@@ -124,7 +119,6 @@ func TestBulkUpdateOutcomeDecidesTheExitStatusAndTheEnvelope(t *testing.T) {
 					t.Fatalf("exit %d (want %d), %d request(s) (want %d), statuses %v (want %v), stderr %q", code, test.code, calls, test.calls, statuses, test.statuses, &stderr)
 				}
 
-				// The envelope repeats what the rows say and nothing else.
 				want := ""
 				if incomplete > 0 {
 					message := fmt.Sprintf("bulk update: %d of %d entries incomplete", incomplete, len(rows))
@@ -142,8 +136,6 @@ func TestBulkUpdateOutcomeDecidesTheExitStatusAndTheEnvelope(t *testing.T) {
 	}
 }
 
-// When the report cannot be written, the exit status and the envelope are all a
-// caller has: they still say whether a write was sent and may have been applied.
 func TestBulkUpdateWhoseReportCannotBeWrittenStillReportsItsOutcome(t *testing.T) {
 	for name, test := range map[string]struct {
 		statuses             []int
@@ -195,7 +187,6 @@ func TestBulkUpdateWhoseReportCannotBeWrittenStillReportsItsOutcome(t *testing.T
 	}
 }
 
-// An entry whose itemId is not an ID is reported with the value that was given.
 func TestBulkReportPrintsAnInvalidItemIDAsGiven(t *testing.T) {
 	keyShaped := "plk_" + "fixtureABC"
 	path := filepath.Join(t.TempDir(), "batch.json")
@@ -246,7 +237,6 @@ func TestBulkReportPrintsAnInvalidItemIDAsGiven(t *testing.T) {
 	}
 }
 
-// A property the command does not know cannot be sent, so it is refused rather than left out.
 func TestBulkUpdateRefusesAnEntryPropertyItDoesNotKnow(t *testing.T) {
 	calls := 0
 	useWorkflowTransport(t, func(*http.Request) (*http.Response, error) { calls++; return nil, io.ErrUnexpectedEOF })

@@ -337,8 +337,6 @@ async function probeItemWrites(surface, itemId, commentId, adapter) {
   if (await findComment()) throw new Error(`${surface} deleted comment is still in the thread`);
   forgetArtifact("comments", commentId);
   record(surface, "deleteItemComment", { commentId });
-  // The SDK resolves a void operation to undefined, and the CLI and MCP print an ok receipt:
-  // none of them hands the response body to its caller, so only the direct API can assert it is empty.
   if (!adapter.observesEmptyDeleteBody) {
     record(surface, "deleteItemComment.emptyBody", { commentId, surfaceDiscardsVoidBody: true }, SKIP_UNSUPPORTED);
   }
@@ -1034,7 +1032,6 @@ async function mcpItemWriteSweep(client, itemId, itemTitle, commentId) {
   let plannedInput;
   let findsItemFields;
   let readsItemFields = false;
-  // Raw tools are compact by default; includeRaw adds the payload that the checks below read.
   const rawOf = (result, tool) => {
     if (!result?.raw || typeof result.raw !== "object") throw new Error(`mcp ${tool} with includeRaw did not return its payload`);
     return result.raw;
@@ -1057,7 +1054,6 @@ async function mcpItemWriteSweep(client, itemId, itemTitle, commentId) {
     readBoardFields: async () => {
       const board = await invokeMcpTool(client, "plaky_get_board", { spaceId, boardId, includeRaw: true });
       if (board?.rawOmitted === true) {
-        // A board payload over the raw size bound is not returned, so the tool cannot show the field definitions.
         record("mcp", "tool plaky_get_board fields", { rawOmitted: true }, SKIP_UNSUPPORTED);
         return (await api("GET", boardPath))?.fields;
       }
@@ -1077,7 +1073,6 @@ async function mcpItemWriteSweep(client, itemId, itemTitle, commentId) {
         const available = Array.isArray(raw?.fields);
         if (findsItemFields === undefined) record("mcp", "tool plaky_find item fields", {}, available ? undefined : SKIP_UNSUPPORTED);
         findsItemFields = available;
-        // The curated search must show the same stored value as the raw read.
         const value = (list) => list.find(entry => entry?.key === probeField.key)?.value;
         if (available && !Object.is(value(raw.fields), value(fields))) {
           throw new Error("mcp plaky_find and plaky_get_item disagree on the probe field value");
@@ -1086,7 +1081,6 @@ async function mcpItemWriteSweep(client, itemId, itemTitle, commentId) {
       return { fields };
     },
     updateField: (key, body) => updateStored("plaky_update_item_field", { itemFieldKey: key, body }, { [key]: body.value }),
-    // The multi-field response is only known to carry the item; the read-back checks its value.
     updateFields: (body) => updateStored("plaky_update_item_fields", { body }, {}),
     rejectFields: async (body) => {
       assertDispatchAllowed();

@@ -260,7 +260,6 @@ test("raw moves record the exact destination group before issuing the mutation",
 const metadataOperations = JSON.parse(readFileSync(join(root, "openapi/plaky115-operation-metadata.json"), "utf8")).operations;
 
 test("raw tools check every ID-array body property that the metadata names and leave the body as written", () => {
-  // memberIds and watchers are unknown to the SDK serializer: only the descriptor can put the check here.
   const source = buildRawToolModule(operation({
     operationId: "setWidgetMembers", method: "PUT", path: "/v1/widgets/members",
     request: {
@@ -288,7 +287,6 @@ test("raw tools apply the upload file-name rule to a file-name body property in 
   assert.deepEqual(rename.request.fileNameProperties, ["name"]);
   const source = buildRawToolModule(rename);
   const plain = buildRawToolModule({ ...rename, request: { ...rename.request, fileNameProperties: undefined } });
-  // The rule is one refinement on the property: every other line, the attempt.mutate block included, is the same.
   const [lines, plainLines] = [source.split("\n"), plain.split("\n")];
   assert.deepEqual(lines.filter((line) => !plainLines.includes(line)), [
     'import { uploadFileName } from "../../runtime/upload.js";',
@@ -301,7 +299,6 @@ test("raw tools apply the upload file-name rule to a file-name body property in 
   for (const entry of metadataOperations) {
     if (entry.request.fileNameProperties === undefined) assert.ok(!buildRawToolModule(entry).includes("uploadFileName"), entry.operationId);
   }
-  // A property the generator cannot check as a required string must stop generation.
   for (const request of [
     { ...rename.request, fileNameProperties: ["description"] },
     { ...rename.request, requiredScalarSchemas: { name: { type: "integer" } } },
@@ -332,11 +329,9 @@ test("every raw tool with a JSON body checks the caller's own body before any sc
       assert.deepEqual([body, lines.filter((line) => line.includes("exactJson"))], [[], []], entry.operationId);
       continue;
     }
-    // One body argument, and its whole schema sits inside exactJson( ... ) so no copy precedes the check.
     assert.equal(body.length, 1, entry.operationId);
     assert.match(body[0], /^ {2}body: exactJson\(z\.(?:record|looseObject)\(.*\)\)\.describe\("JSON request body for [^"]*"\)(?:\.optional\(\))?,$/, entry.operationId);
     assert.ok(lines.includes('import { exactJson } from "../../runtime/exact-json.js";'), entry.operationId);
-    // The handler sends the validated body itself, never a rebuilt one.
     assert.deepEqual(lines.filter((line) => /^\s+body[:,]/.test(line) && line !== body[0]), ["          body: parsed.body,"], entry.operationId);
     wrapped.push(entry.operationId);
   }
@@ -348,7 +343,6 @@ test("every raw tool with a JSON body checks the caller's own body before any sc
 
 test("an optional response array accepts null, and a required property and the created ID stay as they were", () => {
   const source = buildRawToolModule(operation({
-    // createItem is one of the four operations with a receipt key for its created ID.
     operationId: "createItem", method: "POST", path: "/v1/widgets",
     request: { kind: "json", required: true, mediaType: "application/json", requiredProperties: [] },
     success: {
@@ -359,7 +353,6 @@ test("an optional response array accepts null, and a required property and the c
   }));
   assert.match(source, /^const rawOutput = z\.looseObject\(\{ owner: z\.unknown\(\), id: z\.unknown\(\), fields: z\.array\(z\.unknown\(\)\)\.nullish\(\), tags: z\.array\(z\.unknown\(\)\)\.nullish\(\) \}\);$/m);
   assert.match(source, /^ {10}requireCreatedId: true,$/m);
-  // The validator still runs inside the attempt, after the response and before the receipt is completed.
   assert.match(source, /\}, ctx\.requestOptions\);\n {8}rawOutput\.parse\(result\);\n {8}return result;\n {6}\},\n {4}\}\);/);
   for (const entry of metadataOperations) {
     assert.ok(!/z\.array\(z\.unknown\(\)\)\.optional\(\)/.test(buildRawToolModule(entry)), entry.operationId);
@@ -367,7 +360,6 @@ test("an optional response array accepts null, and a required property and the c
 });
 
 test("the SDK body serializer names exactly the body ID properties that the metadata declares", () => {
-  // The SDK writes each named property as exact JSON integers and takes a name ending in "Ids" as an array.
   const sdk = readFileSync(join(root, "sdk/src/runtime/internal/request-builders.ts"), "utf8");
   const map = /const bodyIdFields = new Map<string, readonly string\[\]>\(\[\n([\s\S]*?)\n\]\);/.exec(sdk)[1];
   const serialized = Object.fromEntries([...map.matchAll(/\["(\w+)", (\[[^\]]*\])\]/g)].map(([, id, names]) => [id, JSON.parse(names).sort()]));

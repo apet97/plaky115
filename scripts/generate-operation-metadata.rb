@@ -15,8 +15,6 @@ COMPACT_KINDS = %w[raw space board item comment itemGroup itemFile downloadLink]
 CONFIRMATIONS = %w[none destructive].freeze
 MCP_SCOPES = %w[read write destructive].freeze
 
-# Every x-plaky115-* key this toolkit reads. An operation extension maps to the keys its object may
-# carry, or to nil when its value is not an object or is free-form.
 EXTENSION_PREFIX = "x-plaky115-"
 OPERATION_EXTENSIONS = {
   "x-plaky115-compact-kind" => nil,
@@ -30,7 +28,6 @@ OPERATION_EXTENSIONS = {
   "x-plaky115-success-status" => nil,
   "x-plaky115-usage-example" => %w[title description position request response],
 }.freeze
-# Read from schemas by the type generator and the overlay tests, never from an operation.
 SCHEMA_EXTENSIONS = %w[x-plaky115-evidence x-plaky115-unknown-attribute-type].freeze
 
 PARAMETER_SCHEMA_KEYS = %w[
@@ -38,13 +35,9 @@ PARAMETER_SCHEMA_KEYS = %w[
   minLength maxLength pattern minItems maxItems uniqueItems multipleOf
 ].freeze
 
-# Words that only describe. Every other keyword would change what is accepted or sent, so one that the metadata does
-# not carry stops generation instead of being dropped.
 DESCRIPTIVE_SCHEMA_KEYS = %w[title description example examples].freeze
 PARAMETER_KEYS = %w[name in required style explode schema description example examples].freeze
 
-# OpenAPI int32 is a range, not only a label. Stating it as explicit bounds lets
-# the CLI and MCP generators enforce it without interpreting formats themselves.
 INT32_BOUNDS = { "minimum" => -2_147_483_648, "maximum" => 2_147_483_647 }.freeze
 
 def load_yaml(path)
@@ -57,7 +50,6 @@ def fetch_ref(schema, spec, seen = [])
   reference = schema.fetch("$ref")
   raise ArgumentError, "only local $ref values are supported: #{reference}" unless reference.start_with?("#/")
   raise ArgumentError, "cyclic local $ref: #{reference}" if seen.include?(reference)
-  # The target alone is read, so a constraint beside the reference would be dropped.
   siblings = schema.keys - ["$ref"] - DESCRIPTIVE_SCHEMA_KEYS
   raise ArgumentError, "keyword #{siblings.first} beside $ref #{reference} is not supported" unless siblings.empty?
 
@@ -113,8 +105,6 @@ def success_shape(status, response, spec, operation)
   }.compact
   if root_kind == "object"
     output["requiredProperties"] = required_properties(schema, "successful response #{status}")
-    # A property the contract types as ["array", "null"] is not checked: a response that breaks a checked one makes a
-    # write ambiguous, and that rule covers only what the surfaces read.
     optional_arrays = schema.fetch("properties", {}).select do |key, property|
       fetch_ref(property, spec)["type"] == "array" && !output["requiredProperties"].include?(key)
     end.keys
@@ -163,12 +153,6 @@ def list_operation?(operation, success, spec)
   !!(schema.is_a?(Hash) && schema.dig("properties", "hasMore"))
 end
 
-# Scope and read-only annotations select the MCP mount scope and the receipt
-# path, so they must agree with the HTTP method instead of being trusted alone.
-#
-# destructiveHint is the MCP annotation, where false promises only additive
-# updates. The destructive scope is the narrower class that also requires
-# confirmation, so the scope implies the hint and never the reverse.
 def validate_method_semantics!(method, read_only, destructive_hint, scopes)
   unknown = scopes - MCP_SCOPES
   raise ArgumentError, "unknown MCP scope #{unknown.first}" unless unknown.empty?
@@ -185,8 +169,6 @@ def validate_method_semantics!(method, read_only, destructive_hint, scopes)
   raise ArgumentError, "DELETE operation must be destructive" if method == "delete" && !(destructive_hint && guarded)
 end
 
-# One description per operation reaches every surface: the MCP tool description,
-# the docs index and raw CLI help. A second copy under x-plaky115-mcp could drift.
 def operation_description(operation)
   mcp = operation["x-plaky115-mcp"]
   return collapse_whitespace(operation["description"]) unless mcp.is_a?(Hash)
@@ -241,7 +223,6 @@ def operation_semantics(operation, method)
 
   destructive_hint = mcp.fetch("destructiveHint")
   validate_method_semantics!(method, mcp.fetch("readOnlyHint"), destructive_hint, scopes)
-  # "destructive" is the scope and confirmation class, one fact declared twice.
   destructive = scopes.include?("destructive")
   if destructive != (confirmation == "destructive")
     raise ArgumentError, "destructive scope and destructive confirmation must be declared together"
@@ -354,10 +335,6 @@ def request_metadata(operation, spec)
   output
 end
 
-# The keywords a request body may use. The surfaces check a required string, IDs,
-# arrays of IDs and file names, and leave the rest of a body to the API, so a
-# keyword here is either carried or harmless to leave out. Any other one could
-# hide an ID, a required property or a value the contract excludes.
 BODY_KEYS = {
   "object" => %w[type properties required minProperties additionalProperties],
   "array" => %w[type items uniqueItems],
@@ -369,7 +346,6 @@ BODY_KEYS = {
 }.freeze
 ID_KEYS = %w[type format].freeze
 
-# An ID is checked as a property of the body whose name ends in Id, and as an element of an array property of the body.
 def check_body_schema(raw_schema, spec, label, place = :body, seen = [])
   schema = fetch_ref(raw_schema, spec)
   raise ArgumentError, "#{label} must be a schema object" unless schema.is_a?(Hash)
@@ -575,8 +551,6 @@ def validate_unique_metadata!(operations)
   end
 end
 
-# An extension the generator does not know is a misspelling until proven otherwise: skipping it
-# would drop the descriptor it was meant to produce from every generated surface without a word.
 def unknown_extension!(key, place)
   raise ArgumentError, "unknown extension #{key} #{place}"
 end
@@ -591,13 +565,11 @@ def validate_operation_extensions!(operation)
     next unless allowed && value.is_a?(Hash)
 
     unknown = value.keys.map(&:to_s) - allowed
-    # x-plaky115-mcp.description has its own message, in operation_description.
     unknown -= ["description"] if key == "x-plaky115-mcp"
     raise ArgumentError, "unknown key #{unknown.first} in #{key} #{place}" unless unknown.empty?
   end
 end
 
-# Everything that is not an operation object: the document root, path items, parameters, responses and schemas.
 def validate_nested_extensions!(node, pointer)
   case node
   when Hash

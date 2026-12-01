@@ -48,9 +48,7 @@ type Client struct {
 	writeHTTP       *http.Client
 	preserveNumbers bool
 	onWriteDispatch func()
-	// redactor removes this client's own API key from every error text a
-	// response contributes to.
-	redactor Redactor
+	redactor        Redactor
 }
 
 func New(opts ClientOptions) (*Client, error) {
@@ -204,9 +202,6 @@ func validateResponseShape(operationID, kind string, value any, requiredProperti
 	return nil
 }
 
-// ValidateOptionalArrays checks that each named property of a decoded response
-// object is an array when it is present and not null. A failure is a
-// response-contract failure, like one from ValidateResponseShape.
 func ValidateOptionalArrays(operationID string, value any, properties ...string) error {
 	record, _ := value.(map[string]any)
 	for _, property := range properties {
@@ -249,15 +244,10 @@ func (c Client) WithWriteDispatchObserver(observe func()) *Client {
 }
 
 func (c *Client) Do(ctx context.Context, req Request, out any) error {
-	// Before the retry loop, the write-dispatch observer and the masking of a
-	// sensitive operation's errors: nothing was sent, and the text names only
-	// the request part.
 	if err := req.textProblem(); err != nil {
 		return err
 	}
 	err := c.redactor.redactError(c.doWithRetries(ctx, req, out))
-	// An error from before the exchange holds nothing the API sent, so it is
-	// reported as it is, and not as a failed request.
 	if !req.SensitiveOutput || !IsRequestFailure(err) || err == context.Canceled || err == context.DeadlineExceeded {
 		return err
 	}
@@ -354,8 +344,6 @@ func (c *Client) doOnce(ctx context.Context, req Request, out any) error {
 		httpReq.Header.Set("Idempotency-Key", req.Idempotency)
 	}
 	httpReq.Header.Set("User-Agent", c.opts.UserAgent)
-	// The transport refuses such a value without sending anything. Refusing it
-	// here keeps that failure from being counted as a dispatched write.
 	for name, values := range httpReq.Header {
 		if slices.ContainsFunc(values, hasHeaderControl) {
 			if body != nil {
@@ -491,9 +479,7 @@ func prepareRequestBody(ctx context.Context, req Request) (io.ReadCloser, string
 	var framing bytes.Buffer
 	writer := multipart.NewWriter(&framing)
 	header := make(textproto.MIMEHeader)
-	// Written by hand in the form fetch sends. mime.FormatMediaType would turn a
-	// non-ASCII name into filename*=utf-8''..., which RFC 7578 section 4.2 rules
-	// out for multipart/form-data, and would backslash-escape a quote.
+	// RFC 7578 section 4.2 rules out the filename* form that mime.FormatMediaType writes.
 	header.Set("Content-Disposition", `form-data; name="`+formDataParameter.Replace(fieldName)+`"; filename="`+formDataParameter.Replace(m.FileName)+`"`)
 	header.Set("Content-Type", contentType)
 	if _, err := writer.CreatePart(header); err != nil {
@@ -514,8 +500,6 @@ func prepareRequestBody(ctx context.Context, req Request) (io.ReadCloser, string
 	return body, writer.FormDataContentType(), nil
 }
 
-// formDataParameter escapes a form-data name or file name as the WHATWG
-// multipart/form-data encoding does. Every other character is sent as UTF-8.
 var formDataParameter = strings.NewReplacer(`"`, "%22", "\r", "%0D", "\n", "%0A")
 
 type multipartRequestBody struct {

@@ -67,8 +67,6 @@ export function validateUploadFileName(fileName: unknown): string {
       "fileName must not contain slash or control characters.",
     );
   }
-  // FormData and TextEncoder replace an unpaired surrogate with U+FFFD, so the
-  // stored name would differ from the one given.
   if (!fileName.isWellFormed()) {
     throw new UploadValidationError(
       "invalid-filename",
@@ -88,14 +86,10 @@ export function validateUploadFileName(fileName: unknown): string {
 
 export function normalizeUploadMediaType(contentType: unknown): string {
   if (contentType === undefined) return DEFAULT_CONTENT_TYPE;
-  // The rule precedes trim(), which would drop a Unicode space instead of refusing it.
   if (typeof contentType !== "string" || !/^[\x20-\x7e]+$/.test(contentType)) {
     throw new UploadValidationError("invalid-media-type", "contentType", "contentType must be a valid media type.");
   }
   const segments = splitMediaType(contentType.trim());
-  // RFC 9110 allows optional whitespace before the ";" of a parameter as well
-  // as after it, so the type may be followed by spaces. A pattern such as / +$/
-  // would retry at every space of a long run, and this reads text of any length.
   const type = segments.shift();
   if (type === undefined) throw invalidMediaType();
   let end = type.length;
@@ -117,8 +111,6 @@ export function normalizeUploadMediaType(contentType: unknown): string {
   return `${head.slice(0, slash).toLowerCase()}/${head.slice(slash + 1).toLowerCase()}${parameters.length > 0 ? `;${parameters.join(";")}` : ""}`;
 }
 
-// The file is sent as a Blob, which carries its whole media type in lower case,
-// a parameter value included. A plan states what is sent.
 function sentMediaType(contentType: unknown): string {
   return normalizeUploadMediaType(contentType).toLowerCase();
 }
@@ -213,8 +205,6 @@ function validParameterValue(value: string): boolean {
   if (value.length < 2 || value[0] !== '"' || value[value.length - 1] !== '"') return false;
   for (let index = 1; index < value.length - 1; index++) {
     const code = value.charCodeAt(index);
-    // A Blob drops a type with any character outside U+0020 to U+007E, and the
-    // part would then be sent as application/octet-stream.
     if (code < 0x20 || code >= 0x7f) {
       if (code !== 0x09) return false;
     }

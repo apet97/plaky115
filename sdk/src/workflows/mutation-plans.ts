@@ -71,7 +71,6 @@ export function normalizeMoveToGroupPlan(input: ItemMutationInput): NormalizedMu
 
 export function normalizeOverrideSubscriptionsPlan(input: ItemMutationInput): NormalizedMutationPlan {
   const body = { ...jsonBody(input.body) };
-  // The API reads an omitted array as an empty one and removes those subscribers.
   if (body["userIds"] === undefined) throw new TypeError("body.userIds is required; pass an empty array to remove every subscribed user");
   if (body["teamIds"] === undefined) throw new TypeError("body.teamIds is required; pass an empty array to remove every subscribed team");
   normalizeIdArrays(body, ["userIds", "teamIds"]);
@@ -193,8 +192,6 @@ export type NormalizedUploadPlan = Readonly<{
   upload: NormalizedUpload;
 }>;
 
-// `body` is JSON data this module owns: a snapshot from jsonBody, or a copy of
-// one whose changed members are canonical ID strings.
 function plan(
   operationId: string,
   targetIds: Record<string, string>,
@@ -234,7 +231,6 @@ function canonicalIdValue(value: unknown, label: string): string {
 }
 
 function plainBody(value: unknown, path: string): Record<string, unknown> {
-  // A value of JSON.rawJSON is an object that stands for a number, a string, a boolean or null.
   if (value === null || typeof value !== "object" || Array.isArray(value) || isRawJson(value)) throw new TypeError(`${path} must be a plain object`);
   const prototype = Object.getPrototypeOf(value);
   if (prototype !== Object.prototype && prototype !== null) throw new TypeError(`${path} must be a plain object`);
@@ -266,10 +262,6 @@ function conflict(left: string, right: string): TypeError {
   return new TypeError(`${left} and ${right} cannot both be provided`);
 }
 
-// The caller's body is serialized once, here. Every guard reads the frozen copy
-// and the copy is what is sent, so a getter, a toJSON method or a proxy that
-// answers differently the next time it is read cannot pass a guard with one
-// value and reach the API with another.
 export function jsonBody(value: unknown): Readonly<Record<string, unknown>> {
   return snapshotBody(plainBody(value, "body"));
 }
@@ -278,10 +270,6 @@ export function snapshotBody(body: Record<string, unknown>): Readonly<Record<str
   return plainBody(snapshotJson(body), "body");
 }
 
-/**
- * A deeply frozen JSON copy of `value`, or `undefined` when JSON has nothing to send for it. A number the caller
- * wrote with JSON.rawJSON stays the text it was written as, because a double may not hold its digits.
- */
 export function snapshotJson(value: unknown): unknown {
   const json: string | undefined = stringifyJsonBody(value);
   return json === undefined ? undefined : JSON.parse(json, (_key, member: unknown, context?: { source?: string }) => {

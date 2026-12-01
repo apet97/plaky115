@@ -15,7 +15,6 @@ import (
 	"time"
 )
 
-// heldInput blocks every read until it is released, and counts them.
 type heldInput struct {
 	reads    atomic.Int32
 	released chan struct{}
@@ -27,7 +26,6 @@ func (h *heldInput) Read([]byte) (int, error) {
 	return 0, errors.New("released")
 }
 
-// Once the client has its key nothing reads stdin, whatever the arguments say.
 func TestNoErrorReadsStdinForASettledKeyOrAgainstTheFlag(t *testing.T) {
 	const key = "fixture-key-abcdef01"
 	for _, test := range []struct {
@@ -67,8 +65,6 @@ func TestNoErrorReadsStdinForASettledKeyOrAgainstTheFlag(t *testing.T) {
 	}
 }
 
-// A key that arrived late is read once, however many errors are printed, and no
-// argument is taken for it.
 func TestALateKeyIsReadOnce(t *testing.T) {
 	const key = "fixture-key-abcdef01"
 	root, printer, err := newRootCommand([]string{"unknown-command", "--bogus", "--api-key-stdin"}, nil)
@@ -85,8 +81,6 @@ func TestALateKeyIsReadOnce(t *testing.T) {
 	}
 }
 
-// Nothing has been typed at a terminal when an error precedes the read, and an
-// argument may be the key.
 func TestNoErrorWaitsForATerminal(t *testing.T) {
 	terminal, err := os.OpenFile("/dev/ptmx", os.O_RDWR, 0)
 	if err != nil {

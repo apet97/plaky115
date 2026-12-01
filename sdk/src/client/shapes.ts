@@ -16,14 +16,8 @@ export type ExactId = number | string;
 type Schemas = components["schemas"];
 type WithBrandedId<T, Id> = Omit<T, "id"> & { id?: Id | undefined };
 
-// A request body whose optional properties also accept an explicit `undefined`
-// (omitted from the wire), so callers under `exactOptionalPropertyTypes` can
-// pass their own optional values straight through.
 export type OptionalInput<T> = { [K in keyof T]: {} extends Pick<T, K> ? T[K] | undefined : T[K] };
 
-// A response-position enum: the values the contract lists, which editors still
-// complete, plus any other string. The SDK does not validate responses, so a
-// value Plaky adds later must type-check instead of being ruled out.
 type OpenEnum<T extends string> = T | (string & {});
 type OpenEnums<T> = { [K in keyof T]: T[K] | (string extends T[K] ? never : [Extract<T[K], string>] extends [never] ? never : string & {}) };
 
@@ -69,11 +63,6 @@ type DefinitionVariant<D> = D extends { readonly type: infer K; readonly configu
 type KnownConfiguration<D> = D extends { readonly configuration?: infer C } ? (unknown extends C ? never : OpenEnums<C>) : never;
 type Intersection<U> = (U extends unknown ? (member: U) => void : never) extends (member: infer I) => void ? I : never;
 
-// A board field definition. `field.type === "STATUS"` narrows `configuration`
-// to the configuration the contract declares for that type. The last variant
-// accepts any other `type`, including a hand-built `FieldShape`. TypeScript
-// cannot drop it when a known type is tested, so its configuration is the
-// intersection of the known ones and leaves their property types as narrowed.
 type BoardFieldShape = FieldBase & (
   | DefinitionVariant<AttributeDefinition>
   | { type?: string | undefined; configuration?: (Record<string, unknown> & Intersection<KnownConfiguration<AttributeDefinition>>) | undefined }

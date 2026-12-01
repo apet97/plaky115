@@ -45,9 +45,6 @@ const ROOT_KINDS = ["object", "array", "string", "integer", "number", "boolean"]
 const SCOPES = ["read", "write", "destructive"];
 const EXPECTED_OPERATIONS_PATH = "openapi/plaky115-expected-operations.json";
 
-// The generators trust what this returns. The file must pass the per-operation rules and hold exactly the
-// operations the source root expects, so a hand-edited or stale file cannot generate a surface that is
-// missing an operation or its guard.
 export function loadOperationMetadata(root, relativePath = "openapi/plaky115-operation-metadata.json") {
   const path = isAbsolute(relativePath) ? relativePath : join(root, relativePath);
   const metadata = validateOperationMetadata(JSON.parse(readFileSync(path, "utf8")));
@@ -125,9 +122,6 @@ export function validateOperationMetadata(metadata) {
   return { ...structuredClone(metadata), operations };
 }
 
-// The rules scripts/generate-operation-metadata.rb applies when it writes the file, held again when the
-// file is read: the scopes select the MCP mount and the confirmation selects the raw CLI's --confirm guard,
-// so neither may disagree with the HTTP method.
 function validateMethodSemantics(operation, id) {
   const { method, scopes, readOnly, destructiveHint } = operation;
   if (scopes.length === 0 || new Set(scopes).size !== scopes.length || scopes.some((scope) => !SCOPES.includes(scope))) {

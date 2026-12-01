@@ -539,14 +539,12 @@ test("updateField refuses a body that would reach the API without value", async 
     { value: 1, toJSON() { return {}; } }, new URLSearchParams("value=1"),
   ];
   for (const [index, body] of incomplete.entries()) {
-    // An object whose own state JSON cannot see is refused for that reason first; neither message lets it through.
     const opaque = body instanceof URLSearchParams || (body !== null && typeof body === "object" && Object.getPrototypeOf(body)?.value === 1);
     await assert.rejects(client.items.updateField({ ...field, body }, options), error =>
       error instanceof TypeError && (opaque ? error.message.startsWith("Request body contains an object with no JSON form")
         : error.message === "body.value is required; pass { value: null } to clear the field"),
     `incomplete body ${index}`);
   }
-  // A Blob has no JSON form at all, so it is refused as binary data and not as an empty object.
   await assert.rejects(client.items.updateField({ ...field, body: new Blob(['{"value":1}']) }, options), binaryRefused);
   assert.deepEqual(seen, { fetch: [], interceptor: 0, dispatch: 0 });
 
@@ -627,7 +625,6 @@ test("finite numbers and exact ID strings reach the wire byte for byte", async (
   assert.deepEqual(seen.fetch, sent.flatMap(([, token]) => [["PATCH", `{"value":${token}}`], ["PATCH", `{"Field":${token}}`]]));
   await client.items.create({ ...scope, body: { title: "t", groupId: largestId, fields: { Estimate: -0 } } }, options);
   assert.deepEqual(seen.fetch.at(-1), ["POST", `{"title":"t","groupId":${largestId},"fields":{"Estimate":0}}`]);
-  // A whole body that is raw JSON has no properties, whatever operation it is for.
   await client.request({ method: "POST", path: "/v1/public/echo", operationId: "createItem", body: JSON.rawJSON("1.50") }, options);
   assert.deepEqual(seen.fetch.at(-1), ["POST", "1.50"]);
 });
@@ -786,7 +783,6 @@ test("a JSON body string or property name with an unpaired surrogate is refused 
       () => client.request({ ...echo, operationId: "createItemComment", body: { text: "hi", [text]: 1 } }, options),
     ];
     for (const [index, run] of names.entries()) await assert.rejects(async () => run(), unpairedName, `name ${index}`);
-    // The body is checked as JSON when it is copied, before the file-name rules read the copy.
     await assert.rejects(client.itemFiles.update({ ...scope, itemFileId: 6, body: { name: `${text}.txt` } }, options), unpairedString);
   }
   assert.deepEqual(seen, { fetch: [], interceptor: 0, dispatch: 0 });
@@ -804,10 +800,8 @@ test("an unpaired surrogate in a path, query, raw string body or upload file nam
     await assert.rejects(client.request({ method: "POST", path: "/v1/public/echo", body: `{"t":"${text}"}` }, options),
       unpaired("body is a string with"));
     await assert.rejects(client.itemFiles.upload({ ...scope, file: new Blob(["x"]), fileName: `${text}.txt` }, options), badFileName);
-    // The File constructor has already replaced the surrogate with U+FFFD, so the SDK never sees it.
     assert.equal(new File(["x"], `${text}.txt`).name.isWellFormed(), true);
     await assert.rejects(client.items.updateField({ ...scope, itemFieldKey: text, body: { value: 1 } }, options), unpaired("path contains"));
-    // A header value was already refused by the platform: Headers rejects it without echoing it.
     await assert.rejects(client.items.updateFields({ ...scope, body: { F: 1 } }, { ...options, idempotencyKey: text }),
       error => error instanceof TypeError && !error.message.includes(text));
   }
@@ -870,7 +864,6 @@ test("bulkUpdateItems reports an unpaired surrogate as failed and unattempted an
   }
 });
 
-// Answers `first` the first time it is read and `later` every time after.
 const flips = (first, later) => { let reads = 0; return () => (reads++ === 0 ? first : later); };
 
 test("a guard judges the one serialization that is sent, whatever a getter or toJSON answers the next time", async () => {
@@ -890,7 +883,6 @@ test("a guard judges the one serialization that is sent, whatever a getter or to
     [() => client.items.overrideSubscriptions({ ...scope, body: getter("userIds", [1], undefined, { teamIds: [2] }) }, options), '{"teamIds":[2],"userIds":[1]}'],
   ];
   for (const [index, [run, wire]] of sent.entries()) {
-    // The fixture answers every POST with 201 and a comment is created with 200; only the request matters here.
     await run().catch(error => { if (!(error instanceof PlakyUnexpectedStatusError)) throw error; });
     assert.equal(seen.fetch.at(-1)[1], wire, `call ${index}`);
   }
@@ -922,7 +914,6 @@ test("binary data is refused as a JSON body, at the root and nested, before any 
   const binaries = [
     new Uint8Array([1, 2, 3]), Buffer.from([1, 2, 3]), new Uint8Array(4).buffer, new Float64Array(2), new DataView(new ArrayBuffer(2)),
     Buffer.alloc(0), new Uint8Array(0), new SharedArrayBuffer(2),
-    // JSON.stringify writes {} for a Blob or a File, whatever it holds.
     new Blob(["bytes"]), new File(["bytes"], "a.txt", { type: "text/plain" }), new Blob([]),
   ];
   const echo = { method: "POST", path: "/v1/public/echo" };
@@ -938,7 +929,6 @@ test("binary data is refused as a JSON body, at the root and nested, before any 
       () => client.comments.create({ ...scope, body: { text: "t", extra: binary } }, options),
     ];
     for (const [call, run] of nested.entries()) await assert.rejects(run(), binaryRefused, `binary ${index} nested call ${call}`);
-    // An ArrayBuffer at the root is a fetch body of its own and is sent as bytes, as before; a view or a Buffer was encoded as JSON.
     if (ArrayBuffer.isView(binary)) {
       await assert.rejects(client.request({ ...echo, body: binary }, options), binaryRefused, `binary ${index} at the root`);
       await assert.rejects(client.request({ ...echo, operationId: "createItem", body: binary }, options), binaryRefused, `binary ${index} at an ID-field root`);
@@ -955,12 +945,10 @@ test("binary data is refused as a JSON body, at the root and nested, before any 
   assert.deepEqual([bulk[0].status, bulk[0].attempted, binaryRefused(new TypeError(bulk[0].error.message))], ["failed", false, true]);
   assert.deepEqual(writes, []);
 
-  // A value that only looks like a serialized Buffer is ordinary JSON, and an upload still carries its bytes.
   await client.items.updateFields({ ...scope, body: { Shape: { type: "Buffer", data: [1, 2, 3] } } }, options);
   assert.deepEqual(seen.fetch.at(-1), ["PATCH", '{"Shape":{"type":"Buffer","data":[1,2,3]}}']);
   await client.request({ ...echo, body: new Uint8Array([7, 8]).buffer, expectedStatuses: [201] }, options);
   assert.deepEqual([...new Uint8Array(seen.fetch.at(-1)[1])], [7, 8]);
-  // That ArrayBuffer is a raw body, not a JSON one: no JSON content type goes out with it.
   const contentTypes = [];
   const raw = new PlakyClient({ apiKey: "fixture", serverURL: "https://example.test", fetch: async (_url, init) => {
     contentTypes.push(new Headers(init.headers).get("content-type"));
@@ -968,7 +956,6 @@ test("binary data is refused as a JSON body, at the root and nested, before any 
   } });
   await raw.request({ ...echo, body: new Uint8Array([7, 8]).buffer });
   await raw.request({ ...echo, body: { a: 1 } });
-  // A Blob as the whole body is a raw body too.
   await raw.request({ ...echo, body: new Blob(["raw"]) });
   assert.deepEqual(contentTypes, [null, "application/json", null]);
   await client.request({ ...echo, body: new Blob(["raw"]), expectedStatuses: [201] }, options);
@@ -998,15 +985,11 @@ test("an object JSON would send as {} whatever it holds is refused before any re
       () => client.request({ method: "POST", path: "/v1/public/echo", operationId: "createItem", body: { f: value } }, options),
     ].entries()) await assert.rejects(run(), refused, `value ${index} call ${call}`);
   }
-  // The body itself, for an operation whose ID fields are written one property at a time.
   for (const body of [new Map([["title", "t"]]), new Set(), new Error("lost"), new Sealed()]) {
     await assert.rejects(client.request({ method: "POST", path: "/v1/public/echo", operationId: "createItem", body }, options), refused);
   }
-  // An unhandled rejection would fail the run, so the stored Promise above must stay an ordinary resolved one.
   assert.deepEqual(seen, { fetch: [], interceptor: 0, dispatch: 0 });
 
-  // What JSON does carry is sent as before: plain objects of any realm, empty ones too, a class instance with
-  // enumerable properties, anything with toJSON, and boxed primitives.
   class Money { constructor() { this.amount = 5; } }
   class Coded { toJSON() { return { code: 1 }; } }
   for (const [value, text] of [
@@ -1049,7 +1032,6 @@ test("a header HTTP cannot carry is refused before dispatch, by name only, where
       assert.deepEqual([fetched, dispatched], [0, 0], where);
     }
   }
-  // Tab and Latin-1 are legal in a header value and stay as they were, and every header of a read-once source arrives.
   const sent = [];
   const client = new PlakyClient({ apiKey: "fixture", serverURL: "https://example.test",
     fetch: async (_url, init) => { sent.push(new Headers(init.headers)); return Response.json({ id: 3 }); },
@@ -1076,7 +1058,6 @@ test("headers that are no headers are refused without a quote, and what is judge
     return { ...seen, error };
   };
   for (const place of Object.keys(places)) {
-    // An array-like is no list: the platform refuses one, and reading it by length would send a header named undefined.
     for (const headers of [secret, 5, true, [secret], ["ab"], [{ length: 2 }], [{ 0: "x-team", length: 2 }], [{ 0: "x-team", 1: secret, length: 2 }], [["x-team"]], [["x-team", secret, "c"]], { [Symbol("s")]: secret },
       { "x-team": Symbol(secret) }, { "x-team": { toString() { throw new Error(secret); } } }, new Error(secret), Object.defineProperty({}, Symbol("s"), { value: secret })]) {
       if (place === "call" && typeof headers !== "object") continue;
@@ -1090,7 +1071,6 @@ test("headers that are no headers are refused without a quote, and what is judge
       assert.match(String((await run(place, { "Idempotency-Key": " " })).error), /^TypeError: idempotencyKey must be printable ASCII/);
       assert.equal((await run(place, { "Idempotency-Key": "" })).sent[0]?.get("idempotency-key"), "");
     }
-    // A getter could answer a check with one value and fetch with another.
     for (const name of ["x-team", "idempotency-key"]) {
       let reads = 0;
       const { sent, error } = await run(place, { get [name]() { return reads++ === 0 ? "first" : "a\u0001b"; }, "x-more": "1" });
@@ -1102,13 +1082,11 @@ test("headers that are no headers are refused without a quote, and what is judge
         assert.deepEqual([text.error, texts, text.sent[0]?.get(name)], [undefined, 1, "first"], `${place} ${name} ${list}`);
       }
     }
-    // Every own property is a header that was given, whether it is enumerable or not.
     const hidden = Object.defineProperty({ "x-more": "1" }, "x-team", { value: "2" });
     for (const headers of [hidden, new Proxy(hidden, {}), Object.assign(Object.create(null), { "x-more": "1", "x-team": "2" })]) {
       const { sent, error } = await run(place, headers);
       assert.deepEqual([error, sent[0]?.get("x-team"), sent[0]?.get("x-more")], [undefined, "2", "1"], place);
     }
-    // An idempotency key is judged whatever it was given in. Clients do not agree on the bytes of these.
     for (const key of ["caf\u00e9", "a\tb", "a\u0080b", "a\u007fb"]) {
       for (const headers of [new Headers({ "Idempotency-Key": key }), new Map([["Idempotency-Key", key]]), { "Idempotency-Key": key }, [["idempotency-key", key]]]) {
         const { dispatched, sent, error } = await run(place, headers);
@@ -1118,12 +1096,10 @@ test("headers that are no headers are refused without a quote, and what is judge
         assert.deepEqual([dispatched, sent.length], [0, 0], where);
       }
     }
-    // A Headers has taken the spaces off already, and an empty value in one counts as in any other source.
     const taken = await run(place, new Headers({ "Idempotency-Key": " a ", "X-Team": "a\tb\u00e9" }));
     assert.deepEqual([taken.error, taken.sent[0]?.get("idempotency-key"), taken.sent[0]?.get("x-team")], [undefined, "a", "a\tb\u00e9"], place);
     const empty = await run(place, new Headers({ "Idempotency-Key": "", "X-Team": "1" }));
     assert.deepEqual([empty.error, empty.sent[0]?.get("idempotency-key"), empty.sent[0]?.get("x-team")], [undefined, place === "interceptor" ? "" : null, "1"], place);
-    // A Headers is read once as well, and fetch is given what was judged and not the caller's own.
     let passes = 0;
     class Shifting extends Headers {
       *[Symbol.iterator]() { yield ["x-team", passes++ === 0 ? "first" : "a\u0001b"]; }
@@ -1134,7 +1110,6 @@ test("headers that are no headers are refused without a quote, and what is judge
     const given = new Shifting();
     const once = await run(place, given);
     assert.deepEqual([once.error, passes, once.sent[0]?.get("x-team")], [undefined, 1, "first"], place);
-    // HTTP drops the spaces around a value, so a key that has them would not be sent as given.
     for (const headers of [{ "Idempotency-Key": " a" }, { "idempotency-key": "a " }, [["IDEMPOTENCY-KEY", "a "]], new Map([["Idempotency-Key", " a"]])]) {
       const { dispatched, sent, error } = await run(place, headers);
       assert.match(String(error), /^TypeError: idempotencyKey must be printable ASCII/, place);

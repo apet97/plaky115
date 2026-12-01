@@ -1,5 +1,3 @@
-// A programmatic tokenVerifier that never settles. The listener cannot answer for it, so what matters is that
-// nothing is read, dispatched or kept once the caller has gone. Loopback sockets and a local upstream fixture only.
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { createServer } from "node:http";
@@ -42,7 +40,6 @@ async function upstreamFixture(t) {
 
 test("a caller that leaves while the token verifier is still pending is not held by the listener", { timeout: 30_000 }, async t => {
   const { requests, options } = await upstreamFixture(t);
-  // The verifier keeps nothing: neither its request nor the promise it returns is referenced from here.
   let calls = 0;
   const server = await startPlakyHttpServer({ ...options, host: "127.0.0.1", port: 0, maxRequestBodySize: 2048,
     tokenVerifier: () => { calls++; return new Promise(() => undefined); } });
@@ -52,7 +49,6 @@ test("a caller that leaves while the token verifier is still pending is not held
   const sockets = [];
   let received = "";
   for (const text of [
-    // A declared body over the limit, an unfinished body within it, and a complete valid write.
     head(4096) + write,
     head(1024) + write.slice(0, 100),
     head(Buffer.byteLength(write)) + write,
@@ -65,13 +61,10 @@ test("a caller that leaves while the token verifier is still pending is not held
     sockets.push(socket);
   }
   while (calls < sockets.length) await delay(10);
-  // A pending promise that nothing references does not keep its request alive. The runtime follows the
-  // connection's abort signal through a weak reference to the request, so collect garbage before the callers leave.
   for (let round = 0; round < 5; round++) {
     collectGarbage();
     await delay(30);
   }
-  // No answer is possible before the verifier settles: nothing is written and no connection is closed.
   assert.equal(received, "");
   assert.deepEqual(sockets.map(socket => socket.closed), [false, false, false]);
 
@@ -79,7 +72,6 @@ test("a caller that leaves while the token verifier is still pending is not held
   for (const socket of sockets) socket.destroy();
   await Promise.all(closed);
   await delay(200);
-  // Shutdown waits for every exchange the listener still holds, up to its ten-second grace period.
   const started = performance.now();
   await server.close();
   assert.ok(performance.now() - started < 1000, `shutdown waited ${Math.round(performance.now() - started)} ms for callers that had gone`);
@@ -99,11 +91,9 @@ test("the handler stops waiting for the token verifier when its request is abort
   const settled = await Promise.race([answer, delay(1000, "pending")]);
   assert.notEqual(settled, "pending", "the handler still waits for the verifier of an aborted request");
   assert.equal(settled.status, 401);
-  // A request that is already aborted is refused without asking the verifier.
   assert.equal((await handler.fetch(request(AbortSignal.abort()))).status, 401);
   assert.equal(calls, 1);
 
-  // An abort after the verifier has answered changes nothing: the request was admitted and refused for its media type.
   const accepting = createPlakyHttpHandler({ ...options, tokenVerifier: async value => ({ token: value, clientId: "fixture", scopes: [] }) });
   t.after(accepting.close);
   const later = new AbortController();
@@ -115,8 +105,6 @@ test("the handler stops waiting for the token verifier when its request is abort
   assert.deepEqual(requests, []);
 });
 
-// An embedding server may abort the request's signal when the connection closes, after the answer. A rejection
-// that nothing awaits ends a Node.js process, so this runs in a child process with the default behaviour.
 test("a verifier that throws, rejects or answers leaves nothing behind for a later abort to reject", { timeout: 30_000 }, async () => {
   const module = new URL("../esm/server/index.js", import.meta.url).href;
   const verifiers = {

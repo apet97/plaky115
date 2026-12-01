@@ -42,11 +42,6 @@ export function normalizeServerURL(serverURL: string): string {
   return url.toString().replace(/\/$/, "");
 }
 
-// Only printable ASCII reaches the wire as the same bytes from every client.
-// The platform's own header rule also admits tab, DEL and U+0080 to U+00FF:
-// fetch sends those as single Latin-1 bytes, and another runtime sends them as
-// UTF-8 or refuses them. The message never quotes the value, which is the
-// caller's and may be one they treat as a secret.
 const IDEMPOTENCY_KEY = "idempotencyKey must be printable ASCII (U+0020 to U+007E), and must not be blank or have spaces around it";
 
 export function assertIdempotencyKey(value: unknown): asserts value is string {
@@ -54,7 +49,6 @@ export function assertIdempotencyKey(value: unknown): asserts value is string {
   assertIdempotencyHeaderValue(value);
 }
 
-// For the same header supplied through `headers`, where a blank value removes it. HTTP drops the spaces around a value.
 export function assertIdempotencyHeaderValue(value: string): void {
   const text = value.trim();
   if (!/^[\x20-\x7e]*$/.test(value) || (text !== "" && text !== value)) throw new TypeError(IDEMPOTENCY_KEY);

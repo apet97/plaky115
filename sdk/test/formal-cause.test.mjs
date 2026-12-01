@@ -1,6 +1,3 @@
-// Coupled trace for the MutationReceipts model: the SDK replaces a cause, and the parser error of a response
-// body, when either quotes the configured key. Neither may change the error class and status that RecordReceipt
-// and the MCP attempt recorder classify a write by. scripts/verify-formal.mjs binds this exact title.
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
@@ -11,9 +8,7 @@ import {
 const apiKey = "formal-cause-plaky-fixture-key";
 const families = [PlakyApiError, PlakyDecodeError, PlakyConnectionError, PlakyTimeoutError, PlakyAbortError];
 
-// Each failure is produced twice: once with an ordinary detail and once with the configured key in its place.
 const failures = {
-  // The cause of the ordinary failure is kept as it is and the cause of the key-quoting one is replaced.
   "connection failure with a plain cause": detail => () => { throw new TypeError("fetch failed for " + detail); },
   "connection failure with a cause chain and a request property": detail => () => {
     throw Object.assign(new TypeError("fetch failed for " + detail), {
@@ -73,7 +68,6 @@ test("a failure that quotes the configured key keeps the error class, status and
     assert.equal(quoting.text.includes(apiKey), false, label + ": the key reached the error or the receipt");
     const [receipt] = quoting.facts.receipts;
     assert.deepEqual([quoting.facts.families[0], quoting.facts.status, receipt[0], receipt[2], receipt[3]], expected[label], label);
-    // One direct write and one batch write: neither failure is retried.
     assert.equal(quoting.facts.sends, 2, label);
   }
 });

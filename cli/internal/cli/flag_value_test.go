@@ -11,9 +11,6 @@ import (
 	"github.com/spf13/pflag"
 )
 
-// In --title $UNSET --dry-run the shell removes the unset variable, and pflag
-// takes --dry-run as the title. Without a check the preview becomes a write.
-// Every flag that takes text refuses the name of every flag of its command.
 func TestAFlagGivenAsTheValueOfAnotherFlagIsRefused(t *testing.T) {
 	root, _, err := newRootCommand(nil, nil)
 	if err != nil {
@@ -52,7 +49,6 @@ func TestAFlagGivenAsTheValueOfAnotherFlagIsRefused(t *testing.T) {
 		t.Fatalf("only %d pairs were checked", checked)
 	}
 
-	// Text that only looks like a flag is text.
 	for _, title := range []string{"--", "-", "--dry", "--dry-running", "-x", "---json", "a --json", "--Dry-Run"} {
 		code, out, rec := runMalformed(t, "", "items-create-simple", "--space-id", "1", "--board-id", "2", "--title", title)
 		if code != 0 || rec.calls.Load() != 1 || !bytes.Contains(rec.rawBody, []byte(`"`+title+`"`)) {
@@ -61,7 +57,6 @@ func TestAFlagGivenAsTheValueOfAnotherFlagIsRefused(t *testing.T) {
 	}
 }
 
-// A header value of spaces alone would be sent as an empty header.
 func TestABlankHeaderFlagIsRefused(t *testing.T) {
 	create := []string{"items-move-to-group", "--space-id", "1", "--board-id", "2", "--item-id", "3", "--item-group-id", "4"}
 	for _, flag := range []string{"--idempotency-key", "--user-agent"} {
@@ -80,8 +75,6 @@ func TestABlankHeaderFlagIsRefused(t *testing.T) {
 	}
 }
 
-// A request refused before it is sent is a local error, for the operation whose
-// response is sensitive as for any other.
 func TestARequestRefusedBeforeItIsSentIsNotAFailedRequest(t *testing.T) {
 	location := []string{"--space-id", "1", "--board-id", "2", "--item-id", "3"}
 	for _, command := range [][]string{{"raw", "get-item"}, {"raw", "get-item-file-download", "--item-file-id", "4"}, {"item-files-download-link", "--item-file-id", "4"}} {
@@ -93,7 +86,6 @@ func TestARequestRefusedBeforeItIsSentIsNotAFailedRequest(t *testing.T) {
 	}
 }
 
-// HTTP drops the spaces around a header value, so a padded one could not be sent as given.
 func TestAHeaderFlagWithSpacesAroundItIsRefused(t *testing.T) {
 	for _, name := range []string{"--idempotency-key", "--user-agent"} {
 		values := map[string]string{" a": "spaces around", "a ": "spaces around", " ": "blank value", "a b": ""}

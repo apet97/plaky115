@@ -1,20 +1,13 @@
-// Coupled traces for the MutationReceipts model: redaction sits between a completed write and its receipt
-// (freezeReceipt in createMutationAttempt, serializeForMcp, and the plan comparison in previewMutation), so it
-// must not change a target ID that merely contains the digits of the configured key (ConfirmedEffectReported).
-// The configured key is process-wide state in the SDK, which is why these traces have a file of their own.
-// scripts/verify-formal.mjs binds these exact titles.
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import { test } from "node:test";
 import { startPlakyHttpServer } from "../esm/server/index.js";
 
-// A key made of digits is remembered and replaced by exact value. Its digits can occur inside an int64 ID.
 const apiKey = "36854775";
 const marker = "[REDACTED_PLAKY_API_KEY]";
 const token = "formal-redaction-bearer-fixture-value";
 const revision = "2026-07-28";
 
-// MCP over loopback HTTP in front of a local fixture that answers every request with `reply`.
 async function serve(t, mode, reply) {
   const requests = [];
   const upstream = createServer((req, res) => {
@@ -60,7 +53,6 @@ async function createItem(t, id, includeRaw) {
   return result;
 }
 
-// What a caller of one completed create must be told: a result, and a completed receipt with the created ID.
 function exactlyReported(result, id, label) {
   const receipts = result.structuredContent.receipts ?? result.structuredContent.error?.receipts;
   assert.deepEqual(receipts.map(receipt => [receipt.status, receipt.attempted, receipt.mayHaveCommitted, receipt.targetIds]),
@@ -69,7 +61,6 @@ function exactlyReported(result, id, label) {
   assert.equal(String(result.structuredContent.id), String(id), label);
 }
 
-// A JSON number that JavaScript holds exactly, and one beyond it that the SDK decodes as a decimal string.
 const unrelated = ["1200000007", "9223372000000000807"];
 const colliding = ["1368547750", "9223372036854775807"];
 
@@ -79,7 +70,6 @@ test("a completed create under a digits-only configured key reports an unrelated
   }
 });
 
-// The counterexamples of the finding closed by the structure-safe redaction: each was reported with a damaged ID.
 for (const id of colliding) {
   for (const includeRaw of [false, true]) {
     test(`a created ID ${id} that contains the configured key's digits is reported exactly with includeRaw ${includeRaw}`,
@@ -115,7 +105,6 @@ test("a curated update of an item whose ID contains the configured key's digits 
   }
 });
 
-// The stated limit of the property above: an ID that is the key, digit for digit, is withheld like the key itself.
 test("a created ID equal to a digits-only configured key is delivered as the redaction marker on a completed receipt", { timeout: 30_000 }, async t => {
   for (const includeRaw of [false, true]) {
     const result = await createItem(t, apiKey, includeRaw);
@@ -129,7 +118,6 @@ test("a created ID equal to a digits-only configured key is delivered as the red
     assert.doesNotMatch(text, /retryable/);
   }
 
-  // A curated plan would have to show that ID, so the plan and the preview are refused and nothing is written.
   const { requests, call } = await serve(t, "curated", req => {
     const id = new URL(req.url, "http://upstream.test").pathname.split("/").findLast(part => /^\d+$/.test(part));
     return { status: 200, text: `{"id": ${id}, "title": "Entity", "name": "Entity", "fields": [], "groups": []}` };
@@ -142,7 +130,6 @@ test("a created ID equal to a digits-only configured key is delivered as the red
     assert.equal(JSON.stringify(result).includes(apiKey), false, name);
     assert.deepEqual(writes(), [], name);
   }
-  // An explicit execution writes to the item named, once, and reports it completed under the marker.
   const executed = await call("plaky_execute_mutation_workflow", { workflowId: "items.updateFields", input, dryRun: false });
   assert.notEqual(executed.isError, true, JSON.stringify(executed.structuredContent));
   assert.deepEqual(executed.structuredContent.receipts.map(receipt => [receipt.status, receipt.attempted, receipt.mayHaveCommitted, receipt.targetIds]),

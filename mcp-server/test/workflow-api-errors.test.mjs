@@ -1,5 +1,3 @@
-// A curated bulk workflow that stops on a Plaky API error reports that error's status, code, label and
-// violations, the same values the raw tool reports for the same upstream reply, and delivers its receipts unchanged.
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
@@ -11,7 +9,6 @@ const secret = ["pl", "k_", "workflow_violation_secret"].join("");
 const board = { spaceId: "1", boardId: "2" };
 const execute = "plaky_execute_mutation_workflow";
 
-// The three error bodies the live API returns, as in raw-tools.test.mjs.
 const replies = {
   validation: {
     body: { errorCode: 4001, errorLabel: "INVALID_ARGUMENT", violations: [
@@ -96,7 +93,6 @@ for (const [shape, reply] of Object.entries(replies)) {
       assert.equal(result.isError, true, label);
       const { error } = result.structuredContent;
 
-      // The same four values as the raw tool, for the one receipt that is neither completed nor planned.
       assert.deepEqual(apiDetail(error), reply.detail, label);
       assert.deepEqual(error.receipts, itemIds.map((itemId, index) =>
         index < failedIndex ? receipt(itemId, index, "completed")
@@ -109,7 +105,6 @@ for (const [shape, reply] of Object.entries(replies)) {
       assert.deepEqual(JSON.parse(result.content[0].text), result.structuredContent, label);
       assert.equal(outputSchema(result.structuredContent).valid, true, label);
       assert.ok(!JSON.stringify(result).includes(secret), label);
-      // The batch stopped at the failure: nothing after it was sent.
       assert.deepEqual(state.writes, itemIds.slice(0, failedIndex + 1).map(itemId => `/v1/public/spaces/1/boards/2/items/${itemId}/fields`), label);
     }
   });

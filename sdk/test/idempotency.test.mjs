@@ -101,15 +101,12 @@ test("every mutation is attempted once and sends only an explicit Idempotency-Ke
   }
 });
 
-// Only U+0020 to U+007E reaches the wire the same way from every client: fetch sends tab, DEL and
-// U+0080 to U+00FF as single bytes, and other runtimes encode them as UTF-8 or refuse them.
 const refusedKey = error => error instanceof TypeError &&
   error.message === "idempotencyKey must be printable ASCII (U+0020 to U+007E), and must not be blank or have spaces around it";
 const unprintable = ["a\tb", "a\x7fb", "a\u0080b", "aéb", "aĀb", "a\r\nb", "a\0b", "\u{1f600}", "key\n", " a", "a ", " a b "];
 const badKeys = ["", " ", "   ", ...unprintable, 7, true, {}];
 const ids = { spaceId: 1, boardId: 2, itemId: 3, itemCommentId: 4, itemGroupId: 5, itemFileId: 6 };
 
-// Every public call that can carry an idempotency key, with otherwise valid arguments.
 const keyedCalls = {
   "items.create": (client, key, options) => client.items.create({ ...ids, body: { title: "x" }, ...key }, options),
   "items.create dry run": (client, key, options) => client.items.create({ ...ids, body: { title: "x" }, dryRun: true, ...key }, options),
@@ -166,12 +163,10 @@ test("every call that can carry an idempotency key is listed, and each sends a p
   await client.request(rawWrite, { ...options, headers: { "Idempotency-Key": "" }, idempotencyKey: "kept" });
   await client.request(rawWrite, { ...options, headers: { "Idempotency-Key": "  " } });
   assert.deepEqual(seen.keys.slice(-5), ["!~ raw", "runtime", "from headers", "kept", null]);
-  // Headers that can be read only once still arrive after the key among them has been checked.
   const once = function* () { yield ["Idempotency-Key", "read once"]; };
   await client.request(rawWrite, { ...options, headers: once() });
   await client.request(rawWrite, { ...options, headers: () => new Map([["idempotency-key", "from a map"]]) });
   assert.deepEqual(seen.keys.slice(-2), ["read once", "from a map"]);
-  // So do pairs that can each be read only once, from the call and from an interceptor.
   const pair = () => ["Idempotency-Key", "a pair read once"][Symbol.iterator]();
   await client.request(rawWrite, { ...options, headers: [pair()] });
   let sent;
@@ -197,7 +192,6 @@ test("an idempotency key that is blank or not printable ASCII is refused before 
     await assert.rejects(request(rawWrite, { ...client.requestOptions(options), idempotencyKey: bad }), refusedKey, `runtime request, ${label}`);
     await assert.rejects(client.request({ ...rawWrite, method: "GET", body: undefined }, { ...options, idempotencyKey: bad }), refusedKey, `a read, ${label}`);
   }
-  // The same header supplied through `headers` follows the same rule. An empty value there removes the header.
   for (const bad of unprintable) {
     const label = `header ${JSON.stringify(bad)}`;
     for (const headers of [{ "Idempotency-Key": bad }, { "idempotency-key": bad }, [["IDEMPOTENCY-KEY", bad]], () => ({ "Idempotency-Key": bad }), async () => [["Idempotency-Key", bad]],

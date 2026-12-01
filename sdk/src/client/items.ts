@@ -96,10 +96,6 @@ export type ItemDeleteParams = {
 export type ItemSubscriptionsParams = Pick<ItemGetParams, "spaceId" | "boardId" | "itemId">;
 export type ItemMoveToGroupParams = Omit<ItemUpdateFieldsParams, "body"> & { body: { itemGroupId: ExactId } };
 export type ItemOverrideSubscriptionsParams = Omit<ItemUpdateFieldsParams, "body"> & {
-  /**
-   * The complete desired subscriber set. Both arrays are required, because the
-   * API reads an omitted array as empty and removes those subscribers.
-   */
   body: { userIds: readonly ExactId[]; teamIds: readonly ExactId[] };
 };
 
@@ -229,15 +225,7 @@ export class ItemsResource {
     return result;
   }
 
-  /**
-   * Replaces every user and team subscription of one item.
-   *
-   * `body.userIds` and `body.teamIds` are both required. The live API reads an
-   * omitted array as empty and removes those subscribers (observed 2026-11-29),
-   * so a body missing either one is rejected with a `TypeError` before any
-   * request, for the dry-run plan as well. Pass an empty array to remove every
-   * subscribed user or team deliberately.
-   */
+  /** Replaces every subscription. The API reads an omitted array as empty, so both are required before any request. */
   overrideSubscriptions(params: ItemOverrideSubscriptionsParams & { dryRun: true }, options?: ResourceRequestOverrides): Promise<DryRunPlan>;
   overrideSubscriptions(params: ItemOverrideSubscriptionsParams & { dryRun?: false | undefined }, options?: ResourceRequestOverrides): Promise<void>;
   overrideSubscriptions(params: ItemOverrideSubscriptionsParams, options?: ResourceRequestOverrides): Promise<void | DryRunPlan>;
@@ -269,14 +257,7 @@ export class ItemsResource {
     );
   }
 
-  /**
-   * Replaces the stored value of one field on one item.
-   *
-   * `body.value` is required. The live API reads a body without `value` as
-   * `{ value: null }` and clears the field (observed 2026-11-29), so a body
-   * that would be serialized without it is rejected with a `TypeError` before
-   * any request. Pass `{ value: null }` to clear the field deliberately.
-   */
+  /** Replaces the stored value. The API clears the field when `value` is absent, so it is required; pass null to clear. */
   async updateField(params: ItemUpdateFieldParams, options?: ResourceRequestOverrides): Promise<ItemShape> {
     const body = fieldValueBody(params.body);
     const idempotencyKey = resolveExplicitIdempotencyKey(params, options);
@@ -353,9 +334,6 @@ function planMutation(normalized: {
   });
 }
 
-// Decided on the serialized form, because that is what the API reads: an
-// undefined, function or symbol `value` and an inherited one are all dropped.
-// The body is serialized once and the copy that was judged is the one sent.
 function fieldValueBody(body: unknown): object {
   const wire = body !== null && typeof body === "object" ? snapshotJson(body) : undefined;
   if (wire === null || typeof wire !== "object" || Array.isArray(wire) || !Object.hasOwn(wire, "value")) {

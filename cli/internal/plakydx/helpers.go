@@ -32,9 +32,6 @@ const (
 	MaxJSONDepth                 = 128
 )
 
-// EmptyValueAllowed is the annotation of a string flag whose empty value is a
-// value of its own. The root command refuses an empty value given to any other
-// string flag. The generator sets it where a parameter's schema admits "".
 const EmptyValueAllowed = "plaky115.empty-value-allowed"
 
 func (upload *openedUpload) Close() error {
@@ -66,11 +63,6 @@ func requiredInt64IDFlag(cmd *cobra.Command, name string) (string, error) {
 	return value, nil
 }
 
-// decimalValue is a flag value that accepts only a canonical decimal integer:
-// "0", or an optional minus sign and digits with no leading zero. pflag's own
-// integer flags also accept base prefixes, underscores and a plus sign. The
-// type name is "int" or "int64", so GetInt, GetInt64 and the help text behave
-// as they do for pflag's integer flags.
 type decimalValue struct {
 	text     string
 	typeName string
@@ -94,20 +86,14 @@ func (v *decimalValue) Set(text string) error {
 	return nil
 }
 
-// DecimalInt returns the value of an integer flag that accepts only a canonical
-// decimal integer within the range a JSON number states exactly.
 func DecimalInt() *decimalValue { return &decimalValue{text: "0", typeName: "int"} }
 
-// DecimalInt64 returns the value of an integer flag that accepts only a
-// canonical non-negative decimal int64.
 func DecimalInt64() *decimalValue { return &decimalValue{text: "0", typeName: "int64"} }
 
-// DecimalIntDefault is DecimalInt with a default the help text states.
 func DecimalIntDefault(value int) *decimalValue {
 	return &decimalValue{text: strconv.Itoa(value), typeName: "int"}
 }
 
-// DecimalInt64Default is DecimalInt64 with a default the help text states.
 func DecimalInt64Default(value int64) *decimalValue {
 	return &decimalValue{text: strconv.FormatInt(value, 10), typeName: "int64"}
 }
@@ -137,9 +123,6 @@ func optionalIntFlag(cmd *cobra.Command, name string, bounds ...int) (int, error
 	return value, nil
 }
 
-// optionalStringPointerFlag and optionalIntPointerFlag read a flag whose schema
-// admits "" or 0. They return nil unless the flag was given, so the zero value
-// the caller gave is sent and not read back as "not given".
 func optionalStringPointerFlag(cmd *cobra.Command, name string) (*string, error) {
 	if !cmd.Flags().Changed(name) {
 		return nil, nil
@@ -229,8 +212,6 @@ func ParseBody(cmd *cobra.Command, raw string) (any, error) {
 	return decodeStrictJSON(body, source)
 }
 
-// ParseJSONBody reads a --body value (inline JSON, @file or @-) and returns it
-// as the operation's schema normalizes it.
 func ParseJSONBody(cmd *cobra.Command, raw string, schema plakysdk.BodySchema) (any, error) {
 	value, err := ParseBody(cmd, raw)
 	if err != nil {
@@ -356,17 +337,13 @@ func decodeStrictJSON(body []byte, source string) (any, error) {
 	return value, nil
 }
 
-// strictJSON reads one JSON document token by token. It keeps the raw text
-// beside the decoder because encoding/json repairs a string that is not
-// well-formed Unicode: the decoded value no longer shows what was written.
+// encoding/json replaces ill-formed Unicode, so strictJSON judges each literal as written.
 type strictJSON struct {
 	decoder *json.Decoder
 	body    []byte
 	source  string
 }
 
-// token returns the next token. For a string it also checks the literal as
-// written; what names it in the refusal ("string" or "property name").
 func (s strictJSON) token(pointer, what string) (json.Token, error) {
 	start := s.decoder.InputOffset()
 	token, err := s.decoder.Token()
@@ -374,15 +351,11 @@ func (s strictJSON) token(pointer, what string) (json.Token, error) {
 		return nil, strictJSONError(s.source, pointer, err)
 	}
 	if _, isString := token.(string); isString {
-		// Only white space, a comma or a colon can precede the literal.
 		literal := s.body[start:s.decoder.InputOffset()]
 		if problem := jsonStringProblem(literal[bytes.IndexByte(literal, '"'):]); problem != "" {
 			return nil, fmt.Errorf("invalid --body JSON in %s: %s at %s %s", s.source, what, pointer, problem)
 		}
 	}
-	// JSON text can spell a number no double holds, such as 1e400. The digits
-	// would be sent as written, and Plaky was observed to store one and then
-	// fail every read of that item (2026-11-29). A finite number keeps its text.
 	if number, isNumber := token.(json.Number); isNumber {
 		if value, _ := strconv.ParseFloat(string(number), 64); math.IsInf(value, 0) {
 			return nil, fmt.Errorf("invalid --body JSON in %s: number at %s is outside the range of a double", s.source, pointer)
@@ -391,11 +364,6 @@ func (s strictJSON) token(pointer, what string) (json.Token, error) {
 	return token, nil
 }
 
-// jsonStringProblem says why a JSON string literal the decoder accepted is not
-// well-formed Unicode, or returns "". The decoder replaces each invalid byte,
-// and each \uD800 to \uDFFF escape outside a high-then-low pair, with U+FFFD.
-// The literal is read escape by escape, so a backslash that is itself escaped
-// does not start one.
 func jsonStringProblem(literal []byte) string {
 	if !utf8.Valid(literal) {
 		return "is not valid UTF-8"
@@ -421,7 +389,7 @@ func jsonStringProblem(literal []byte) string {
 		case low:
 			return "has an unpaired surrogate escape"
 		default:
-			at++ // the escaped character, which may be a backslash
+			at++
 		}
 	}
 	return ""
@@ -444,7 +412,6 @@ func (s strictJSON) value(pointer string, depth int) (any, error) {
 	case '{':
 		object := make(map[string]any)
 		for s.decoder.More() {
-			// A property name that fails is reported at its object.
 			keyToken, err := s.token(pointer, "property name")
 			if err != nil {
 				return nil, err
@@ -543,9 +510,7 @@ func OpenUpload(cmd *cobra.Command) (*openedUpload, error) {
 	if err != nil {
 		return nil, err
 	}
-	// Opening a FIFO that has no writer blocks and cannot be cancelled, so
-	// refuse anything but a regular file before opening it. The check on the
-	// open descriptor below still covers a path replaced in between.
+	// Opening a FIFO that has no writer blocks and cannot be cancelled.
 	if info, err := os.Stat(source); err == nil && !info.Mode().IsRegular() {
 		return nil, fmt.Errorf("--file must name a regular file")
 	}
@@ -575,7 +540,6 @@ func OpenUpload(cmd *cobra.Command) (*openedUpload, error) {
 }
 
 func ValidateUploadMetadata(fileName, contentType string) (string, error) {
-	// A rename body follows the same rule through BodySchema.
 	if problem := plakysdk.FileNameProblem(fileName); problem != "" {
 		return "", fmt.Errorf("upload filename %s", problem)
 	}
@@ -584,7 +548,6 @@ func ValidateUploadMetadata(fileName, contentType string) (string, error) {
 			return "", fmt.Errorf("upload content type must not contain control characters")
 		}
 	}
-	// A Blob drops a type with any other character, so the SDK refuses it too.
 	if !plakysdk.IsPrintableASCII(contentType) {
 		return "", fmt.Errorf("upload content type must use printable ASCII only")
 	}
@@ -595,11 +558,6 @@ func ValidateUploadMetadata(fileName, contentType string) (string, error) {
 	return mediaType, nil
 }
 
-// normalizeMediaType is the SDK's normalizeUploadMediaType: the type and the
-// parameter names are lower-cased and the spaces around them dropped, and every
-// parameter is sent in the order and with the value it was given. The mime
-// package would sort the parameters, requote their values and drop what it
-// cannot read.
 func normalizeMediaType(contentType string) (string, bool) {
 	segments, ok := splitMediaType(strings.TrimSpace(contentType))
 	if !ok {
@@ -623,7 +581,6 @@ func normalizeMediaType(contentType string) (string, bool) {
 	return normalized.String(), true
 }
 
-// splitMediaType cuts at each semicolon outside a quoted string.
 func splitMediaType(value string) ([]string, bool) {
 	var segments []string
 	start, quoted, escaped := 0, false, false

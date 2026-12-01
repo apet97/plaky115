@@ -7,12 +7,7 @@ import (
 	"testing"
 )
 
-// The rule cli/README.md states for response data on stdout: the response is
-// decoded and written again, not copied. A number keeps its spelling, except
-// an integer outside the range a double holds exactly, which JSON output
-// prints as a string of its digits and a CSV cell prints as the digits.
 func TestStdoutPrintsResponseDataByTheDocumentedRule(t *testing.T) {
-	// U+2028 and U+2029, which JSON allows unescaped inside a string.
 	const lineSeparators = string(rune(0x2028)) + string(rune(0x2029))
 	const value = `{"z":1,"lines":"` + lineSeparators + `","unsafe":9007199254740993,"safe":9007199254740991,"edge":-9007199254740992,` +
 		`"huge":123456789012345678901234567890,"frac":1.50,"exp":1E2,"negzero":-0,"wide":9007199254740993.0,` +
@@ -26,8 +21,6 @@ func TestStdoutPrintsResponseDataByTheDocumentedRule(t *testing.T) {
 		}
 		return workflowResponse(200, value), nil
 	})
-	// JSON output writes <, >, & and the two line separators as escapes; a CSV
-	// cell that holds JSON writes only the separators so.
 	separators := []string{lineSeparators[:3], `\` + "u2028", lineSeparators[3:], `\` + "u2029"}
 	escaped := strings.NewReplacer(append([]string{"<", `\` + "u003c", ">", `\` + "u003e", "&", `\` + "u0026"}, separators...)...).Replace
 	inCSV := strings.NewReplacer(separators...).Replace

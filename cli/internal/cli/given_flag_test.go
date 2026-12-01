@@ -16,23 +16,14 @@ import (
 	"github.com/spf13/pflag"
 )
 
-// An empty value given to a string flag, or a zero given to an integer flag,
-// is never read back as "not given": a value from an unset shell variable
-// would otherwise change what the command does without an error. These tests
-// do not cover a flag with a value that the chosen mode does not read, such
-// as find --type space --board-id 7, which is accepted without effect.
-
 type scalarFlag struct {
-	command []string // the command the flag is given to
-	label   string   // "command path --flag"
+	command []string
+	label   string
 	name    string
-	kind    string // the pflag type name
+	kind    string
 	flag    *pflag.Flag
 }
 
-// scalarFlags lists every flag of every command that takes one value. A switch
-// is left out, because its false is the value false and that is what leaving
-// it out means. A list flag has TestAnEmptyEntryOfARepeatedFlagIsRefused.
 func scalarFlags(t *testing.T) []scalarFlag {
 	t.Helper()
 	root, _, err := newRootCommand(nil, nil)
@@ -45,9 +36,6 @@ func scalarFlags(t *testing.T) []scalarFlag {
 		command := strings.Fields(strings.TrimPrefix(cmd.CommandPath(), "plaky115"))
 		label := strings.Join(command, " ")
 		if cmd == root {
-			// The root does nothing by itself, so its flags are given to
-			// doctor, which sends no request: a --server-url "" that were
-			// ignored could not select the public API.
 			command, label = []string{"doctor"}, "(every command)"
 		}
 		cmd.LocalFlags().VisitAll(func(flag *pflag.Flag) {
@@ -65,8 +53,6 @@ func scalarFlags(t *testing.T) []scalarFlag {
 	return found
 }
 
-// No command in the tree has a string flag whose empty value means something,
-// so every one of them refuses it, before any other check and any request.
 func TestAnEmptyValueOfAStringFlagIsRefused(t *testing.T) {
 	names := map[string]int{}
 	for _, entry := range scalarFlags(t) {
@@ -82,7 +68,6 @@ func TestAnEmptyValueOfAStringFlagIsRefused(t *testing.T) {
 		}
 		names[entry.name]++
 		t.Run(entry.label, func(t *testing.T) {
-			// Only this flag is given: the refusal comes before any other check.
 			code, out, rec := runMalformed(t, "", append(slices.Clone(entry.command), "--"+entry.name, "")...)
 			if code != ExitError || rec.calls.Load() != 0 || !strings.HasSuffix(out, "--"+entry.name+": an empty value is not allowed") {
 				t.Fatalf("exit %d, %d request(s), output %q", code, rec.calls.Load(), out)
@@ -99,8 +84,6 @@ func TestAnEmptyValueOfAStringFlagIsRefused(t *testing.T) {
 	}
 }
 
-// What the empty value used to stand for, with everything else valid: the
-// flag's default, no header, no filter, or every record.
 func TestAnEmptyStringFlagNoLongerStandsForNotGiven(t *testing.T) {
 	upload := filepath.Join(t.TempDir(), "note.txt")
 	if err := os.WriteFile(upload, []byte("x"), 0o600); err != nil {
@@ -148,8 +131,6 @@ func TestAnEmptyStringFlagNoLongerStandsForNotGiven(t *testing.T) {
 	}
 }
 
-// A zero has no one meaning across integer flags, so each states its own: the
-// command refuses it, the request carries it, or it is the flag's default.
 func TestAZeroGivenToAnIntegerFlagIsRefusedSentOrTheDefault(t *testing.T) {
 	const refused, isDefault = "refused", "the default"
 	sent := func(parameter string) string { return "sent as " + parameter }
@@ -180,7 +161,6 @@ func TestAZeroGivenToAnIntegerFlagIsRefusedSentOrTheDefault(t *testing.T) {
 		"raw list-users --page":            refused,
 		"raw list-users --page-size":       refused,
 	}
-	// The arguments each command succeeds with, in a mode the flag applies to.
 	valid := map[string][]string{
 		"find":                 strings.Fields("--type item --query x --space-id 1 --board-id 2"),
 		"items-export":         strings.Fields("--space-id 1 --board-id 2"),
@@ -230,8 +210,6 @@ func TestAZeroGivenToAnIntegerFlagIsRefusedSentOrTheDefault(t *testing.T) {
 		t.Fatalf("integer flags = %q, stated %q", seen, stated)
 	}
 
-	// find reads --page, --page-index and --limit for an item search only. A
-	// zero that an item search refuses is refused for every type.
 	for _, search := range []string{"--type space", "--type board --space-id 1"} {
 		for _, flag := range []string{"page", "limit"} {
 			t.Run("find "+search+" --"+flag, func(t *testing.T) {
@@ -248,7 +226,6 @@ func TestAZeroGivenToAnIntegerFlagIsRefusedSentOrTheDefault(t *testing.T) {
 	}
 }
 
-// --max-retries 0 is a value of its own: a failed read is not sent again.
 func TestMaxRetriesZeroSendsAFailedReadOnce(t *testing.T) {
 	for retries, requests := range map[string]int32{"0": 1, "1": 2} {
 		var calls atomic.Int32
@@ -272,8 +249,6 @@ func TestMaxRetriesZeroSendsAFailedReadOnce(t *testing.T) {
 	}
 }
 
-// The generator marks a flag whose schema admits the empty string. Such a flag
-// is passed on to the command, and one given without the mark is refused.
 func TestAFlagMarkedAsAdmittingAnEmptyValueIsPassedOn(t *testing.T) {
 	run := func(mark bool) (string, error) {
 		given := "not run"

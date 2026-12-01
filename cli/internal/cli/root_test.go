@@ -290,7 +290,6 @@ func TestItemsExportResumesBeyondThePageCapNumber(t *testing.T) {
 		t.Fatalf("resumed export = %q, err %v", stdout, err)
 	}
 
-	// The valve still stops a listing that never ends, after that many reads.
 	requests := 0
 	useWorkflowTransport(t, func(*http.Request) (*http.Response, error) {
 		requests++
@@ -335,8 +334,6 @@ func TestItemsExportCSVFetchesBoardBeforeStreamingRows(t *testing.T) {
 	}
 }
 
-// streamingExportFixture is the shared SDK fixture with the columns the CLI
-// always prints: every ItemResponse key other than fields, empty when absent.
 func streamingExportFixture(t *testing.T, name string) string {
 	t.Helper()
 	rows, err := csv.NewReader(bytes.NewReader(readExportFixture(t, name))).ReadAll()

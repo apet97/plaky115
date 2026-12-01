@@ -17,8 +17,6 @@ import (
 	"time"
 )
 
-// The test binary is the CLI when this variable is set, so that a signal, a
-// closed pipe and stdin are those of a process of its own.
 func TestMain(m *testing.M) {
 	if os.Getenv("PLAKY115_TEST_MAIN") == "1" {
 		main()
@@ -100,8 +98,6 @@ func TestNoErrorPrintsAKeyTheRunWasGiven(t *testing.T) {
 	}
 }
 
-// A pipe that its writer holds open withholds neither the outcome of a write nor
-// an error, and a key that did not arrive is not printed.
 func TestAHeldStdinWithholdsNothing(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusServiceUnavailable)
@@ -140,7 +136,6 @@ func TestAHeldStdinWithholdsNothing(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		// A command that sent a request has its key, and leaves stdin to whoever reads it next.
 		const unread = "for another reader"
 		if test.code != 1 {
 			_, _ = writer.WriteString(unread)
@@ -167,7 +162,6 @@ func TestAHeldStdinWithholdsNothing(t *testing.T) {
 	}
 }
 
-// A reader that closes stdout does not cost the caller the outcome of a write.
 func TestAClosedStdoutLeavesTheOutcomeOfAWrite(t *testing.T) {
 	var writes atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

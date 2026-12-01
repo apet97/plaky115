@@ -106,8 +106,6 @@ function checkMcpExample() {
   console.log("ok examples/mcp/claude_desktop_config.json (--help)");
 }
 
-// Type-checks the SDK examples and every `ts` block of the SDK README against
-// the declarations the package publishes, resolved through its export map.
 function checkSdkTypes() {
   const readme = "sdk/README.md";
   const compiler = join(root, "sdk/node_modules/typescript7/bin/tsc");
@@ -169,9 +167,6 @@ function checkSdkTypes() {
   }
 }
 
-// Each block is its own module. A block that continues an earlier one uses
-// `client` or `PlakyClient` without declaring it, so those are declared after
-// the block, which keeps its line numbers.
 function readmeBlocks(readme) {
   const lines = readFileSync(join(root, readme), "utf8").split(/\r?\n/);
   const blocks = [];

@@ -1,6 +1,3 @@
-// Test fixture: an in-memory model of the Plaky endpoints that the mutation sweep touches.
-// It never performs network I/O and rejects every route it does not model.
-
 const DEFAULT_FIELDS = [
   { key: "status-1", title: "Status", type: "STATUS" },
   { key: "text-1", title: "Notes", type: "STRING" },
@@ -25,7 +22,6 @@ export function createFakePlaky({ spaceId = "1", boardId = "2", fields = DEFAULT
     const start = (Number(query.get("page") ?? 1) - 1) * size;
     return json({ data: records.slice(start, start + size), hasMore: start + size < records.length });
   };
-  // A fault is scoped to one surface through the run-owned item title: <marker><surface>...
   const faulty = (name, item) => fault?.name === name
     && (fault.surface === undefined || new RegExp(`^smoke:plaky115:[0-9a-f-]{36}:${fault.surface}`).test(item.title));
   const itemView = (item) => ({

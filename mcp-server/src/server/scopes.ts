@@ -7,8 +7,6 @@ export function filterByScopes(tools: McpToolDefinition[], allowed: Set<McpScope
   return tools.filter((t) => t.scopes.every((s) => allowed.has(s)));
 }
 
-// The tools a mode and scope set mount. A selection that mounts none is a usage error naming each scope whose
-// addition alone would mount one, so a server never starts with an empty tool list.
 export function mountedTools(mode: Mode, scopes: Iterable<McpScope>): McpToolDefinition[] {
   const allowed = new Set(scopes);
   const candidates = selectTools(mode);

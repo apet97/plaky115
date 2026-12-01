@@ -1,6 +1,3 @@
-// `RequestInfo`, `HeadersInit` and `BodyInit` exist only in the DOM lib. These
-// types derive from globals that `@types/node` declares too, so the published
-// declarations also resolve in a Node-only project.
 export type FetchLike = (input: Parameters<typeof fetch>[0], init?: RequestInit) => Promise<Response>;
 
 export type ApiKeyProvider = string | (() => string | Promise<string>);
@@ -23,12 +20,7 @@ export type PlakyRequestOverrides = {
   maxRetries?: number | undefined;
   maxResponseBytes?: number | undefined;
   headers?: HeaderProvider | undefined;
-  /**
-   * Forwarded unchanged as the `Idempotency-Key` header; the SDK never generates
-   * one. On 2026-11-29 Plaky was observed not to deduplicate on this header (two
-   * `POST` requests with one key created two comments), so the SDK never retries
-   * a write, with or without a key.
-   */
+  /** Sent as the `Idempotency-Key` header. Plaky was observed not to deduplicate on it, and no write is ever retried. */
   idempotencyKey?: string | undefined;
   responseType?: ResponseType | undefined;
 };

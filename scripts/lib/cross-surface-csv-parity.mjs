@@ -1,7 +1,3 @@
-// SDK exportItems and CLI items-export read the same response bytes from one
-// loopback server and must write the same CSV bytes. The parity suite calls
-// defineCsvParity with its SDK module and CLI binary; `npm run parity:test`
-// runs it through scripts/test-cross-surface-parity.mjs.
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { createServer } from "node:http";
@@ -10,9 +6,6 @@ import { promisify } from "node:util";
 
 const execFileAsync = promisify(execFile);
 
-// The items carry every ItemResponse key, per-field columns the board
-// defines, integers above 2^53 (as JSON text, which neither side may round)
-// and cells that need spreadsheet protection.
 const ITEM_RESPONSE_KEYS = [
   "archived", "board", "commentCount", "createdAt", "createdBy", "deleted", "deletedAt", "fields", "fileCount", "group", "id",
   "parent", "ranking", "space", "subitems", "subscribedTeams", "subscribedUsers", "title",
@@ -29,8 +22,6 @@ const board = JSON.stringify({ id: 2, title: "Roadmap", fields: [
   { key: "late-1", title: 'Late, "quoted"', type: "STRING" },
 ] });
 
-// One item as JSON text. `strings` are encoded; `literals` and `fields` are
-// written as given, so a number keeps the spelling this file states.
 function item(strings, literals, fields) {
   const parts = {
     archived: "false", board: '{"id":2,"title":"Roadmap"}', commentCount: "3", createdBy: `{"id":${big},"name":"=HYPERLINK(1)"}`,
@@ -39,7 +30,6 @@ function item(strings, literals, fields) {
     ...Object.fromEntries(Object.entries({ createdAt: "2026-11-29T10:00:00Z", ranking: "a0", ...strings }).map(([key, value]) => [key, JSON.stringify(value)])),
   };
   assert.deepEqual(Object.keys(parts).sort(), ITEM_RESPONSE_KEYS, "the fixture item carries every ItemResponse key");
-  // Reverse order: neither side may depend on the order the API writes keys in.
   return `{${Object.keys(parts).sort().reverse().map((key) => `${JSON.stringify(key)}:${parts[key]}`).join(",")}}`;
 }
 const field = (key, title, value) => `{"key":${JSON.stringify(key)},"title":${JSON.stringify(title)},"type":"X","value":${value}}`;
@@ -111,7 +101,6 @@ export function defineCsvParity({ start, sdk, fetch, bin }) {
           { env: { ...process.env, PLAKY115_API_KEY: "", PLAKY115_API_KEY_AUTH: "" } });
         assert.equal(fromCli, fromSdk);
 
-        // Both read both pages, and the output is the fixture, not an empty file.
         for (const surface of ["sdk", "cli"]) {
           for (const page of [1, 2]) {
             assert.ok(requested.includes(`${surface} /v1/public/spaces/1/boards/2/items?page=${page}`), `${surface} page ${page}: ${requested.join(" | ")}`);

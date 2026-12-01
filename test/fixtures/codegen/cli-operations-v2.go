@@ -52,7 +52,6 @@ type GetWidgetOptions struct {
 	Labels   []string
 }
 
-// CreateWidgetBody states the request-body constraints of createWidget.
 var CreateWidgetBody = BodySchema{Required: true}
 
 func (c *Client) CreateWidget(ctx context.Context, opts CreateWidgetOptions) (any, error) {

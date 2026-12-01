@@ -6,18 +6,6 @@ export function pathParams(path) {
   return [...path.matchAll(/\{([^}]+)\}/g)].map((m) => m[1]);
 }
 
-// Every key an operation's `request` object may carry in the operation
-// metadata, and what each generator does with it:
-//
-//   "enforces"  the generated code applies it, or generation fails on a value
-//               the generator cannot apply;
-//   "ignores"   nothing is generated from it, for the reason in `why`. An
-//               optional `holds` states what the generated code assumes
-//               instead, and generation fails when the metadata says otherwise.
-//
-// A generator stops on a key that is not classified for it, so a descriptor
-// added for one surface cannot reach the other unenforced: classify it for
-// both here, in the change that teaches the second generator about it.
 const mediaTypeByKind = { json: "application/json", multipart: "multipart/form-data" };
 export const requestDescriptorKeys = Object.freeze({
   kind: { cli: "enforces", mcp: "enforces" },
@@ -27,7 +15,6 @@ export const requestDescriptorKeys = Object.freeze({
   targetIdProperties: { cli: "enforces", mcp: "enforces" },
   idArrayProperties: { cli: "enforces", mcp: "enforces" },
   fileNameProperties: { cli: "enforces", mcp: "enforces" },
-  // describeOperation accepts one required binary part named file, which is what both generate.
   parts: { cli: "enforces", mcp: "enforces" },
   mediaType: {
     cli: "ignores", mcp: "ignores",
@@ -54,7 +41,6 @@ export const requestDescriptorKeys = Object.freeze({
   },
 });
 
-// Called by each generator for every operation before it emits anything.
 export function assertRequestDescriptorKeys(operation, generator, keys = requestDescriptorKeys) {
   if (generator !== "cli" && generator !== "mcp") throw new Error(`unknown generator ${generator}`);
   const request = operation.request ?? {};
@@ -110,12 +96,6 @@ export function describeOperation(operation) {
   });
 }
 
-// The one serialization each generator writes per location: a path parameter
-// as a single segment (`simple`, where `explode` changes nothing for a
-// primitive) and a query parameter in the `form` style, an array repeated
-// (`explode` true, the default) or comma-joined (`explode` false). Any other
-// location, style or `explode` value would be generated as one of those, so it
-// stops both generators. An absent `style` or `explode` is the OpenAPI default.
 const emittedStyle = { path: "simple", query: "form" };
 
 function assertSerialization(operationId, parameter) {

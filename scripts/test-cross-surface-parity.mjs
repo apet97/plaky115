@@ -200,9 +200,6 @@ function queryValue(operationId, parameter) {
   }
 }
 
-// An integer written in digits is kept exact as a bigint. One written with a
-// fraction or an exponent (1e21) stays the double JSON.parse read; the rows
-// that send one compare the text.
 function parseWireBody(raw) {
   return JSON.parse(raw, (_key, value, context) =>
     typeof value === "number" && Number.isInteger(value) && !Number.isSafeInteger(value) && /^-?\d+$/.test(context.source) ? BigInt(context.source) : value);
@@ -244,8 +241,6 @@ async function normalizeMultipart(formData) {
   const entries = [...formData.entries()];
   assert.equal(entries.length, 1, `multipart request must contain exactly one part, received ${entries.length}`);
   assert.notEqual(typeof entries[0][1], "string", "multipart file part must be binary");
-  // The platform's own serialization: the bytes fetch sends for this FormData,
-  // read the way the CLI's bytes are read.
   const serialized = new Response(formData);
   return normalizeMultipartBytes(Buffer.from(await serialized.arrayBuffer()), serialized.headers.get("content-type"));
 }
@@ -277,7 +272,6 @@ function normalizeMultipartBytes(rawBytes, contentType) {
   return {
     partName,
     fileName,
-    // The header line as sent: a name can be spelled several ways that parse alike.
     disposition: `form-data;${disposition[1]}`,
     contentType: partContentType,
     size: bytes.length,
@@ -351,7 +345,6 @@ before(async () => {
 
 let cliRecorderReady;
 
-// Both CLI suites share one binary and one loopback recorder.
 function startCliRecorder() {
   cliRecorderReady ??= buildCliAndRecorder();
   return cliRecorderReady;
@@ -493,8 +486,6 @@ test("metadata operation set is unique and drives the parity matrix", () => {
   assert.deepEqual(Object.keys(sdkInvokers).sort(), operations.map(({ operationId }) => operationId).sort());
 });
 
-// Values outside the documented query schema: expand entries that are not in
-// the operation's item enum, and a page size above the documented int32 format.
 const UNDOCUMENTED_QUERY_VALUES = [
   ["listItems", "expand", ["subitems"]],
   ["getItem", "expand", ["group", "subitems"]],
@@ -525,10 +516,6 @@ async function rejectsBeforeDispatch(surface, op, name, value) {
   assert.equal(store.length, before, `${surface} ${op.operationId} dispatched ${name}=${value}`);
 }
 
-// One input, two generated surfaces. A probe gives the raw MCP arguments and the
-// raw CLI flags for the same request. "accept" requires one identical upstream
-// request from each surface, and "reject" requires none from either and CLI
-// exit status 1. Every row states its decision.
 const UPLOAD = "__PARITY_UPLOAD__";
 const uploadBytes = Buffer.from("parity").toString("base64");
 
@@ -539,13 +526,10 @@ function uploadName(fileName, expect) {
   };
 }
 
-// The part header both surfaces send for an accepted file name: raw UTF-8 in a
-// quoted filename, with a double quote percent-encoded, as fetch writes it.
 function uploadHeader(fileName, written = fileName) {
   return { ...uploadName(fileName, "accept"), disposition: `form-data; name="file"; filename="${written}"` };
 }
 
-// The media type both surfaces send for the part, a refusal by both, or the two they send.
 function uploadType(given, sent) {
   return {
     name: `uploadItemFile media type ${JSON.stringify(given)}`, operationId: "uploadItemFile",
@@ -555,12 +539,6 @@ function uploadType(given, sent) {
   };
 }
 
-// The CLI receives the JSON text and MCP receives what a JSON client would
-// decode from it. options.mcpBody replaces that decoding where a JavaScript
-// number cannot hold the value, options.wire states the upstream body, and
-// options.wireText states its exact JSON text, as each surface that accepts
-// sends it. options.asFile gives the CLI the text as `--body @file`, for a
-// body too large for a command line.
 function jsonBody(operationId, name, json, expect, options = {}) {
   return {
     name: `${operationId} ${name}`, operationId, expect, wire: options.wire, wireText: options.wireText, text: json,
@@ -568,32 +546,17 @@ function jsonBody(operationId, name, json, expect, options = {}) {
   };
 }
 
-// Every way a row may state that raw CLI and raw MCP differ. All but the last
-// come from one fact: the CLI reads the JSON text the caller wrote, and a raw
-// MCP tool receives the value its client's JSON parser built from that text.
-// A row names its class with differs(); every other row requires the same
-// decision and the same upstream request from both. `decisions` is what each
-// surface does, `holds` is what a row of the class must be, `mcpSays` is the
-// refusal raw MCP must give for it, and `readme` is the phrase cli/README.md
-// uses for it. The test below pins the rows of each class, so a new
-// difference needs a class, a reason and a row here first.
 const MAX_JSON_BYTES = 16 * 1024 * 1024;
 const MAX_JSON_DEPTH = 128;
-// What refuseInexactJson in mcp-server/src/runtime/exact-json.ts refuses, read
-// from the value JSON.parse builds: an integer-valued number outside the safe
-// range, in either sign and any spelling, and an own __proto__ key.
 const anywhere = (value, test) => test(value) || value !== null && typeof value === "object" && Object.values(value).some((member) => anywhere(member, test));
 const holdsInexactInteger = (value) => anywhere(value, (member) => typeof member === "number" && Number.isInteger(member) && !Number.isSafeInteger(member));
 const holdsOwnProto = (value) => anywhere(value, (member) => member !== null && typeof member === "object" && Object.hasOwn(member, "__proto__"));
 const jsonDepth = (value) => value !== null && typeof value === "object" ? 1 + Math.max(0, ...Object.values(value).map(jsonDepth)) : 0;
-// The exact values of the numbers in a JSON text, in order. JSON.parse would compare the nearest doubles, which
-// are equal for texts that state different numbers.
 const exactNumbers = (text) => (text.match(/"(?:[^"\\]|\\.)*"|-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?/g) ?? [])
   .filter((token) => token[0] !== '"').map((token) => {
     const [, sign, whole, fraction = "", exponent = "0"] = /^(-?)(\d+)(?:\.(\d+))?(?:[eE]([+-]?\d+))?$/.exec(token);
     const digits = (whole + fraction).replace(/^0+/, "");
     const significant = digits.replace(/0+$/, "");
-    // A zero has one value, whatever its sign and exponent.
     return significant === "" ? "0" : `${sign}${significant}e${BigInt(exponent) - BigInt(fraction.length) + BigInt(digits.length - significant.length)}`;
   });
 const sameExactNumbers = (left, right) => JSON.stringify(exactNumbers(left)) === JSON.stringify(exactNumbers(right));
@@ -633,7 +596,6 @@ const STATED_DIFFERENCES = Object.freeze({
   "number spelling": {
     reason: "both send the same number: the CLI with the digits the caller wrote, MCP as JavaScript writes the double its client parsed",
     decisions: { mcp: "accept", cli: "accept" },
-    // The two texts differ, and differ only in how a number is spelled.
     holds: (probe) => probe.wireText.cli === probe.text && probe.wireText.mcp === JSON.stringify(JSON.parse(probe.text))
       && probe.wireText.mcp !== probe.wireText.cli && sameExactNumbers(probe.wireText.mcp, probe.wireText.cli),
     readme: "a number outside an ID that JavaScript would spell another way",
@@ -652,8 +614,6 @@ const STATED_DIFFERENCES = Object.freeze({
       && /\\u(?:003c|003e|0026|2028|2029)/.test(probe.wireText.cli) && JSON.stringify(JSON.parse(probe.wireText.cli)) === probe.wireText.mcp,
     readme: "a string that holds `<`, `>`, `&`, U+2028 or U+2029",
   },
-  // This one applies to every body, so the engine compares the two texts with
-  // the keys of each object sorted; its rows state both texts as they are sent.
   "object key order": {
     reason: "both send the same object: the CLI writes its keys sorted, MCP in the order its client's object holds them, integer-like keys first",
     decisions: { mcp: "accept", cli: "accept" },
@@ -667,8 +627,6 @@ const STATED_DIFFERENCES = Object.freeze({
     holds: (probe) => probe.contentType.mcp !== probe.contentType.cli && probe.contentType.mcp === probe.contentType.cli.toLowerCase(),
     readme: "capital letters in the value of a media type parameter",
   },
-  // The one class that is not about reading text: a flag value from an unset
-  // shell variable is an empty entry, so the CLI refuses it on every list flag.
   "empty entry in a list of strings": {
     reason: "the CLI refuses an empty entry of any repeated flag; the raw MCP schema for a list of plain strings admits an empty string and sends it",
     decisions: { mcp: "accept", cli: "reject" },
@@ -680,12 +638,8 @@ const differs = (name) => {
   assert.ok(STATED_DIFFERENCES[name], `undeclared difference class ${name}`);
   return Object.freeze({ differs: name });
 };
-// The classes whose rows are sent by both surfaces with a different JSON text.
 const TEXT_CLASSES = ["number spelling", "digits a double drops", "string escape", "object key order"];
 
-// JSON text with the members of every object sorted by key and nothing else
-// changed: each string and number keeps the characters it was written with.
-// Text with whitespace between tokens is refused; neither surface writes any.
 function sortKeys(text) {
   let at = 0;
   const scalar = /-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?|true|false|null/y;
@@ -734,18 +688,14 @@ function sortKeys(text) {
   return sorted;
 }
 const EXACT_ONLY_IN_CLI = differs("integer beyond 2^53 - 1");
-// A JSON integer raw MCP cannot have read exactly, outside an ID: the CLI sends the text as written.
 const inexact = (operationId, name, text) => jsonBody(operationId, name, text, EXACT_ONLY_IN_CLI, { wireText: text });
-// A body with an own __proto__ key, which the CLI sends as written.
 const proto = (operationId, name, text) => jsonBody(operationId, name, text, differs("own __proto__ key"), { wireText: text });
-// A number in a position that is not an ID: the value of one field.
 const spelled = (literal, difference = "number spelling") => {
   const text = `{"value":${literal}}`;
   return jsonBody("updateItemField", `value ${literal} as a JSON number`, text, differs(difference),
     { wireText: { mcp: JSON.stringify(JSON.parse(text)), cli: text } });
 };
 const nested = (levels) => `{"value":${"[".repeat(levels - 1)}${"]".repeat(levels - 1)}}`;
-// A body of exactly `bytes` bytes.
 const sized = (bytes) => `{"value":"${"a".repeat(bytes - '{"value":""}'.length)}"}`;
 
 const groupBody = (title, color = "#123456") => JSON.stringify({ title, color });
@@ -757,15 +707,11 @@ const subscriptions = (name, json, expect, options) => jsonBody("overrideSubscri
 const subscribers = (name, literal, expect, options) =>
   subscriptions(`userIds ${name}`, `{"userIds":${literal},"teamIds":[]}`, expect, options);
 const subscribed = (...userIds) => ({ userIds, teamIds: [] });
-// An accepted name is sent as written, so the row states it as the upstream body.
 const renamed = (name, expect, label = name.length > 8 ? `of ${name.length} characters` : JSON.stringify(name)) =>
   jsonBody("updateItemFile", `name ${label}`, JSON.stringify({ name }), expect, expect === "accept" ? { wire: { name } } : {});
 const astral = "\u{1F600}";
 const int64Max = 9223372036854775807n;
 
-// Zod measures a string in Unicode code points: a surrogate pair counts once.
-// Go's len counts bytes and JavaScript's length counts UTF-16 units, so each
-// boundary below is stated in all three.
 const BODY_PROBES = [
   groupTitle("empty", "", "reject"),
   groupTitle("of 255 ASCII characters", "a".repeat(255), "accept"),
@@ -792,7 +738,6 @@ const BODY_PROBES = [
   jsonBody("updateItemGroup", "title of 256 characters", JSON.stringify({ title: "a".repeat(256), color: "#123456", ranking: "m" }), "reject"),
   jsonBody("updateItemFile", "name empty", '{"name":""}', "reject"),
   jsonBody("updateItemFile", "name of 256 characters", JSON.stringify({ name: "a".repeat(256) }), "reject"),
-  // 255 characters, but 1020 UTF-8 bytes: over the file-name limit.
   jsonBody("updateItemFile", "name of 255 astral characters", JSON.stringify({ name: astral.repeat(255) }), "reject"),
   jsonBody("updateItemFile", "name as a number", '{"name":5}', "reject"),
   jsonBody("updateItemFile", "name null", '{"name":null}', "reject"),
@@ -803,8 +748,6 @@ const BODY_PROBES = [
   jsonBody("replaceCommentReactions", "reactions null", '{"reactions":null}', "accept"),
   jsonBody("replaceCommentReactions", "reactions missing", "{}", "reject"),
 
-  // Body IDs. Both surfaces take a JSON integer or a canonical digit string and
-  // send a JSON number.
   moveTo('"abc"', '"abc"', "reject"),
   moveTo('"5"', '"5"', "accept", { wire: { itemGroupId: 5 } }),
   moveTo("5", "5", "accept", { wire: { itemGroupId: 5 } }),
@@ -824,7 +767,6 @@ const BODY_PROBES = [
   moveTo("[5]", "[5]", "reject"),
   moveTo('{"id":5}', '{"id":5}', "reject"),
   jsonBody("moveItemToGroup", "itemGroupId missing", "{}", "reject"),
-  // JSON.parse reads these spellings as the integers 1, 1000 and 0.
   moveTo("1.0", "1.0", "accept", { wire: { itemGroupId: 1 } }),
   moveTo("1e3", "1e3", "accept", { wire: { itemGroupId: 1000 } }),
   moveTo("-0", "-0", "accept", { wire: { itemGroupId: 0 } }),
@@ -836,14 +778,10 @@ const BODY_PROBES = [
   moveTo("1e21", "1e21", "reject"),
   moveTo("-9007199254740993", "-9007199254740993", "reject"),
   moveTo("1e18", "1e18", "reject"),
-  // A JavaScript number cannot hold an integer above 2^53 - 1, so MCP takes
-  // such an ID as a digit string. The CLI reads the JSON text itself and sends
-  // the integer literal byte for byte.
   moveTo("9007199254740993 as each surface states it", "9007199254740993", "accept",
     { mcpBody: { itemGroupId: "9007199254740993" }, wire: { itemGroupId: 9007199254740993n } }),
   moveTo("the int64 maximum as each surface states it", `${int64Max}`, "accept",
     { mcpBody: { itemGroupId: `${int64Max}` }, wire: { itemGroupId: int64Max } }),
-  // The one deliberate difference: the same JSON number text.
   moveTo("2^53 as a JSON number", "9007199254740992", EXACT_ONLY_IN_CLI, { wire: { itemGroupId: 9007199254740992n } }),
   moveTo("9007199254740993 as a JSON number", "9007199254740993", EXACT_ONLY_IN_CLI, { wire: { itemGroupId: 9007199254740993n } }),
 
@@ -860,7 +798,6 @@ const BODY_PROBES = [
   jsonBody("createItemComment", "repliesToId null", '{"text":"x","repliesToId":null}', "reject"),
   jsonBody("updateItemComment", 'repliesToId "abc"', '{"text":"x","repliesToId":"abc"}', "reject"),
 
-  // {} clears a field, so the value must be stated. Any JSON value is one.
   fieldValue("without value", "{}", "reject"),
   fieldValue("with another property only", '{"other":1}', "reject"),
   fieldValue("value null", '{"value":null}', "accept", { wire: { value: null } }),
@@ -869,15 +806,11 @@ const BODY_PROBES = [
   fieldValue("value false", '{"value":false}', "accept", { wire: { value: false } }),
   fieldValue("value a digit string above 2^53", '{"value":"9007199254740993"}', "accept", { wire: { value: "9007199254740993" } }),
 
-  // An omitted array removes those subscribers, so both must be stated.
   subscriptions("without either array", "{}", "reject"),
   subscriptions("without teamIds", '{"userIds":[]}', "reject"),
   subscriptions("without userIds", '{"teamIds":[]}', "reject"),
   subscriptions("two empty arrays", '{"userIds":[],"teamIds":[]}', "accept", { wire: { userIds: [], teamIds: [] } }),
   subscriptions("teamIds null", '{"userIds":[],"teamIds":null}', "reject"),
-  // Arrays of body IDs (request.idArrayProperties). The property must be an
-  // array, each element follows the body ID rule above, a digit string is sent
-  // as a JSON number, and duplicates are sent as written, in order.
   subscribers("[5]", "[5]", "accept", { wire: subscribed(5) }),
   subscribers("[]", "[]", "accept", { wire: subscribed() }),
   subscribers("[0]", "[0]", "accept", { wire: subscribed(0) }),
@@ -886,7 +819,6 @@ const BODY_PROBES = [
   subscribers("the largest safe integer", "[9007199254740991]", "accept", { wire: subscribed(9007199254740991) }),
   subscribers("9007199254740993 as each surface states it", "[9007199254740993]", "accept",
     { mcpBody: { userIds: ["9007199254740993"], teamIds: [] }, wire: subscribed(9007199254740993n) }),
-  // The same deliberate difference as for one body ID.
   subscribers("2^53 as a JSON number", "[9007199254740992]", EXACT_ONLY_IN_CLI, { wire: subscribed(9007199254740992n) }),
   subscribers("9007199254740993 as a JSON number", "[9007199254740993]", EXACT_ONLY_IN_CLI, { wire: subscribed(9007199254740993n) }),
   subscribers("a safe ID beside 9007199254740993 as a JSON number", "[5,9007199254740993]", EXACT_ONLY_IN_CLI, { wire: subscribed(5, 9007199254740993n) }),
@@ -901,7 +833,6 @@ const BODY_PROBES = [
   jsonBody("createItem", "both subscriber arrays empty", '{"title":"x","subscribedUserIds":[],"subscribedTeamIds":[]}', "accept",
     { wire: { title: "x", subscribedUserIds: [], subscribedTeamIds: [] } }),
   jsonBody("createItem", "no subscriber array", '{"title":"x"}', "accept", { wire: { title: "x" } }),
-  // JSON.parse reads these spellings as the integers 1, 1000 and 0.
   subscribers("[1.0]", "[1.0]", "accept", { wire: subscribed(1) }),
   subscribers("[1e3]", "[1e3]", "accept", { wire: subscribed(1000) }),
   subscribers("[-0]", "[-0]", "accept", { wire: subscribed(0) }),
@@ -934,14 +865,10 @@ const BODY_PROBES = [
   jsonBody("createItem", "subscribedTeamIds 5", '{"title":"x","subscribedTeamIds":5}', "reject"),
 ];
 
-// JSON escapes written out, so that this file states them without holding one.
 const escapes = (...units) => units.map((unit) => "\\" + "u" + unit).join("");
 const lineSeparators = String.fromCodePoint(0x2028, 0x2029);
 
-// What reading the JSON text decides in the CLI, beside what MCP does with the
-// value its client parsed from the same text.
 const TEXT_PROBES = [
-  // A number no double holds: JSON.parse gives MCP Infinity, and both refuse.
   fieldValue("1e400", '{"value":1e400}', "reject", { mcpBody: { value: Infinity } }),
   fieldValue("1e999", '{"value":1e999}', "reject", { mcpBody: { value: Infinity } }),
   fieldValue("-1e400", '{"value":-1e400}', "reject", { mcpBody: { value: -Infinity } }),
@@ -950,9 +877,6 @@ const TEXT_PROBES = [
   jsonBody("updateItemFields", "a field set to 1e400", '{"number-1":1e400}', "reject", { mcpBody: { "number-1": Infinity } }),
   jsonBody("updateItemFields", "a field set to 1e999 beside a valid one", '{"string-1":"x","number-1":1e999}', "reject",
     { mcpBody: { "string-1": "x", "number-1": Infinity } }),
-  // An integer beyond 2^53 - 1 outside an ID. Raw MCP refuses it wherever it
-  // stands in the body, in either sign and any spelling, and the CLI sends the
-  // digits as written.
   inexact("updateItemField", "value 9007199254740993", '{"value":9007199254740993}'),
   inexact("updateItemField", "value 2^53", '{"value":9007199254740992}'),
   inexact("updateItemField", "value the int64 maximum", `{"value":${int64Max}}`),
@@ -964,29 +888,22 @@ const TEXT_PROBES = [
   inexact("updateItemFields", "a field set to 9007199254740993", '{"number-1":9007199254740993}'),
   inexact("updateItemFields", "a field holding 1e21 three levels down", '{"number-1":{"a":[{"b":1e21}]}}'),
   inexact("createItem", "a property holding 9007199254740993 beside the title", '{"fields":{"number-1":9007199254740993},"title":"x"}'),
-  // The largest safe integers are the same text from both.
   fieldValue("value 2^53 - 1", '{"value":9007199254740991}', "accept", { wireText: '{"value":9007199254740991}' }),
   fieldValue("value -(2^53 - 1)", '{"value":-9007199254740991}', "accept", { wireText: '{"value":-9007199254740991}' }),
   jsonBody("createItem", "a property holding 2^53 - 1 beside the title", '{"fields":{"number-1":9007199254740991},"title":"x"}', "accept",
     { wireText: '{"fields":{"number-1":9007199254740991},"title":"x"}' }),
-  // An own __proto__ key, wherever an object stands. Raw MCP refuses it and
-  // the CLI sends it as written.
   proto("updateItemFields", "a field named __proto__", '{"__proto__":"x"}'),
   proto("updateItemFields", "a field named __proto__ beside a valid one", '{"__proto__":{"b":1},"string-1":"a"}'),
   proto("updateItemField", "__proto__ beside value", '{"__proto__":2,"value":1}'),
   proto("updateItemField", "__proto__ inside the value", '{"value":{"__proto__":1}}'),
   proto("updateItemField", "__proto__ inside an array element of the value", '{"value":[{"__proto__":null}]}'),
   proto("createItem", "__proto__ beside the title", '{"__proto__":{},"title":"x"}'),
-  // The name as a value, a longer key, and the other prototype names are ordinary text to both.
   fieldValue("the string __proto__ as the value", '{"value":"__proto__"}', "accept", { wireText: '{"value":"__proto__"}' }),
   fieldValue("keys named __proto__x, constructor and prototype", '{"value":{"__proto__x":1,"constructor":2,"prototype":3}}', "accept",
     { wireText: '{"value":{"__proto__x":1,"constructor":2,"prototype":3}}' }),
-  // A number JavaScript spells the way it was written is the same text from both.
   fieldValue("1.5 as a JSON number", '{"value":1.5}', "accept", { wireText: '{"value":1.5}' }),
   fieldValue("100 as a JSON number", '{"value":100}', "accept", { wireText: '{"value":100}' }),
   fieldValue("1e-7 as a JSON number", '{"value":1e-7}', "accept", { wireText: '{"value":1e-7}' }),
-  // What a JSON encoder may write in more than one way: five characters are
-  // written as escapes by the CLI alone, and every other one the same by both.
   fieldValue("a string with <, >, & and the line separators", JSON.stringify({ value: `<b>&</b> ${lineSeparators}` }), differs("string escape"), {
     wireText: {
       mcp: `{"value":"<b>&</b> ${lineSeparators}"}`,
@@ -995,7 +912,6 @@ const TEXT_PROBES = [
   }),
   fieldValue("a string with a quote, a backslash, a tab, U+007F and U+00A0", JSON.stringify({ value: `"\\\t${String.fromCodePoint(0x7f, 0xa0)}` }), "accept",
     { wireText: `{"value":"\\"\\\\\\t${String.fromCodePoint(0x7f, 0xa0)}"}` }),
-  // Whitespace between tokens is written by neither, and the CLI sorts keys.
   fieldValue("keys out of order, written with whitespace", '{ "value" : { "b" : 1 , "a" : [ 2 , 3 ] , "": null } }', differs("object key order"),
     { wireText: { mcp: '{"value":{"b":1,"a":[2,3],"":null}}', cli: '{"value":{"":null,"a":[2,3],"b":1}}' } }),
   jsonBody("updateItemFields", "fields out of order", '{"string-2":"b","string-1":"a","10":"c","2":"d"}', differs("object key order"),
@@ -1023,15 +939,11 @@ const TEXT_PROBES = [
   fieldValue("a body of 16 MiB and one byte", sized(MAX_JSON_BYTES + 1), differs("body above 16 MiB"), { asFile: true }),
 ];
 
-// A list given one empty entry. options.query states the query an accepting surface sends.
 const emptyEntry = (operationId, name, expect, options = {}) => ({
   name: `${operationId} ${name} with one empty entry`, operationId, expect, query: options.query,
   mcp: { [name]: [""] }, cli: [`--${camelToKebab(name)}`, ""],
 });
 
-// A flag is text and a JSON argument is typed. A canonical value reaches MCP as
-// the number or digit string a client would send; any other spelling reaches it
-// as the same text, which no integer schema accepts.
 function queryFlag(operationId, name, text, mcpValue, expect) {
   return {
     name: `${operationId} ${name}=${JSON.stringify(text)}`, operationId, expect,
@@ -1041,10 +953,6 @@ function queryFlag(operationId, name, text, mcpValue, expect) {
 
 const NON_CANONICAL_INTEGERS = ["0x10", "0b1", "0o7", "1_0", "010", "+1", "-0", "1.0", "1e1", " 1", ""];
 
-// Text that is not well-formed Unicode is refused by both surfaces before any
-// request. The CLI receives the escape as JSON text; MCP receives the string a
-// JSON client decodes from it, which holds the unpaired surrogate itself. Text
-// that is well formed is sent with the same JSON text by both.
 const loneHigh = escapes("d800");
 const loneLow = escapes("dc00");
 const replacementCharacter = String.fromCodePoint(0xfffd);
@@ -1123,15 +1031,11 @@ const DECISION_PROBES = [
   uploadType("text"),
   uploadType(" "),
   uploadType('text/plain; name="café"'),
-  // An empty file name or media type is not the default of either surface.
   uploadName("", "reject"),
   {
     name: "uploadItemFile media type empty", operationId: "uploadItemFile", expect: "reject",
     mcp: { fileBase64: uploadBytes, fileName: "note.txt", contentType: "" }, cli: ["--file", UPLOAD, "--filename", "note.txt", "--content-type", ""],
   },
-  // A renamed file follows the upload file-name rule (request.fileNameProperties):
-  // no dot segment, slash, backslash or control character, and at most 255
-  // UTF-8 bytes.
   renamed("...", "accept"),
   renamed(".hidden", "accept"),
   renamed("é".repeat(127), "accept"),
@@ -1156,9 +1060,6 @@ const DECISION_PROBES = [
   ...TEXT_PROBES,
 ];
 
-// Nothing else may be stated as a difference: a row either expects one decision
-// and one upstream request from both surfaces, or names a declared class and is
-// listed here. cli/README.md names the same classes and no other.
 test("every stated difference between raw CLI and raw MCP belongs to a declared class", () => {
   const rows = Object.fromEntries(Object.keys(STATED_DIFFERENCES).map((name) => [name, []]));
   for (const probe of DECISION_PROBES) {
@@ -1233,7 +1134,6 @@ test("every stated difference between raw CLI and raw MCP belongs to a declared 
     "empty entry in a list of strings": ["listUsers emails with one empty entry"],
   });
 
-  // A class either changes a decision or changes the text sent, and says why.
   const readme = readFileSync(join(root, "cli/README.md"), "utf8").replace(/\s+/g, " ");
   for (const [name, stated] of Object.entries(STATED_DIFFERENCES)) {
     assert.ok(stated.reason.length > 0 && typeof stated.holds === "function", name);
@@ -1270,7 +1170,6 @@ async function decideCli(op, flags) {
     writeFileSync(bodyPath, value.file);
     return `@${bodyPath}`;
   })];
-  // Without the confirmation every destructive command is refused, whatever its body.
   const { confirmation } = metadata.operations.find((candidate) => candidate.operationId === op.operationId);
   if (confirmation === "destructive") args.push("--confirm");
   let exitCode = 0;
@@ -1291,11 +1190,8 @@ describe("raw CLI and raw MCP reach the same decision", () => {
       const cli = await decideCli(op, probe.cli);
       const expected = typeof probe.expect === "string" ? { mcp: probe.expect, cli: probe.expect } : STATED_DIFFERENCES[probe.expect.differs].decisions;
       assert.deepEqual({ mcp: mcp.decision, cli: cli.decision }, expected);
-      // A class that names its refusal is refused for that reason and no other.
       const { mcpSays } = STATED_DIFFERENCES[probe.expect.differs] ?? {};
       if (mcpSays) assert.match(mcp.said, mcpSays);
-      // Rows of the two classes of numbers parse to the same doubles, but for the sign of a zero. The exact
-      // values are compared by the class.
       const sameNumbers = ["number spelling", "digits a double drops"].includes(probe.expect.differs);
       const sent = (request) => sameNumbers ? { ...request, body: JSON.parse(JSON.stringify(request.body)) }
         : probe.contentType ? { ...request, body: { ...request.body, contentType: undefined } } : request;
@@ -1306,10 +1202,6 @@ describe("raw CLI and raw MCP reach the same decision", () => {
       if (cli.decision === "reject") assert.equal(cli.exitCode, 1, "a CLI validation failure exits 1");
       if (cli.decision === "accept" && mcp.decision === "accept") {
         assert.deepEqual(sent(cli.requests[0]), sent(mcp.requests[0]));
-        // Parsed JSON hides spelling, escapes and whitespace, so the text of a
-        // JSON body is compared too, with the keys of each object sorted (the
-        // "object key order" class), on every row but those of a class that
-        // states a text for each surface.
         if (cli.texts[0] !== undefined || mcp.texts[0] !== undefined) {
           if (TEXT_CLASSES.includes(probe.expect.differs)) assert.equal(typeof probe.wireText, "object", "a row of a text class states both texts");
           else assert.equal(sortKeys(cli.texts[0]), sortKeys(mcp.texts[0]), "the two surfaces send different JSON text for the same value");
@@ -1332,8 +1224,6 @@ describe("raw CLI and raw MCP reach the same decision", () => {
         assert.deepEqual({ mcp: mcp.requests[0].body.disposition, cli: cli.requests[0].body.disposition },
           { mcp: probe.disposition, cli: probe.disposition });
       }
-      // Parsed JSON hides how a character was spelled, so these rows compare the text sent.
-      // One text means every surface that accepts sends it; a row of a text class states one per surface.
       if (probe.wireText !== undefined) {
         const one = (result) => result.decision === "accept" ? probe.wireText : undefined;
         assert.deepEqual({ mcp: mcp.texts[0], cli: cli.texts[0] },

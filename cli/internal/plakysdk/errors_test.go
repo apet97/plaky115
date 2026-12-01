@@ -28,8 +28,6 @@ func loadRedactionCorpus(t *testing.T) redactionCorpus {
 	return corpus
 }
 
-// readSecurityFixture decodes a shared redaction corpus. Both corpora spell
-// token-shaped values in parts, so neither file holds one.
 func readSecurityFixture(t *testing.T, name string, corpus any) {
 	t.Helper()
 	_, filename, _, ok := runtime.Caller(0)
@@ -48,8 +46,6 @@ func readSecurityFixture(t *testing.T, name string, corpus any) {
 	}
 }
 
-// The configured-key corpus is shared with the TypeScript SDK: the same key
-// must be remembered or ignored, and the same text produced, by both.
 func TestRedactorConfiguredKeyCorpus(t *testing.T) {
 	var corpus struct {
 		Marker           string `json:"marker"`
@@ -84,17 +80,11 @@ func TestRedactorConfiguredKeyCorpus(t *testing.T) {
 			if again := redactor.Redact(got); again != got {
 				t.Fatalf("redacting twice changed the text to %q", again)
 			}
-			// The SDK remembers every key it was given, so its loader runs
-			// all cases with all keys. No other case's key may occur in what
-			// this case expects.
 			for _, other := range corpus.Cases {
 				if changed := NewRedactor(strings.Join(other.KeyParts, "")).Redact(want); changed != want {
 					t.Fatalf("the key of case %q also occurs in this case: %q", other.Name, changed)
 				}
 			}
-			// The Go CLI bounds what it prints. The bound comes after
-			// redaction, so a key that straddles it is never cut into a
-			// readable head.
 			if entry.InputPadding > 0 {
 				for shift := -len(key); shift <= len(key); shift++ {
 					text := strings.Repeat("a", entry.InputPadding+shift) + strings.Join(entry.InputParts, "")
@@ -132,8 +122,6 @@ func TestRedactSecretsSharedCorpus(t *testing.T) {
 	}
 }
 
-// Cases the shared corpus has no reason to carry: they concern how this
-// implementation spells the escaped form and what it does with no key.
 func TestRedactorEscapedFormsAndAbsentKey(t *testing.T) {
 	const (
 		lineSeparator = string(rune(0x2028))
@@ -145,10 +133,9 @@ func TestRedactorEscapedFormsAndAbsentKey(t *testing.T) {
 		"shape of another key":   {"opaque-key-0001", "other " + shaped, "other " + corpus.Marker + ".rest"},
 		"escaped trailing quote": {`trailing-quote"`, `{"message":"trailing-quote\""}`, `{"message":"` + corpus.Marker + `"}`},
 		"escaped control":        {"tab\there\x01\x1f", `{"message":"tab\there\u0001\u001f"}`, `{"message":"` + corpus.Marker + `"}`},
-		// JSON.stringify leaves U+2028 as it is; encoding/json escapes it.
-		"separator not escaped": {"line" + lineSeparator + "separator", "raw line" + lineSeparator + "separator, escaped line\\u2028separator", "raw " + corpus.Marker + ", escaped line\\u2028separator"},
-		"empty":                 {"", "nothing to find", "nothing to find"},
-		"whitespace only":       {" \t" + noBreakSpace + " ", "nothing " + noBreakSpace + " to find", "nothing " + noBreakSpace + " to find"},
+		"separator not escaped":  {"line" + lineSeparator + "separator", "raw line" + lineSeparator + "separator, escaped line\\u2028separator", "raw " + corpus.Marker + ", escaped line\\u2028separator"},
+		"empty":                  {"", "nothing to find", "nothing to find"},
+		"whitespace only":        {" \t" + noBreakSpace + " ", "nothing " + noBreakSpace + " to find", "nothing " + noBreakSpace + " to find"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			if got := NewRedactor(test.key).Redact(test.text); got != test.want {
@@ -158,7 +145,6 @@ func TestRedactorEscapedFormsAndAbsentKey(t *testing.T) {
 	}
 }
 
-// A run can be given several keys, and one can contain another.
 func TestRedactorReplacesEveryKeyAndTheLongerOneWhole(t *testing.T) {
 	marker := loadRedactionCorpus(t).Marker
 	const short, long = "fixture-key", "fixture-key-and-more"

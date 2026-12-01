@@ -10,21 +10,12 @@ import (
 	"unicode/utf8"
 )
 
-// Text that is not valid UTF-8 cannot be sent as written: encoding/json
-// replaces each bad byte with U+FFFD, and net/url percent-encodes the raw
-// bytes. Every request part is therefore checked before any request, and the
-// refusal names the part and never the value.
-
-// JoinJSONPointer appends one reference token to a JSON pointer.
 func JoinJSONPointer(pointer, token string) string {
 	token = strings.ReplaceAll(token, "~", "~0")
 	token = strings.ReplaceAll(token, "/", "~1")
 	return pointer + "/" + token
 }
 
-// IsPrintableASCII reports whether every byte of value is in U+0020 to U+007E,
-// the characters an HTTP header value and a multipart part header carry the
-// same way from every client.
 func IsPrintableASCII(value string) bool {
 	for index := 0; index < len(value); index++ {
 		if value[index] < 0x20 || value[index] > 0x7e {
@@ -34,8 +25,6 @@ func IsPrintableASCII(value string) bool {
 	return true
 }
 
-// bodyTextProblem refuses a request body that holds a string or a property
-// name that is not valid UTF-8, at any depth.
 func bodyTextProblem(body any) error {
 	if what, pointer := malformedText(reflect.ValueOf(body), "$"); what != "" {
 		return fmt.Errorf("JSON body %s at %s is not valid UTF-8", what, pointer)
@@ -43,9 +32,6 @@ func bodyTextProblem(body any) error {
 	return nil
 }
 
-// malformedText walks a value as encoding/json would and returns what it found
-// ("string" or "property name") and the JSON pointer to it. A bad property
-// name is reported at its object, so the name itself is never printed.
 func malformedText(value reflect.Value, pointer string) (string, string) {
 	switch value.Kind() {
 	case reflect.String:
@@ -58,7 +44,7 @@ func malformedText(value reflect.Value, pointer string) (string, string) {
 		}
 	case reflect.Slice, reflect.Array:
 		if value.Type().Elem().Kind() == reflect.Uint8 {
-			return "", "" // encoding/json sends bytes as base64
+			return "", ""
 		}
 		for index := 0; index < value.Len(); index++ {
 			if what, where := malformedText(value.Index(index), JoinJSONPointer(pointer, strconv.Itoa(index))); what != "" {
@@ -94,9 +80,6 @@ func malformedText(value reflect.Value, pointer string) (string, string) {
 	return "", ""
 }
 
-// textProblem is the last check before a request is built. Commands refuse
-// malformed text earlier and with the flag's name; this covers every caller of
-// Do, so nothing reaches the wire without it.
 func (req Request) textProblem() error {
 	if path, err := url.PathUnescape(req.Path); err == nil && !utf8.ValidString(path) {
 		return fmt.Errorf("request path is not valid UTF-8")
@@ -130,8 +113,6 @@ func (req Request) textProblem() error {
 	return bodyTextProblem(req.JSONBody)
 }
 
-// hasHeaderControl reports a header value the net/http transport refuses to
-// send: one with a control character other than a tab.
 func hasHeaderControl(value string) bool {
 	for index := 0; index < len(value); index++ {
 		if (value[index] < 0x20 && value[index] != '\t') || value[index] == 0x7f {

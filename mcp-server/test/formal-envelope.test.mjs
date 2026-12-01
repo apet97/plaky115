@@ -1,9 +1,3 @@
-// Coupled traces for the MutationReceipts model: the configured key is replaced by exact value in everything the
-// server delivers, and the words of the result envelope are the server's own (MCP_ENVELOPE_NAMES and
-// MCP_ENVELOPE_VALUES in serializeForMcp). A key that spells one of them must not change what a caller is told
-// about a write (ConfirmedEffectReported, AmbiguousNeverRetryable).
-// The configured key is process-wide state in the SDK, so every key gets a server process of its own.
-// scripts/verify-formal.mjs binds the exact titles.
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { createServer } from "node:http";
@@ -18,8 +12,6 @@ const revision = "2026-07-28";
 const marker = "[REDACTED_PLAKY_API_KEY]";
 const board = { spaceId: 1, boardId: 2 };
 
-// Plaky as a local fixture. Every name and value it supplies is shorter than a key the SDK remembers by exact
-// value (eight characters), so each longer word a caller receives was written by this server.
 function reply(method, path) {
   if (method === "GET") return { status: 200, text: `{"id": ${path.split("/").findLast(part => /^\d+$/.test(part))}, "title": "E", "name": "E", "fields": [], "groups": []}` };
   if (path.endsWith("/comments")) return { status: 200, text: '{"id": 9, "text": "x"}' };
@@ -32,9 +24,6 @@ function reply(method, path) {
   return { status: 201, text: '{"id": 12, "title": "F"}' };
 }
 
-// One server process under `apiKey`, and the same calls every time: completed, rejected, rate-limited, ambiguous
-// and refused writes through the generated tools, then a plan, a preview, an execution and two stopped batches
-// through the curated workflows. The child receives only fixture values.
 async function observe(apiKey) {
   const writes = [];
   const upstream = createServer((req, res) => {
@@ -79,7 +68,6 @@ async function observe(apiKey) {
       assert.equal(response.status, 200, text);
       const { result } = JSON.parse(text);
       assert.ok(result, text);
-      // The text block and the structured block are the same delivery.
       assert.deepEqual(JSON.parse(result.content[0].text), result.structuredContent, name);
       return { name, isError: result.isError === true, structuredContent: result.structuredContent };
     };
@@ -110,7 +98,6 @@ async function observe(apiKey) {
   }
 }
 
-// Everything the server wrote except free text, which is redacted as text and may quote a key anywhere.
 const freeText = new Set(["message", "note", "text", "title"]);
 function facts(value, name = "") {
   if (Array.isArray(value)) return value.map(member => facts(member, name));
@@ -118,7 +105,6 @@ function facts(value, name = "") {
   return Object.fromEntries(Object.entries(value).map(([key, member]) => [key, facts(member, key)]));
 }
 
-// Every property name and every string outside free text in the neutral results.
 function words(value, name = "", found = new Set()) {
   if (typeof value === "string") { if (!freeText.has(name)) found.add(value); }
   else if (Array.isArray(value)) for (const member of value) words(member, name, found);
@@ -129,7 +115,6 @@ function words(value, name = "", found = new Set()) {
 let neutral;
 const baseline = () => neutral ??= observe(neutralKey);
 
-// The results under `key` for the calls whose facts differ from the neutral results.
 async function changedBy(key) {
   const [{ results: expected, writes }, observed] = await Promise.all([baseline(), observe(key)]);
   assert.deepEqual(observed.writes, writes, key);
@@ -143,8 +128,6 @@ async function each(keys, check, width = 4) {
   }));
 }
 
-// Constants of four kinds that text redaction ahead of serializeForMcp once replaced, each kind held by a trace of
-// its own below: the SDK's and the server's receipt freezers, withAttemptDetails and the SDK's API problem.
 const constants = {
   operation: ["createItem", "createItemComment", "createItemGroup", "updateItemField", "updateItemFields", "items.create", "items.updateFields"],
   targetIdName: ["itemCommentId", "itemGroupId"],
@@ -172,8 +155,6 @@ test("a completed create under a configured key that spells an envelope word is 
     assert.deepEqual(results.createdRaw.structuredContent.raw, { id: 12, title: "F" }, key);
     assert.deepEqual(results.commented.structuredContent.receipts.map(receipt => [receipt.status, receipt.targetIds]),
       [["completed", { spaceId: "1", boardId: "2", itemId: "3", itemCommentId: "9" }]], key);
-    // A rejection stays definite, an unconfirmed outcome stays ambiguous, a refusal stays unattempted, and none
-    // of them is marked retryable.
     assert.deepEqual(classification(results.rejected.structuredContent.error),
       [400, "api", false, true, false, "response", [["createItem", "failed", true, false, "response", { spaceId: "1", boardId: "3" }]]], key);
     assert.deepEqual(classification(results.ambiguous.structuredContent.error),
@@ -184,16 +165,13 @@ test("a completed create under a configured key that spells an envelope word is 
       [undefined, "validation", false, false, false, "preflight", [["updateItemField", "failed", false, false, "preflight", {}]]], key);
     assert.deepEqual(results.stopped.structuredContent.error.receipts.map(receipt => [receipt.status, receipt.attempted, receipt.mayHaveCommitted, receipt.targetIds.itemId]),
       [["completed", true, false, "3"], ["failed", true, false, "4"], ["planned", false, false, "7"]], key);
-    // The key is one of the server's own words here, so no result may carry the marker in its place.
     assert.equal(JSON.stringify(facts(results)).includes(marker), false, key);
-    // Fourteen writes: one for each single call that is not refused, and two for each stopped batch.
     assert.equal(writes.length, 14, key);
   });
 });
 
 test("no word the server writes into a write result changes that result when it is the configured key", { timeout: 240_000 }, async () => {
   const { results } = await baseline();
-  // A key is remembered by exact value from eight characters on. Shorter words cannot be a remembered key.
   const candidates = [...words(Object.values(results).map(result => result.structuredContent))].filter(word => word.length >= 8).sort();
   const declared = Object.values(constants).flat();
   for (const word of declared) assert.ok(candidates.includes(word), word + " has a trace of its own and no result holds it");

@@ -2,7 +2,6 @@ import { PlakyMaterializationLimitError, utf8ByteLength, type PageCursor } from 
 import { PlakyError } from "../../runtime/errors.js";
 import { sourceNumber } from "../../runtime/internal/responses.js";
 
-// The ItemResponse keys without fields, whose entries are the per-field columns.
 const streamingItemKeys = [
   "archived", "board", "commentCount", "createdAt", "createdBy", "deleted", "deletedAt",
   "fileCount", "group", "id", "parent", "ranking", "space", "subitems", "subscribedTeams", "subscribedUsers", "title",

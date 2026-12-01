@@ -221,7 +221,6 @@ test("remembered keys are bounded and the most recently configured ones are kept
   assert.equal(redact(reused), MARKER);
   assert.equal(redact(oldest), oldest);
 
-  // Configured again, the oldest of the 64 is the newest of them.
   const again = opaqueKey("bounded");
   new PlakyClient({ apiKey: again });
   for (let index = 0; index < 63; index++) new PlakyClient({ apiKey: opaqueKey("bounded") });
@@ -350,7 +349,6 @@ test("redactRecord leaves a listed constant alone only as an exact property name
   assert.deepEqual(redactRecord({ [name]: value }, { keepNames: new Set([value]), keepValues: new Set([name]) }), { [MARKER]: MARKER });
 });
 
-// Every way a value is commonly looked at without asking for the key by name.
 function views(subject) {
   const attempt = (run) => {
     try {
@@ -397,7 +395,6 @@ test("the configured key cannot be read off the client, a resource or an options
     }
   }
 
-  // The key stays available to code that asks for it, and both option objects still work when copied.
   const client = new PlakyClient({ apiKey: key, serverURL: "https://example.test", fetch });
   assert.equal(client.options.apiKey(), key);
   assert.equal(client.withOptions({ timeoutMs: 5 }).options.apiKey, client.options.apiKey);
@@ -455,7 +452,6 @@ test("a request in flight keeps its own key redacted however many other keys the
         assert.equal(error.requestId, `req-${MARKER}`);
         assert.deepEqual(error.problem.violations, [{ fieldName: MARKER, message: `bad ${MARKER}` }]);
       }
-      // The request hands its key back as the most recently used one.
       assert.equal(redact(`after ${key}`), `after ${MARKER}`, label);
     }
   }
@@ -518,13 +514,11 @@ test("a key a provider returns after its request has settled is not held for the
   assert.equal(redact(key), key);
 });
 
-// Runs last: it configures words of the SDK's own vocabulary as keys.
 test("a receipt keeps an operation ID, a target-ID name and an error name that equal a configured key, and redacts everything else", () => {
   const { PlakyPartialMutationError } = sdk;
   const frozen = (receipt) => new PlakyPartialMutationError("stopped", [{
     operation: "createItem", index: 0, status: "failed", attempted: false, mayHaveCommitted: false, phase: "preflight", targetIds: {}, ...receipt,
   }]).receipts[0];
-  // A key is tracked from 8 characters; a shorter word is never replaced anywhere.
   const marked = (word) => (word.length >= 8 ? MARKER : word);
   assert.equal(metadata.operations.length, 35);
   const operations = [...metadata.operations.map((operation) => operation.operationId), "items.updateFields"];
@@ -557,7 +551,6 @@ test("a receipt keeps an operation ID, a target-ID name and an error name that e
     assert.equal(receipt.error.name, word);
     assert.deepEqual([receipt.operation, receipt.targetIds, receipt.error.message], [`x.${marked(word)}`, { [marked(word)]: marked(word) }, `${marked(word)}: failed`]);
   }
-  // An error name the SDK does not write is text like any other.
   const unknown = opaqueKey("ErrorName");
   new PlakyClient({ apiKey: unknown });
   assert.equal(frozen({ error: { name: unknown, message: "m" } }).error.name, MARKER);

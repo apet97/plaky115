@@ -1,5 +1,3 @@
-// A JSON-RPC argument can carry an unpaired surrogate as an escape ("\ud800"). No surface may send it on:
-// the SDK would write the escape, another encoder U+FFFD, and the stored text would depend on the sender.
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import { test } from "node:test";
@@ -18,7 +16,6 @@ async function fixture(t) {
     const chunks = [];
     req.on("data", chunk => chunks.push(chunk)).on("end", () => {
       requests.push(`${req.method} ${req.url} ${Buffer.concat(chunks).toString()}`.trimEnd());
-      // Creating a comment answers 200; the other creations answer 201.
       res.writeHead(req.method === "POST" && !req.url.endsWith("/comments") ? 201 : 200, { "content-type": "application/json" })
         .end(JSON.stringify({ id: 7, title: "Entity", name: "Entity", fields: [], groups: [] }));
     });
@@ -92,7 +89,6 @@ test("a raw tool given an unpaired surrogate is refused in preflight with no ups
     assert.ok(body.includes("a\\ud800b") && body.isWellFormed(), label);
     refusedInPreflight(result, label);
   }
-  // A path segment was already refused: encodeURIComponent throws on the surrogate.
   const { error } = (await call("plaky_update_item_field", { ...item, itemFieldKey: lone, body: { value: 1 } })).result.structuredContent;
   assert.deepEqual([error.attempted, error.phase, error.receipts.map(receipt => receipt.attempted)], [false, "preflight", [false]]);
   const read = (await call("plaky_list_users", { emails: [lone] })).result;

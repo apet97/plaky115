@@ -43,10 +43,6 @@ function readModel(name, extension) {
   return readFileSync(join(root, "verification", "tla", name + "." + extension), "utf8");
 }
 
-// Every path a TLC process writes is inside its own run directory. TLC unpacks each standard module it parses
-// to <java.io.tmpdir>/<Module>.tla and deletes that path when its JVM exits, so two TLC processes that share
-// the host default delete each other's Naturals.tla ("Cannot find source file for module Naturals"). The JVM
-// does not take java.io.tmpdir from TMPDIR on macOS or Linux, so the property is set for each run.
 export function checkModel(name, config, source) {
   const dir = mkdtempSync(join(tmpdir(), "plaky115-tlc-"));
   try {
@@ -186,12 +182,10 @@ function realTests(path, titles, extra = []) {
   console.log(path + ": " + titles.length + " coupled traces passed");
 }
 
-// The trace files, as the directories hold them, and those among them with todo traces for a finding that is open now.
 const formalFiles = (base = root) => ["mcp-server/test", "sdk/test"].flatMap(directory =>
   readdirSync(join(base, directory)).filter(name => /^formal-.*\.test\.mjs$/.test(name)).sort().map(name => directory + "/" + name));
 const openFindingFiles = [];
 
-// A trace marked todo asserts a promise that an open finding breaks. It is reported and never counted as passed.
 function openFindingTraces(path, extra = [], base = root) {
   const output = checked(process.execPath, [...extra, "--test", "--test-reporter=tap", join(base, path)]);
   const traces = output.split("\n").filter(line => /^(not ok|ok) \d+ - .* # TODO\b/.test(line));
@@ -199,9 +193,6 @@ function openFindingTraces(path, extra = [], base = root) {
   console.log(path + ": " + traces.length + " open-finding traces, " + traces.filter(line => line.startsWith("not ok")).length + " still failing");
 }
 
-// A todo trace outside the listed files would run in the package tests and never be reported here, so the
-// source of every trace file is held to the list in both directions. There are several ways to mark a trace
-// (an option, test.todo, t.todo()), so an unlisted file may not hold the word at all.
 export function openFindings(listed, open = openFindingFiles, base = root) {
   const files = listed ?? formalFiles(base);
   assert.deepEqual(open.filter(path => !files.includes(path)), [], "An open-finding file is not a trace file");
@@ -420,7 +411,6 @@ function backupPathTrace() {
   }
 }
 
-// A zip of stored entries. It is written here because zip tools truncate or refuse a name that contains NUL.
 function storedZip(entries) {
   const locals = [], records = [];
   let offset = 0;
@@ -450,8 +440,6 @@ function storedZip(entries) {
   return Buffer.concat([...locals, directory, end]);
 }
 
-// InstallerReplacement verification under a real PowerShell: an archive whose entry name contains NUL is refused
-// by name and installs nothing, and a name that only spells a backslash and a zero is not mistaken for one.
 export function powershellArchiveNameTrace(script = join(root, "cli/scripts/install.ps1")) {
   const dir = mkdtempSync(join(tmpdir(), "plaky115-formal-ps-names-"));
   try {
@@ -482,9 +470,6 @@ export function powershellArchiveNameTrace(script = join(root, "cli/scripts/inst
   }
 }
 
-// The trace stage rebuilds sdk/esm and mcp-server/esm in place and then imports them, so two verifiers in one
-// checkout must not run it at the same time. The lock is a directory beside the build inputs, which every
-// instance resolves to the same path whatever its TMPDIR. A lock whose owner has exited is taken over.
 const traceLock = join(root, "mcp-server", "node_modules", ".plaky115-formal-traces.lock");
 
 function ownerGone(lock) {
@@ -508,7 +493,7 @@ export async function exclusive(lock, fn, pollMs = 250) {
       if (ownerGone(lock)) {
         const stale = lock + ".stale-" + process.pid;
         try { renameSync(lock, stale); rmSync(stale, { recursive: true, force: true }); }
-        catch { /* another waiter took it over first */ }
+        catch { }
       } else {
         await new Promise(resolve => setTimeout(resolve, pollMs));
       }

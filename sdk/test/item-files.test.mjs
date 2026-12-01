@@ -249,7 +249,6 @@ test("an upload ignores a Content-Type inherited from client or request headers"
 });
 
 test("a media type the multipart part cannot carry is refused instead of being replaced by the default", () => {
-  // A Blob keeps a type only when every character is in U+0020 to U+007E; otherwise the part is sent as application/octet-stream.
   for (const contentType of ['text/plain; x="a\ud800b"', 'text/plain; x="café"', 'text/plain; x="\u{1f600}"', 'text/plain; x="�"']) {
     assert.equal(new Blob(["x"], { type: contentType }).type, "");
     assert.throws(() => normalizeUploadMediaType(contentType),
@@ -284,7 +283,6 @@ test("a given contentType is sent or refused, never dropped", async () => {
   await upload(undefined);
   await upload(undefined, "");
   assert.deepEqual(parts, ["text/plain", "text/csv;header=present", "image/png", "application/octet-stream"]);
-  // String.prototype.trim also removes these, so they must be refused before it runs.
   for (const contentType of ["", " ", "text", null, "\u00a0text/plain", "text/plain\ufeff", "text/plain;\u2003a=b", "text/plain;a=b\u00a0", "text/plain\n"]) {
     await assert.rejects(upload(contentType), { name: "UploadValidationError", code: "invalid-media-type", path: "contentType" }, JSON.stringify(contentType));
   }
@@ -294,7 +292,6 @@ test("a given contentType is sent or refused, never dropped", async () => {
 test("optional spaces around the ; of a media type parameter are accepted and one spelling is sent", async () => {
   const parts = [];
   const client = clientWith(async (_url, init) => {
-    // The multipart text fetch would put on the wire.
     parts.push(/^content-type: (.*)\r$/im.exec(await new Response(init.body).text())?.[1]);
     return json({ id: 7 }, 201);
   });
@@ -306,7 +303,6 @@ test("optional spaces around the ; of a media type parameter are accepted and on
   assert.deepEqual(parts, spellings.map(() => "text/plain;charset=utf-8"));
   assert.equal(normalizeUploadMediaType('text/plain ; a=1 ; b="x ; y" '), 'text/plain;a=1;b="x ; y"');
 
-  // A space is optional only around the ; that starts a parameter. A tab is a control character here.
   const refused = [
     "text /plain", "text/ plain", "te xt/plain", "text/pl ain;charset=utf-8", "text/plain ;", " ; charset=utf-8", "text/plain ; ; charset=utf-8",
     "text/plain ;charset=utf-8", "text/plain\t;charset=utf-8", "text/plain ; charset=utf-8",

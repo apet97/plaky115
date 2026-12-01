@@ -240,8 +240,6 @@ func TestDecimalFlagValuesKeepPflagAccessorsAndRejectOtherSpellings(t *testing.T
 	}
 }
 
-// A flag whose schema admits "" or 0 is read as nil until it is given, and as
-// the value given after that, the zero value included.
 func TestPointerFlagsTellAGivenZeroFromAFlagNotGiven(t *testing.T) {
 	cmd := &cobra.Command{Use: "fixture"}
 	cmd.Flags().String("note", "", "")

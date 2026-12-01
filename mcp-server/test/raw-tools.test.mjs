@@ -13,7 +13,6 @@ import { rawTools } from "../esm/tools/raw/index.js";
 const byName = new Map(rawTools.map((tool) => [tool.name, tool]));
 const operations = new Map(metadata.operations.map((operation) => [operation.mcpName, operation]));
 
-// Generated mode only: no curated tool is mounted, so a raw tool must return the data itself.
 async function generated(t, fetch) {
   const calls = t.mock.method(globalThis, "fetch", fetch);
   const { server } = buildServer({
@@ -37,7 +36,6 @@ async function generated(t, fetch) {
   return { call, calls, tools };
 }
 
-// Literal JSON text: JSON.stringify would round the int64 before it reached the SDK decoder.
 function json(text, status = 200) {
   return new Response(text, { status, headers: { "content-type": "application/json" } });
 }
@@ -67,7 +65,6 @@ test("generated mode returns item field values through plaky_get_item with expan
   assert.deepEqual(compact, JSON.parse(compactItemText));
   assert.equal(raw.fields.length, 2);
   assert.deepEqual(raw.fields[1].value, { key: "done", label: "Done", color: "#00ff00" });
-  // An int64 above 2^53 survives as the exact decimal string, never a rounded number.
   assert.equal(raw.fields[0].value, "9007199254740993");
   assert.deepEqual(JSON.parse(response.content[0].text), response.structuredContent);
 });
@@ -167,7 +164,6 @@ test("includeRaw is offered exactly where a result is compacted and is rejected 
     const response = await call(name, { ...args, includeRaw: true });
     assert.equal(response.isError, true, name);
     assert.equal(calls.mock.callCount(), before, name);
-    // The sensitive tool reports a fixed message; the others name the rejected key.
     assert.match(response.content[0].text, name === "plaky_get_item_file_download" ? /Invalid download request/ : /includeRaw/, name);
     assert.equal(response.structuredContent?.raw, undefined, name);
   }
@@ -195,7 +191,6 @@ test("destructiveHint is false only for additive raw tools and the destructive s
     "plaky_archive_item_group", "plaky_delete_item", "plaky_delete_item_comment",
     "plaky_delete_item_file", "plaky_delete_item_group", "plaky_override_subscriptions",
   ];
-  // Every operation reaches the Plaky API, which is outside this server.
   for (const tool of rawTools) assert.equal(tool.annotations.openWorldHint, true, tool.name);
   const writes = rawTools.filter((tool) => !tool.annotations.readOnlyHint);
   assert.equal(writes.length, 17);
@@ -206,8 +201,6 @@ test("destructiveHint is false only for additive raw tools and the destructive s
     if (tool.annotations.readOnlyHint) assert.equal(tool.annotations.destructiveHint, false, tool.name);
     if (!guarded.includes(tool.name)) assert.equal(operations.get(tool.name).confirmation, "none", tool.name);
   }
-  // A repeated move changes the item's ranking and a repeated comment update moves updatedAt, so
-  // beside the creates and the upload those two are the non-idempotent tools.
   assert.deepEqual(rawTools.filter((tool) => !tool.annotations.idempotentHint).map((tool) => tool.name).sort(),
     [...additive, "plaky_move_item_to_group", "plaky_update_item_comment"].sort());
   assert.match(byName.get("plaky_move_item_to_group").description, /Each call repositions the item: its ranking changes/);
@@ -243,7 +236,6 @@ test("API errors keep the Plaky label and bounded violations for the three live 
   };
   const base = { category: "api", retryable: false, status: 400, attempted: true, mayHaveCommitted: false, phase: "response" };
 
-  // Validation shape: errorCode, errorLabel and violations, with no message or status.
   body = JSON.stringify({ errorCode: 6000000, errorLabel: "INVALID_ARGUMENT", violations });
   const validation = (await call("plaky_update_item_group", group)).structuredContent.error;
   assert.deepEqual(validation, {
@@ -258,7 +250,6 @@ test("API errors keep the Plaky label and bounded violations for the three live 
     receipts: [{ ...failed, error: { name: "PlakyValidationError", message: "INVALID_ARGUMENT" } }],
   });
 
-  // Domain shape: errorCode, errorLabel, message and status.
   body = '{"errorCode":40010004,"errorLabel":"ILLEGAL_ATTRIBUTE_VALUE","message":"Dependency attribute values are not supported via the public API","status":400}';
   const domain = (await call("plaky_update_item_group", group)).structuredContent.error;
   const message = "Dependency attribute values are not supported via the public API";
@@ -267,12 +258,10 @@ test("API errors keep the Plaky label and bounded violations for the three live 
     receipts: [{ ...failed, error: { name: "PlakyValidationError", message } }],
   });
 
-  // RFC 7807 shape: no label and no violations to carry.
   body = '{"detail":"Failed to convert pageSize","instance":"/v1/public/spaces","status":400,"title":"Bad Request"}';
   const problem = (await call("plaky_list_spaces", {})).structuredContent.error;
   assert.deepEqual(problem, { category: "api", name: "PlakyValidationError", message: "Failed to convert pageSize", retryable: false, status: 400 });
 
-  // The download tool keeps its fixed error and discloses neither field.
   body = JSON.stringify({ errorCode: 6000000, errorLabel: "INVALID_ARGUMENT", violations });
   const download = await call("plaky_get_item_file_download", { ...item, itemFileId: 4 });
   assert.deepEqual(download.structuredContent.error, {
@@ -282,7 +271,6 @@ test("API errors keep the Plaky label and bounded violations for the three live 
   for (const response of [validation, domain, problem]) assert.ok(!JSON.stringify(response).includes(secret));
 });
 
-// Toolkit policy: the API accepts {} for both operations, where it clears the value or removes every subscriber.
 async function requiresBodyProperties(t, name, operation, base, incomplete, complete, sent, reply) {
   const { call, calls } = await generated(t, (_url, init) => reply?.()
     ?? (init.method === "PATCH" ? json(itemJson) : new Response(null, { status: 200 })));
@@ -319,7 +307,6 @@ test("plaky_override_subscriptions rejects a null array or a non-ID element befo
 test("plaky_update_item_file applies the upload file-name rule before fetch and sends an accepted name unchanged", async t => {
   const upload = metadata.operations.find(({ operationId }) => operationId === "uploadItemFile");
   assert.equal(upload.request.filenamePolicy.maxUtf8Bytes, MAX_UPLOAD_FILENAME_BYTES);
-  // 128 two-byte characters are 256 UTF-8 bytes: inside the 255-character schema limit, over the file-name limit.
   const refused = [".", "..", "a/b", "a\\b", "a\u0001b", "a\u007fb", "é".repeat(128)];
   const name = "Résumé (final) v2.tar.gz";
   await requiresBodyProperties(t, "plaky_update_item_file", "updateItemFile", { ...item, itemFileId: 4 },

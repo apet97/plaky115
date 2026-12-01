@@ -1,6 +1,5 @@
 import { assertRequestDescriptorKeys, describeOperation, slug } from "./codegen-common.mjs";
 
-// What a compacted result leaves out, named so a model knows when to ask for the payload.
 const RAW_PAYLOAD_DETAIL = {
   item: "field values",
   board: "field definitions and groups",
@@ -18,14 +17,11 @@ export function buildRawToolModule(op) {
   const isArray = descriptor.isArray;
   const isMutation = descriptor.mutation;
   const camelOp = op.operationId;
-  // A missing hint must not fall back to false, which MCP defines as "only additive updates".
   if (typeof op.destructiveHint !== "boolean") throw new Error(`${camelOp}: destructiveHint must be a boolean`);
   if (typeof op.description !== "string" || op.description.trim() === "") throw new Error(`${camelOp}: description must be a non-empty string`);
   const targetParameters = pathParameters.filter((parameter) => parameter.name.endsWith("Id"));
   const createdIdKey = descriptor.createdIdPointer !== undefined ? createdIdKeyFor(camelOp) : undefined;
   const { bodyTargetIds } = descriptor;
-  // includeRaw exists only where the result is compacted. A void receipt and a raw-kind result have
-  // nothing more to return, and the signed download link must never be copied into a second field.
   const acceptsRaw = !isVoid && op.sensitiveOutput !== true && !descriptor.sensitiveLink && op.compactKind !== "raw";
   if (acceptsRaw && [...pathParameters, ...queryParameters].some((parameter) => parameter.name === "includeRaw")) {
     throw new Error(`${camelOp}: an API parameter named includeRaw collides with the raw payload flag`);
@@ -49,8 +45,6 @@ export function buildRawToolModule(op) {
     lines.push(`  ${propertyKey(parameter.name)}: ${zodParameter(parameter)},`);
   }
   if (hasJsonBody) {
-    // exactJson sees the caller's own body before the schema copies it: a copy has already lost an own
-    // __proto__ key, and the tool must send the body it was given or refuse it.
     const bodySchema = `exactJson(${zodRequestBody(op)})`;
     const optional = op.request.required ? "" : ".optional()";
     lines.push(`  body: ${bodySchema}.describe(${JSON.stringify(`JSON request body for ${op.summary ?? op.operationId}.`)})${optional},`);
@@ -69,7 +63,6 @@ export function buildRawToolModule(op) {
     lines.push(`const output = z.object({ ok: z.boolean()${isMutation ? `, ${receipts}` : ""} });`);
   } else {
     lines.push(`const rawOutput = ${isArray ? "z.array(z.unknown())" : responseObjectSchema(descriptor)};`);
-    // The array wrapper is a closed object, so the raw keys must be declared. Object results are loose.
     const rawKeys = acceptsRaw ? ", raw: rawOutput.optional(), rawOmitted: z.literal(true).optional()" : "";
     const output = isArray ? `z.object({ data: rawOutput, hasMore: z.literal(false)${rawKeys} })` : "rawOutput";
     lines.push(`const output = ${output}${isMutation ? `.extend({ ${receipts} })` : ""};`);
@@ -168,7 +161,6 @@ export function buildRawToolModule(op) {
   return lines.join("\n");
 }
 
-// MCP-only suffix: the shared operation description also feeds surfaces that have no includeRaw.
 function rawGuidance(op, descriptor, acceptsRaw) {
   if (!acceptsRaw) return "";
   const detail = RAW_PAYLOAD_DETAIL[op.compactKind];
@@ -244,7 +236,6 @@ function applyZodConstraints(expression, schema) {
 }
 
 function zodRequestBody(operation) {
-  // A refinement checks the ID arrays in place: declared as object fields, they would move ahead of the caller's other keys.
   const idArrays = operation.request?.idArrayProperties ?? [];
   const checked = idArrays.length === 0 ? "" : `.superRefine(int64IdArrays([${idArrays.map(name => JSON.stringify(name)).join(", ")}]))`;
   return `${zodRequestObject(operation)}${checked}`;
@@ -262,7 +253,6 @@ function zodRequestObject(operation) {
   const fields = required.map(name => {
     const property = operation.request.requiredScalarSchemas?.[name];
     let schema = property ? zodSchema(property) : "z.unknown().nonoptional()";
-    // A stored file name is what a client later saves a download under: it follows the upload rule.
     if (fileNames.includes(name)) schema += ".superRefine(uploadFileName)";
     if (operation.request.targetIdProperties?.includes(name)) {
       schema = "z.union([z.string(), z.number()]).refine(value => int64Id.safeParse(value).success)";
@@ -284,8 +274,6 @@ function responseObjectSchema(descriptor) {
     }
     return `${propertyKey(property)}: z.unknown()`;
   });
-  // The API spells an absent optional value as null in several places, so null is accepted where absence is:
-  // a completed write must not turn ambiguous over a property the receipt does not depend on.
   for (const name of descriptor.optionalArrayProperties) fields.push(`${propertyKey(name)}: z.array(z.unknown()).nullish()`);
   if (descriptor.sensitiveLink) fields.push("expiresInSeconds: z.union([z.string(), z.number()]).refine(value => int64Id.safeParse(value).success).optional()");
   const properties = fields.length === 0 ? "" : ` ${fields.join(", ")} `;
