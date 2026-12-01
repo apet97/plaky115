@@ -27,15 +27,24 @@ const until = async (predicate, step = () => turns(1)) => {
 };
 const turns = async count => { for (let turn = 0; turn < count; turn++) await new Promise(resolve => setImmediate(resolve)); };
 
+const callers = new WeakMap();
+
 async function fixture(t, extra = {}) {
   const held = [];
+  const sockets = [];
+  callers.set(t, sockets);
   const upstream = createServer((req, res) => { req.resume().on("end", () => held.push(() => res.writeHead(201, { "content-type": "application/json" }).end('{"id":77}'))); });
   await new Promise(resolve => upstream.listen(0, "127.0.0.1", resolve));
   const server = await startPlakyHttpServer({
     apiKey: "linger-http-plaky-fixture-key", authToken: token, mode: "all", scopes: ["read", "write"],
     serverURL: `http://127.0.0.1:${upstream.address().port}`, host: "127.0.0.1", port: 0, responseMode: "json", ...extra,
   });
-  t.after(async () => { upstream.closeAllConnections(); upstream.close(); await server.close(); });
+  t.after(async () => {
+    for (const socket of sockets) socket.destroy();
+    upstream.closeAllConnections();
+    upstream.close();
+    await server.close();
+  });
   const head = (length, bearer = token) => [
     `POST ${server.path} HTTP/1.1`, `host: 127.0.0.1:${server.port}`, `authorization: Bearer ${bearer}`, "content-type: application/json",
     "accept: application/json, text/event-stream", `mcp-protocol-version: ${revision}`, "mcp-method: tools/call", "mcp-name: plaky_create_item",
@@ -56,6 +65,7 @@ function client(t, server, { allowHalfOpen = true } = {}) {
   socket.on("end", () => { state.ended = true; });
   socket.on("error", () => undefined);
   socket.on("close", () => { state.closed = true; });
+  callers.get(t)?.push(socket);
   t.after(() => socket.destroy());
   return state;
 }
@@ -572,6 +582,60 @@ for (const [label, use] of Object.entries({
     assert.ok(performance.now() - started < MCP_HTTP_SHUTDOWN_GRACE_MS / 4);
   });
 }
+
+function holdWrites(socket) {
+  const held = [];
+  for (const write of ["_write", "_writev"]) socket[write] = (...call) => { held.push(() => Object.getPrototypeOf(socket)[write].apply(socket, call)); };
+  return () => {
+    delete socket._write;
+    delete socket._writev;
+    for (const write of held) write();
+  };
+}
+const refused = head => head(0, `${token}x`);
+
+for (const [label, requests] of Object.entries({
+  "a wrong bearer": head => [refused(head), ""],
+  "a wrong bearer ahead of a pipelined request": head => [refused(head), head(0)],
+  "a wrong bearer ahead of bytes that are no request": head => [refused(head), "NOT HTTP\r\n\r\n"],
+  "a wrong bearer for a listen stream": head => [refused(head).replace("tools/call", "subscriptions/listen"), ""],
+})) {
+  test(`a shutdown does not wait for the refusal of ${label} that cannot leave`, { timeout: 30_000 }, async t => {
+    const { server, head } = await fixture(t);
+    const sockets = accepted(t);
+    const caller = client(t, server);
+    await until(() => sockets.length === 1);
+    holdWrites(sockets[0]);
+    const [first, rest] = requests(head);
+    caller.socket.write(first);
+    await until(() => sockets[0]._httpMessage?.writableEnded);
+    caller.socket.write(rest);
+    await until(() => sockets[0].bytesRead === caller.socket.bytesWritten);
+    const started = performance.now();
+    await server.close();
+    assert.ok(performance.now() - started < MCP_HTTP_SHUTDOWN_GRACE_MS / 4);
+    assert.equal(sockets[0].destroyed, true);
+  });
+}
+
+test("a shutdown waits for a receipt that has not left", { timeout: 30_000 }, async t => {
+  const { server, call, dispatched, answer } = await fixture(t);
+  const sockets = accepted(t);
+  const caller = client(t, server);
+  caller.socket.write(call);
+  await dispatched();
+  const release = holdWrites(sockets[0]);
+  answer();
+  await until(() => sockets[0]._httpMessage?.writableEnded);
+  const shutdown = stopping(server);
+  await pause(100);
+  assert.equal(shutdown.stopped, false);
+  release();
+  await until(() => caller.ended);
+  assert.match(caller.text, /"completed"/);
+  caller.socket.end();
+  await shutdown.done;
+});
 
 test("a shutdown does not wait for a caller that closes when the listener ends its connection", { timeout: 30_000 }, async t => {
   const held = await fixture(t);

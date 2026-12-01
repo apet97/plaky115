@@ -313,15 +313,16 @@ export async function startPlakyHttpServer(opts: HttpServerOptions): Promise<Pla
   const draining = new Set<Promise<void>>();
   const listening = new Set<Promise<void>>();
   // node:http emits a pipelined request while the response ahead of it can still close the connection.
-  const outstanding = new WeakMap<Duplex, { req: IncomingMessage; res: ServerResponse; served: boolean }>();
+  const outstanding = new WeakMap<Duplex, { req: IncomingMessage; res: ServerResponse; served: boolean; owed: ServerResponse }>();
   const faulted = new WeakSet<Duplex>();
   const refused = new WeakSet<Duplex>();
   const ending = new WeakSet<Duplex>();
   const claim = (req: IncomingMessage, res: ServerResponse): boolean => {
     const { socket } = req;
-    const served = socket.writable && !outstanding.has(socket);
+    const last = outstanding.get(socket);
+    const served = socket.writable && !last;
     if (served) admittedSockets.delete(socket);
-    outstanding.set(socket, { req, res, served });
+    outstanding.set(socket, { req, res, served, owed: last?.owed ?? res });
     res.once("close", () => {
       if (outstanding.get(socket)?.res === res) outstanding.delete(socket);
       if (faulted.has(socket)) endConnection(socket);
@@ -410,8 +411,10 @@ export async function startPlakyHttpServer(opts: HttpServerOptions): Promise<Pla
       while (exchanges.some(({ size }) => size > 0)) await Promise.all(exchanges.flatMap(some => [...some]));
     };
     for (const socket of connections) {
-      if (outstanding.has(socket)) faulted.add(socket);
-      else endConnection(socket);
+      const last = outstanding.get(socket);
+      if (!last) endConnection(socket);
+      else if (last.owed.writableEnded && !admittedSockets.has(socket)) socket.destroy();
+      else faulted.add(socket);
     }
     await Promise.race([settled(draining), deadline]);
     await handler.close();
